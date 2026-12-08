@@ -1,0 +1,5 @@
+# Build-Ausgabe und erzeugte Schemas (werden beim Bauen neu angelegt)
+/src-tauri/target/
+/src-tauri/gen/
+/build/versionen/
+/*.alt.exe

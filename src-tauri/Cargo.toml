@@ -1,0 +1,30 @@
+[package]
+name = "kicad-engineering-desktop"
+version = "2.1.7"
+description = "KiCad Engineering Desktop - Oberfläche (Tauri)"
+edition = "2021"
+
+[[bin]]
+name = "kicad-engineering-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.15"
+trash = "5"
+
+[features]
+# ohne die Tauri-CLI bauen: Oberfläche wird in die .exe eingebettet
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

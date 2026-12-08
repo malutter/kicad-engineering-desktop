@@ -1,0 +1,423 @@
+// Hauptprogramm: Navigation, Darstellung, Laden, Berichte, Dokumentation
+const PAGE_TITLES = { overview: 'Übersicht', tools: 'Werkzeuge', parts: 'Bauteile', reports: 'Berichte', docs: 'Dokumentation', settings: 'Einstellungen' };
+
+const App = {
+  lib: null,
+  projectsRoot: null,
+  projectsRootExists: true,
+  scriptsDir: null,
+  scriptsEmbedded: false,
+  scriptsError: null,
+  ov: null,
+  scan: null,
+  page: 'overview',
+  useMouser: true,
+  themeMode: 'Auto',
+  version: '',
+
+  async start() {
+    applyIcons();
+    $$('#nav .nav-item').forEach(b => b.onclick = () => this.go(b.dataset.page));
+    $$('#themeSwitch button').forEach(b => b.onclick = () => this.setTheme(b.dataset.themeMode));
+    $('#btnRefresh').onclick = () => this.refreshCurrent();
+    $('#btnLibRoot').onclick = () => this.changeLibRoot();
+    $('#btnProjRoot').onclick = () => this.changeProjRoot();
+    document.addEventListener('keydown', e => {
+      if (e.key === 'F5') { e.preventDefault(); this.refreshCurrent(); }
+      if (e.ctrlKey && /^[1-6]$/.test(e.key)) { e.preventDefault(); this.go(Object.keys(PAGE_TITLES)[+e.key - 1]); }
+      if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); closeMenus(); Palette.open(); }
+    });
+    // Links: Webadressen extern öffnen, Anker in der Dokumentation anspringen
+    document.addEventListener('click', e => {
+      const a = e.target.closest('a[data-href]');
+      if (!a) return;
+      e.preventDefault();
+      const href = a.dataset.href;
+      if (href.startsWith('#')) {
+        const t = document.getElementById(decodeURIComponent(href.slice(1)));
+        if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else if (/^https?:/i.test(href)) openPath(href);
+      else if (App.lib) openPath(P.join(App.lib, P.win(href)));
+    });
+    // Kontextmenü des Browsers nur in Eingabefeldern zulassen
+    document.addEventListener('contextmenu', e => { if (!e.target.closest('input, textarea, .selectable, .log, .markdown')) e.preventDefault(); });
+
+    await this.initTheme();
+    const info = await invoke('init');
+    this.version = info.version;
+    $('#version').textContent = 'Version ' + info.version;
+    $('#btnPalette').onclick = () => Palette.open();
+    this.applyInit(info);
+    this.useMouser = (await Settings.get('UseMouser')) !== '0';
+
+    Overview.build();
+    await Tools.build();
+    await Parts.build();
+    this.buildReports();
+    this.buildDocs();
+
+    await listen('tool-output', e => Tools.onOutput(e.payload));
+    await listen('tool-exit', e => Tools.onExit(e.payload));
+    await listen('close-requested', async () => {
+      const prices = Tools.runTitle === 'Preise prüfen';
+      const text = prices
+        ? 'Die Preisprüfung (Update der Preise und Lagerbestände) läuft noch.\n\nWird das Programm jetzt beendet, wird sie abgebrochen und verworfen – in der Bibliothek ändert sich nichts.\n\nTrotzdem beenden?'
+        : Tools.runTitle + ' läuft noch. Abbrechen und beenden?';
+      if (await dialog({ kind: 'warning', title: prices ? 'Preisprüfung läuft noch' : 'Es läuft noch etwas', text,
+        buttons: [{ label: 'Abbrechen und beenden', value: true, danger: true }, { label: 'Weiterlaufen lassen', value: false, primary: true }], defaultValue: false })) invoke('quit_app');
+    });
+    this.initDrop();
+
+    if (!this.lib) {
+      await msg.warn('Der Bibliotheksordner wurde nicht gefunden (Ordner mit „symbols“ und „footprints“).\n\nBitte im nächsten Fenster wählen.');
+      await this.changeLibRoot(true);
+    }
+    this.go('overview');
+    await this.refreshAll();
+    this.ready = true;
+    await this.legacyCleanup();
+    AutoPrices.start().catch(() => {});
+    if ((await Settings.get('TauriUpdateCheck')) === '1') setTimeout(() => Updates.check(false), 4000);
+    // Datei als Startparameter (z. B. auf die .exe gezogen)
+    for (const a of info.args || []) {
+      if (/\.(kicad_sch|kicad_pro)$/i.test(a)) Tools.takeBom(a);
+    }
+  },
+
+  applyInit(info) {
+    this.lib = info.library_root;
+    this.projectsRoot = info.projects_root;
+    this.scriptsDir = info.scripts_dir;
+    this.scriptsEmbedded = info.scripts_embedded;
+    this.scriptsError = info.scripts_error;
+    $('#libPath').textContent = this.lib ? 'Bibliothek: ' + this.lib : 'kein Bibliotheksordner gewählt';
+  },
+
+  go(page) {
+    this.page = page;
+    $$('#nav .nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === page));
+    $$('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + page));
+    $('#pageTitle').textContent = PAGE_TITLES[page];
+    $('#btnRefresh').disabled = !['overview', 'reports', 'docs', 'parts', 'settings'].includes(page);
+    closeMenus();
+    if (page === 'tools') Tools.syncProject();
+    // beim Öffnen eines Reiters dessen Daten neu einlesen
+    if (this.ready) this.refreshOnShow(page).catch(e => console.warn(e));
+    else if (page === 'settings') SettingsPage.build().catch(e => msg.warn(String(e)));
+  },
+
+  async refreshOnShow(page) {
+    if (!this.lib || this._refreshing === page) return;
+    this._refreshing = page;
+    try {
+      if (page === 'overview') { await this.refreshOverview(); await Projects.reload(); }
+      else if (page === 'reports') await this.fillReports();
+      else if (page === 'docs') await this.loadReadme();
+      else if (page === 'parts') {
+        await Lager.load();
+        this.scan = await invoke('scan_library', { lib: this.lib });
+        Parts.load(this.scan);
+        Overview.render();
+        Usage.map = null; Hist.data = null;
+        if (Parts.detail) Parts.renderDetail(Parts.cur);
+      }
+      else if (page === 'settings') await SettingsPage.build();
+    } finally { this._refreshing = null; }
+  },
+
+  // ------------------------------------------------------------ Darstellung
+  async initTheme() {
+    const m = await Settings.get('Theme');
+    this.themeMode = ['Light', 'Dark', 'Auto'].includes(m) ? m : 'Auto';
+    this.mq = window.matchMedia('(prefers-color-scheme: dark)');
+    this.mq.addEventListener('change', () => this.applyTheme());
+    this.applyTheme();
+  },
+  setTheme(m) {
+    this.themeMode = m;
+    Settings.set('Theme', m);
+    this.applyTheme();
+  },
+  applyTheme() {
+    const dark = this.themeMode === 'Dark' || (this.themeMode === 'Auto' && this.mq.matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    $$('#themeSwitch button').forEach(b => b.classList.toggle('on', b.dataset.themeMode === this.themeMode));
+  },
+
+  // ------------------------------------------------------------ Laden
+  async refreshOverview() {
+    if (!this.lib) return;
+    this.ov = await invoke('overview', { lib: this.lib, projectsRoot: this.projectsRoot });
+    this.projectsRoot = this.ov.projects_root;
+    this.projectsRootExists = (await invoke('path_info', { path: this.projectsRoot })).exists;
+    Overview.render();
+  },
+
+  async refreshAll() {
+    if (!this.lib) return;
+    status('Bibliothek wird gelesen …', true);
+    $('#statusDot').classList.add('busy');
+    try {
+      await this.refreshOverview();
+      await Lager.load();
+      this.scan = await invoke('scan_library', { lib: this.lib });
+      Parts.load(this.scan);
+      Overview.render();
+      if (!Projects.root || !P.same(Projects.root, this.projectsRoot)) await Projects.setRoot(this.projectsRoot);
+      else await Projects.reload();
+      if (Tools.current === 'Entwicklungswerkzeuge' || Tools.current === 'KiCad einrichten' || Tools.current === 'Preise prüfen') Tools.show(Tools.current);
+      await this.fillReports();
+      await this.loadReadme();
+      const t = new Date();
+      if (!Tools.running) status(`${Parts.all.length} Bauteile geladen  –  ${pad2(t.getHours())}:${pad2(t.getMinutes())}:${pad2(t.getSeconds())}`);
+    } catch (e) {
+      msg.error('Fehler beim Lesen der Bibliothek:\n' + e);
+    } finally {
+      if (!Tools.running) $('#statusDot').classList.remove('busy');
+    }
+  },
+
+  // alter Programmordner .misc\app (C#-Version) wird nicht mehr gebraucht
+  async legacyCleanup() {
+    if (!this.lib) return;
+    const info = await invoke('legacy_app', { lib: this.lib, apply: false }).catch(() => null);
+    if (!info || !info.exists) return;
+    const r = await dialog({
+      kind: 'question', title: 'Alten Programmordner entfernen?',
+      text: `Der Ordner „${info.dir}“ gehört zur alten C#-Version und wird nicht mehr gebraucht: Skripte und Berichte liegen jetzt unter „.misc\\app-tauri“.\n\nNoch fehlende Berichte werden übernommen, danach wandert der alte Ordner in den Papierkorb (in Git als gelöscht sichtbar – beim nächsten Hochladen mit übertragen).`,
+      buttons: [{ label: 'In den Papierkorb', value: true, primary: true }, { label: 'Später', value: false }],
+    });
+    if (!r) return;
+    try {
+      const done = await invoke('legacy_app', { lib: this.lib, apply: true });
+      toast('Alter Ordner .misc\\app entfernt' + (done.copied.length ? ` (${done.copied.length} Berichte übernommen)` : ''));
+      await this.refreshOverview();
+    } catch (e) { msg.warn(String(e)); }
+  },
+
+  async refreshCurrent() {
+    if (this.page === 'overview') { await this.refreshOverview(); await Projects.reload(); status('Übersicht aktualisiert'); }
+    else if (this.page === 'reports') { await this.fillReports(); status('Berichte aktualisiert'); }
+    else if (this.page === 'docs') { await this.loadReadme(); status('Dokumentation neu geladen'); }
+    else if (this.page === 'parts') { Parts.svgCache = {}; Usage.map = null; await this.refreshAll(); Parts.renderDetail(Parts.cur); }
+    else if (this.page === 'settings') { await SettingsPage.build(); }
+  },
+
+  async changeLibRoot(mustChoose) {
+    if (Tools.running) { msg.info('Bitte warten, bis das laufende Werkzeug fertig ist.'); return; }
+    for (;;) {
+      const d = await pickDialog('pick_folder', { title: 'Bibliotheksordner wählen (der Ordner, der „symbols“ und „footprints“ enthält)', start: this.lib });
+      if (!d) return;
+      try {
+        const info = await invoke('set_library_root', { path: d });
+        this.applyInit(info);
+        if (!mustChoose) await this.refreshAll();
+        return;
+      } catch (e) { await msg.warn(String(e)); }
+    }
+  },
+
+  async changeProjRoot() {
+    const d = await pickDialog('pick_folder', { title: 'Ordner mit den KiCad-Projekten wählen', start: this.projectsRoot });
+    if (!d) return;
+    await Settings.set('ProjectsRoot', d);
+    this.projectsRoot = d;
+    this.projectsRootExists = true;
+    await Projects.setRoot(d);
+    Overview.render();
+    this.go('overview');
+    status('Projektordner: ' + d);
+  },
+
+  // ------------------------------------------------------------ Berichte
+  buildReports() {
+    const el = $('#page-reports');
+    el.innerHTML = '';
+    el.appendChild(h(`<div class="card list-card">
+      <div class="bar">
+        <button class="btn" id="rpOpen"><span data-icon="external"></span>Öffnen</button>
+        <button class="btn" id="rpExplorer"><span data-icon="folder"></span>Im Explorer zeigen</button>
+        <button class="btn primary" id="rpLatest"><span data-icon="chart"></span>Neuester Bericht im Browser</button>
+      </div>
+      <div class="changes" id="rpChanges" hidden></div>
+      <div class="table-wrap" id="rpWrap" tabindex="0">
+        <table class="grid" id="rpTable"><colgroup><col><col><col><col></colgroup>
+        <thead><tr><th>Datei</th><th>Art</th><th>Datum</th><th style="text-align:right">Größe</th></tr></thead><tbody id="rpBody"></tbody></table>
+      </div></div>`));
+    this.reportSel = null;
+    // Spaltenbreiten per Ziehen, gespeichert
+    Settings.get('TauriReportCols3').then(v => {
+      let w = [340, 160, 150, 90];
+      try { const s = JSON.parse(v || 'null'); if (Array.isArray(s) && s.length === 4) w = s.map(x => Math.max(40, +x || 100)); } catch { /* Standard */ }
+      attachColResize($('#rpTable'), w, ww => Settings.set('TauriReportCols3', JSON.stringify(ww)));
+    });
+    $('#rpOpen').onclick = () => this.openReport();
+    $('#rpExplorer').onclick = () => {
+      if (this.reportSel) showInExplorer(this.reportSel);
+      else if (this.reports && this.reports.length) showInExplorer(this.reports[0].path);
+      else showInExplorer(P.join(this.lib, '.misc', 'app-tauri', 'log'));
+    };
+    $('#rpLatest').onclick = () => {
+      const r = (this.reports || []).find(x => /^preise_.*\.html$/i.test(x.name));
+      if (r) openPath(r.path); else msg.info('Es gibt noch keinen Preisbericht.');
+    };
+    $('#rpWrap').addEventListener('keydown', e => {
+      if (e.key === 'Enter') this.openReport();
+      if (e.key === 'Delete' && this.reportSel) {
+        const r = (this.reports || []).find(x => P.same(x.path, this.reportSel));
+        if (r) this.deleteReport(r, r.name.toLowerCase() === 'letzte_abfrage.txt');
+      }
+    });
+  },
+
+  // Preisänderungen zwischen den beiden letzten Preisberichten
+  async fillChanges() {
+    const el = $('#rpChanges');
+    if (!el || !this.lib) return;
+    const m = await Hist.load(true);
+    const ch = Hist.changes();
+    const n = Object.values(m).filter(p => p.length).length;
+    if (!n) { el.hidden = true; return; }
+    el.hidden = false;
+    const open = el.dataset.open === '1';
+    const row = c => {
+      const [lib, sym] = c.key.split(':');
+      const pr = isNaN(c.b.price) ? '–' : nf4.format(c.b.price) + ' €';
+      const d = c.dp ? `<span class="${c.dp > 0 ? 'warn-text' : 'ok-text'}">${c.dp > 0 ? '+' : ''}${(c.dp * 100).toLocaleString('de-DE', { maximumFractionDigits: 1 })} %</span>` : '';
+      const st = c.ds ? `<span class="${c.ds < 0 ? 'warn-text' : 'ok-text'}">${c.ds > 0 ? '+' : ''}${nf0.format(c.ds)}</span>` : '';
+      return `<tr class="item" data-k="${esc(c.key)}"><td>${esc(sym)}<span class="muted small"> · ${esc(lib)}</span></td><td class="num">${pr}</td><td class="num">${d}</td><td class="num">${c.b.stock >= 0 ? nf0.format(c.b.stock) : '–'}</td><td class="num">${st}</td></tr>`;
+    };
+    const up = ch.filter(c => c.dp > 0).length, down = ch.filter(c => c.dp < 0).length, st = ch.filter(c => c.ds).length;
+    el.innerHTML = `<div class="ch-head">${icon(open ? 'chevDown' : 'chevRight')}<b>Änderungen seit dem vorigen Preisbericht</b>
+        <span class="pill warn">${up} teurer</span><span class="pill ok">${down} günstiger</span><span class="pill info">${st} Lager stark verändert</span></div>
+      ${open ? (ch.length ? `<div class="ch-wrap"><table class="grid" id="chTable"><colgroup><col><col><col><col><col></colgroup><thead><tr><th>Bauteil</th><th style="text-align:right">Preis</th><th style="text-align:right">Änderung</th><th style="text-align:right">Lager</th><th style="text-align:right">Änderung</th></tr></thead><tbody>${ch.slice(0, 200).map(row).join('')}</tbody></table></div>` : '<div class="muted small" style="padding:4px 0 8px">Keine nennenswerten Änderungen (Preis ab 0,5 %, Lager ab 25 %).</div>') : ''}`;
+    $('.ch-head', el).onclick = () => { el.dataset.open = open ? '0' : '1'; this.fillChanges(); };
+    if ($('#chTable', el)) {
+      let w = [300, 110, 110, 110, 110];
+      try { const sv = JSON.parse((await Settings.get('TauriChangeCols')) || 'null'); if (Array.isArray(sv) && sv.length === 5) w = sv.map(x => Math.max(36, +x || 100)); } catch { /* Standard */ }
+      attachColResize($('#chTable', el), w, ww => Settings.set('TauriChangeCols', JSON.stringify(ww)));
+    }
+    $$('tr.item', el).forEach(tr => tr.ondblclick = () => { const p = Parts.all.find(x => partKey(x) === tr.dataset.k); if (p) { Parts.reveal(p); Parts.showDetails(p); } });
+  },
+
+  async fillReports() {
+    if (!this.lib) return;
+    this.reports = await invoke('reports', { lib: this.lib });
+    if (this.page === 'reports') this.fillChanges();
+    const kind = n => {
+      const x = P.ext(n);
+      return x === '.html' ? ['chart', 'Bericht (Browser)'] : x === '.csv' ? ['file', 'Tabelle (Excel)'] : x === '.txt' ? ['file', 'Protokoll'] : ['file', x];
+    };
+    $('#rpBody').innerHTML = this.reports.map((r, i) => {
+      const [ic, k] = kind(r.name);
+      return `<tr class="item${P.same(r.path, this.reportSel) ? ' sel' : ''}" data-i="${i}"><td><div class="fname">${icon(ic)}<span>${esc(r.name)}</span></div></td>
+        <td>${esc(k)}</td><td>${esc(fmtDate(r.mtime))}</td><td class="num">${nf0.format(Math.max(1, Math.round(r.size / 1024)))} KB</td></tr>`;
+    }).join('') || '<tr><td colspan="4" class="empty" style="max-width:none">Noch keine Berichte</td></tr>';
+    $$('#rpBody tr.item').forEach(tr => {
+      const r = this.reports[+tr.dataset.i];
+      tr.onmousedown = () => { this.reportSel = r.path; $$('#rpBody tr').forEach(x => x.classList.remove('sel')); tr.classList.add('sel'); };
+      tr.ondblclick = () => openPath(r.path);
+      tr.oncontextmenu = e => {
+        e.preventDefault();
+        tr.onmousedown();
+        this.reportMenu(r, e.clientX, e.clientY);
+      };
+    });
+  },
+
+  // Rechtsklickmenü einer Berichtsdatei
+  reportMenu(r, x, y) {
+    const x2 = P.ext(r.name);
+    const isState = r.name.toLowerCase() === 'letzte_abfrage.txt';
+    contextMenu(x, y, [
+      { label: x2 === '.html' ? 'Im Browser öffnen' : 'Öffnen', icon: x2 === '.html' ? 'chart' : 'external', bold: true, key: 'Eingabe', action: () => openPath(r.path) },
+      { label: 'Im Explorer zeigen', icon: 'folder', action: () => showInExplorer(r.path) },
+      '-',
+      { label: 'Pfad kopieren', icon: 'clipboard', action: async () => { if (await copyText(r.path)) toast('Pfad kopiert'); } },
+      { label: 'Dateiname kopieren', icon: 'clipboard', action: async () => { if (await copyText(r.name)) toast('Dateiname kopiert'); } },
+      '-',
+      { label: 'Löschen (Papierkorb)', icon: 'trash', key: 'Entf', danger: true, action: () => this.deleteReport(r, isState) },
+      '-',
+      { label: 'Aktualisieren', icon: 'refresh', key: 'F5', action: async () => { await this.fillReports(); status('Berichte aktualisiert'); } },
+    ]);
+  },
+
+  async deleteReport(r, isState) {
+    const text = isState
+      ? '„' + r.name + '“ merkt sich, wann die Preise zuletzt abgefragt wurden und mit welcher Preisstaffel. Ohne diese Datei zeigt das Programm den Stand nur noch aus den Lagerfeldern an.\n\nTrotzdem in den Papierkorb verschieben?'
+      : '„' + r.name + '“ in den Papierkorb verschieben?';
+    if (!await msg.ask(text, { kind: isState ? 'warning' : 'question', defaultNo: isState, yes: 'In den Papierkorb' })) return;
+    const errors = await invoke('delete_paths', { paths: [r.path] });
+    if (errors.length) { msg.warn('Löschen nicht möglich:\n' + errors.join('\n')); return; }
+    if (P.same(this.reportSel, r.path)) this.reportSel = null;
+    await this.fillReports();
+    if (isState) await this.refreshOverview();
+    status('Gelöscht: ' + r.name);
+  },
+
+  openReport() {
+    if (this.reportSel) openPath(this.reportSel);
+    else if (this.reports && this.reports.length) openPath(this.reports[0].path);
+  },
+
+  // ------------------------------------------------------------ Dokumentation
+  buildDocs() {
+    const el = $('#page-docs');
+    el.innerHTML = '';
+    el.appendChild(h(`<div class="card doc-card">
+      <div class="bar"><button class="btn" id="dcEdit"><span data-icon="pencil"></span>README im Editor öffnen</button>
+        <span class="muted small" id="dcPath" style="margin-left:auto"></span></div>
+      <div class="doc-layout"><nav class="doc-toc" id="dcToc"></nav><article class="markdown" id="dcBody"></article></div></div>`));
+    $('#dcEdit').onclick = () => this.lib && openPath(P.join(this.lib, 'README.md'));
+    // Rechtsklick: nur den markierten Text als reinen Text kopieren (ohne Formatierung)
+    const body = $('#dcBody');
+    const plain = () => String(getSelection()).replace(/\u00a0/g, ' ').trim();
+    body.addEventListener('contextmenu', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      const t = plain();
+      contextMenu(e.clientX, e.clientY, [
+        { label: 'Kopieren', icon: 'clipboard', key: 'Strg+C', disabled: !t, action: async () => { if (await copyText(t)) status('Text kopiert'); } },
+      ]);
+    });
+    // auch Strg+C liefert nur reinen Text
+    body.addEventListener('copy', e => {
+      const t = plain();
+      if (!t) return;
+      e.preventDefault();
+      e.clipboardData.setData('text/plain', t);
+    });
+  },
+
+  async loadReadme() {
+    if (!this.lib) return;
+    const f = P.join(this.lib, 'README.md');
+    $('#dcPath').textContent = f;
+    try {
+      const md = await invoke('read_text', { path: f });
+      const r = Markdown.render(md);
+      $('#dcBody').innerHTML = r.html;
+      $('#dcToc').innerHTML = r.toc.map(t => `<a href="#" data-href="#${esc(t.id)}" class="l${t.lvl}">${esc(t.text)}</a>`).join('');
+    } catch (e) {
+      $('#dcBody').innerHTML = `<p class="warn-text">README.md nicht gefunden: ${esc(f)}</p>`;
+      $('#dcToc').innerHTML = '';
+    }
+  },
+
+  // ------------------------------------------------------------ Ziehen und Ablegen
+  async initDrop() {
+    const hint = $('#dropHint');
+    const ok = paths => (paths || []).find(p => /\.(kicad_sch|kicad_pro)$/i.test(p));
+    await listen('tauri://drag-enter', e => { hint.hidden = !ok(e.payload && e.payload.paths); });
+    await listen('tauri://drag-leave', () => { hint.hidden = true; });
+    await listen('tauri://drag-drop', e => {
+      hint.hidden = true;
+      const f = ok(e.payload && e.payload.paths);
+      if (f) Tools.takeBom(f);
+    });
+  },
+};
+
+window.addEventListener('DOMContentLoaded', () => {
+  App.start().catch(e => msg.error('Start fehlgeschlagen:\n' + (e && e.stack ? e.stack : e)));
+});

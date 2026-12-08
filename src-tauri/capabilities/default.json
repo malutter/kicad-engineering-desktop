@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Hauptfenster: Ereignisse empfangen, eigene Befehle aufrufen",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

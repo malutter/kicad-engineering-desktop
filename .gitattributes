@@ -1,0 +1,9 @@
+# Textdateien im Repository mit LF, in der Arbeitskopie unter Windows mit CRLF
+# (PowerShell 5 braucht CRLF; die Skripte tragen zusätzlich ein UTF-8-BOM).
+* text=auto
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+
+*.ico binary
+*.exe binary
+*.zip binary

@@ -1,0 +1,369 @@
+// Hilfsfunktionen: Aufrufe ins Rust-Backend, Dialoge, Menüs, Formatierung
+const T = window.__TAURI__;
+const invoke = (cmd, args) => T.core.invoke(cmd, args || {});
+const listen = (ev, fn) => T.event.listen(ev, fn);
+
+const $ = (sel, root) => (root || document).querySelector(sel);
+const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function h(html) {
+  const t = document.createElement('template');
+  t.innerHTML = html.trim();
+  const el = t.content.firstElementChild;
+  applyIcons(el);
+  return el;
+}
+
+// ---------------------------------------------------------------- Pfade
+const P = {
+  join: (...a) => a.filter(Boolean).join('\\').replace(/(?!^)\\{2,}/g, '\\'),
+  name: p => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop(),
+  dir: p => { const s = String(p || '').replace(/[\\/]+$/, ''); const i = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/')); return i > 0 ? s.slice(0, i) : s; },
+  ext: p => { const n = P.name(p); const i = n.lastIndexOf('.'); return i > 0 ? n.slice(i).toLowerCase() : ''; },
+  stem: p => { const n = P.name(p); const i = n.lastIndexOf('.'); return i > 0 ? n.slice(0, i) : n; },
+  same: (a, b) => a != null && b != null && String(a).replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase() === String(b).replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase(),
+  win: p => String(p || '').replace(/\//g, '\\'),
+  inside: (p, root) => { const n = x => String(x || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase(); return n(p) === n(root) || n(p).startsWith(n(root) + '\\'); },
+};
+
+// ---------------------------------------------------------------- Formatierung
+const nf0 = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 0 });
+const nf4 = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+const collator = new Intl.Collator('de', { numeric: true, sensitivity: 'base' });
+
+function pad2(n) { return String(n).padStart(2, '0'); }
+function fmtDate(ms) {
+  if (!ms) return '';
+  const d = new Date(ms);
+  return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+function today() { const d = new Date(); return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()}`; }
+function stamp() { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}_${pad2(d.getHours())}${pad2(d.getMinutes())}`; }
+function sizeText(n) {
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' KB';
+  return (n / 1048576).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' MB';
+}
+
+// ---------------------------------------------------------------- Einstellungen (gleiche Datei wie die C#-App)
+const Settings = {
+  cache: {},
+  async get(k) { if (k in this.cache) return this.cache[k]; const v = await invoke('get_setting', { key: k }); this.cache[k] = v; return v; },
+  set(k, v) { this.cache[k] = String(v); return invoke('set_setting', { key: k, value: String(v) }); },
+};
+
+// ---------------------------------------------------------------- Statuszeile
+// die letzte Meldung bleibt stehen (kein Zurücksetzen auf „Bereit“)
+function status(text) {
+  $('#statusText').textContent = text;
+}
+
+function toast(text, warn) {
+  const el = h(`<div class="toast${warn ? ' warn' : ''}">${icon(warn ? 'alert' : 'check')}<span>${esc(text)}</span></div>`);
+  $('#toastLayer').appendChild(el);
+  setTimeout(() => { el.style.transition = 'opacity .3s'; el.style.opacity = '0'; setTimeout(() => el.remove(), 320); }, 2600);
+}
+
+// ---------------------------------------------------------------- Dialoge
+// kind: success | error | warning | question | info; buttons: [{label, value, primary, danger}]
+function dialog({ title, text, html, kind = 'info', buttons, extra, wide, defaultValue, onShow }) {
+  return new Promise(resolve => {
+    const ic = { success: 'check', error: 'x', warning: 'alert', question: 'info', info: 'info' }[kind] || 'info';
+    buttons = buttons || [{ label: 'OK', value: true, primary: true }];
+    const back = h(`<div class="backdrop"><div class="dialog${wide ? ' wide' : ''}" role="dialog">
+      <div class="d-body"><div class="d-icon ${kind}">${icon(ic)}</div>
+      <div><div class="d-title">${esc(title || 'KiCad Engineering Desktop')}</div><div class="d-text">${html || esc(text || '')}</div></div></div>
+      ${extra ? '<div class="d-extra"></div>' : ''}
+      <div class="d-buttons"></div></div></div>`);
+    if (extra) back.querySelector('.d-extra').appendChild(extra);
+    const bar = back.querySelector('.d-buttons');
+    const close = v => { back.remove(); document.removeEventListener('keydown', onKey, true); resolve(v); };
+    let def = null;
+    buttons.forEach(b => {
+      const btn = h(`<button class="btn${b.primary ? ' primary' : ''}${b.danger ? ' danger' : ''}">${esc(b.label)}</button>`);
+      btn.onclick = () => close(b.value);
+      if (b.disabled) btn.disabled = true;
+      bar.appendChild(btn);
+      if (b.value === defaultValue || (defaultValue === undefined && b.primary)) def = btn;
+    });
+    const cancelValue = buttons.length > 1 ? buttons[buttons.length - 1].value : buttons[0].value;
+    const onKey = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(cancelValue); }
+    };
+    document.addEventListener('keydown', onKey, true);
+    $('#modalLayer').appendChild(back);
+    if (onShow) onShow(back);
+    (def && !def.disabled ? def : bar.lastElementChild).focus();
+  });
+}
+
+const msg = {
+  info: (text, title) => dialog({ title, text, kind: 'info' }),
+  warn: (text, title) => dialog({ title, text, kind: 'warning' }),
+  error: (text, title) => dialog({ title, text, kind: 'error' }),
+  // true / false
+  ask: (text, opts = {}) => dialog({
+    title: opts.title, text, kind: opts.kind || 'question', defaultValue: opts.defaultNo ? false : true,
+    buttons: [{ label: opts.yes || 'Ja', value: true, primary: !opts.defaultNo, danger: opts.danger }, { label: opts.no || 'Nein', value: false, primary: !!opts.defaultNo }],
+  }),
+};
+
+// Formulardialog: fields = [{id, label, type, value, placeholder}] -> Werte oder null
+function formDialog({ title, text, fields, ok = 'OK', kind = 'question', validate, extraButtons, cols, ic }) {
+  return new Promise(resolve => {
+    const form = h(`<div class="form${cols === 2 ? ' grid2' : ''}"></div>`);
+    fields.forEach(f => {
+      if (f.type === 'check') {
+        form.appendChild(h(`<label class="check"><input type="checkbox" data-id="${f.id}" ${f.value ? 'checked' : ''}><span>${esc(f.label)}</span></label>`));
+      } else if (f.type === 'note') {
+        form.appendChild(h(`<div class="info-box">${f.html || esc(f.label)}</div>`));
+      } else if (f.type === 'select') {
+        const l = h(`<label style="display:flex;flex-direction:column;gap:5px"><span class="muted small">${esc(f.label)}</span>
+          <select class="field" data-id="${f.id}">${f.options.map(([v, t]) => `<option value="${esc(v)}"${String(v) === String(f.value) ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`);
+        form.appendChild(l);
+      } else {
+        form.appendChild(h(`<label style="display:flex;flex-direction:column;gap:5px"><span class="muted small">${esc(f.label)}</span>
+          <input class="field" data-id="${f.id}" type="${f.type || 'text'}" value="${esc(f.value || '')}" placeholder="${esc(f.placeholder || '')}" spellcheck="false" autocomplete="off"></label>`));
+      }
+    });
+    const err = h('<div class="warn-text small" style="min-height:18px"></div>');
+    form.appendChild(err);
+    const back = h(`<div class="backdrop"><div class="dialog wide" role="dialog">
+      <div class="d-body"><div class="d-icon ${kind}">${icon(ic || (kind === 'question' ? 'plus' : 'key'))}</div>
+      <div style="flex:1;min-width:0"><div class="d-title">${esc(title)}</div><div class="d-text muted">${esc(text || '')}</div></div></div>
+      <div class="d-buttons"></div></div></div>`);
+    back.querySelector('.d-body').insertAdjacentElement('afterend', form);
+    const bar = back.querySelector('.d-buttons');
+    const values = () => { const v = {}; $$('[data-id]', form).forEach(i => { v[i.dataset.id] = i.type === 'checkbox' ? i.checked : i.value; }); return v; };
+    const close = v => { back.remove(); resolve(v); };
+    (extraButtons || []).forEach(b => {
+      const btn = h(`<button class="btn${b.danger ? ' danger' : ''}" style="margin-right:auto">${esc(b.label)}</button>`);
+      btn.onclick = () => close({ __button: b.value, ...values() });
+      bar.appendChild(btn);
+    });
+    const okBtn = h(`<button class="btn primary">${esc(ok)}</button>`);
+    const cancel = h('<button class="btn">Abbrechen</button>');
+    okBtn.onclick = async () => {
+      const v = values();
+      const problem = validate ? await validate(v) : null;
+      if (problem) { err.textContent = problem; return; }
+      close(v);
+    };
+    cancel.onclick = () => close(null);
+    bar.append(okBtn, cancel);
+    back.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') { e.preventDefault(); okBtn.click(); }
+      if (e.key === 'Escape') { e.preventDefault(); close(null); }
+    });
+    $('#modalLayer').appendChild(back);
+    const first = $('input.field', form);
+    if (first) { first.focus(); first.select(); } else okBtn.focus();
+    fields.forEach(f => { if (f.onInit) f.onInit(form); });
+  });
+}
+
+// ---------------------------------------------------------------- Kontextmenü
+// items: [{label, icon, key, action, disabled, bold, danger, check, keepOpen}, '-' (Trenner), {header}]
+// check: true/false zeigt ein Häkchen; mit keepOpen bleibt das Menü offen, action() liefert den neuen Zustand
+function contextMenu(x, y, items) {
+  closeMenus();
+  const m = h('<div class="menu" role="menu"></div>');
+  items.forEach(it => {
+    if (it === '-') { m.appendChild(h('<div class="ms"></div>')); return; }
+    if (it.header) { m.appendChild(h(`<div class="mh">${esc(it.header)}</div>`)); return; }
+    const isCheck = it.check !== undefined;
+    const el = h(`<div class="mi${it.disabled ? ' dis' : ''}${it.bold ? ' bold' : ''}${it.danger ? ' danger' : ''}">${icon(isCheck ? 'check' : (it.icon || 'file'))}<span>${esc(it.label)}</span>${it.key ? `<span class="key">${esc(it.key)}</span>` : ''}</div>`);
+    if (isCheck ? !it.check : !it.icon) el.querySelector('.ico').style.visibility = 'hidden';
+    if (!it.disabled) el.onclick = () => {
+      // Häkchen-Einträge mit keepOpen: im offenen Menü umschalten (kein Schließen und Neuöffnen)
+      if (isCheck && it.keepOpen) {
+        const on = it.action ? it.action() : !it.check;
+        it.check = !!on;
+        el.querySelector('.ico').style.visibility = it.check ? '' : 'hidden';
+        return;
+      }
+      closeMenus(); it.action && it.action();
+    };
+    m.appendChild(el);
+  });
+  $('#menuLayer').appendChild(m);
+  // immer ganz im Fenster: Größe ohne die Einblend-Animation messen (offsetWidth/-Height),
+  // reicht der Platz unten/rechts nicht, wie bei Windows nach oben/links aufklappen
+  const W = window.innerWidth, H = window.innerHeight, M = 6;
+  m.style.maxHeight = (H - 2 * M) + 'px';
+  m.style.overflowY = 'auto';
+  const w = m.offsetWidth, hh = m.offsetHeight;
+  let left = x + w + M > W ? x - w : x;
+  let top = y + hh + M > H ? y - hh : y;
+  left = Math.max(M, Math.min(left, W - w - M));
+  top = Math.max(M, Math.min(top, H - hh - M));
+  m.style.left = left + 'px';
+  m.style.top = top + 'px';
+  m.style.transformOrigin = (left < x ? 'right' : 'left') + ' ' + (top < y ? 'bottom' : 'top');
+}
+function closeMenus() { $('#menuLayer').innerHTML = ''; }
+document.addEventListener('mousedown', e => { if (!e.target.closest('.menu')) closeMenus(); }, true);
+window.addEventListener('blur', closeMenus);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenus(); });
+
+// ---------------------------------------------------------------- Spaltenbreiten per Ziehen
+// Wie im Windows-Explorer: Ziehen am rechten Rand ändert nur diese eine Spalte, alle Spalten rechts
+// davon wandern mit. Die Tabelle ist so breit wie die Summe der Spalten (rechts bleibt ggf. Platz frei,
+// bei zu breiter Tabelle wird waagrecht geblättert). Doppelklick auf den Griff: Breite an den Inhalt anpassen.
+// widths: Array in px (wird geändert), save(widths) nach dem Loslassen
+function attachColResize(table, widths, save) {
+  const MIN = 36;
+  const cols = $$('col', table), ths = $$('thead th', table);
+  const apply = () => {
+    table.style.tableLayout = 'fixed';
+    cols.forEach((c, i) => { c.style.width = (widths[i] || 100) + 'px'; });
+    const sum = widths.reduce((a, b) => a + b, 0);
+    table.style.width = sum + 'px';
+    table.style.minWidth = '';
+  };
+  apply();
+  ths.forEach((th, i) => {
+    if (i >= widths.length) return;
+    const rz = document.createElement('span');
+    rz.className = 'col-rz';
+    rz.title = 'Breite ändern (ziehen, Doppelklick = an Inhalt anpassen)';
+    th.appendChild(rz);
+    rz.addEventListener('click', e => e.stopPropagation());
+    rz.addEventListener('dblclick', e => {
+      e.stopPropagation();
+      // breitesten Inhalt der Spalte messen
+      const m = document.createElement('span');
+      m.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;left:-9999px;top:0';
+      document.body.appendChild(m);
+      let best = 0;
+      const measure = cell => {
+        const cs = getComputedStyle(cell);
+        m.style.font = cs.font;
+        m.innerHTML = cell.innerHTML;
+        $$('.col-rz', m).forEach(x => x.remove());
+        best = Math.max(best, m.getBoundingClientRect().width + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + 4);
+      };
+      measure(th);
+      $$('tbody tr', table).slice(0, 800).forEach(tr => { const td = tr.children[i]; if (td && !td.colSpan || (td && td.colSpan === 1)) measure(td); });
+      m.remove();
+      widths[i] = Math.max(MIN, Math.min(900, Math.ceil(best)));
+      apply();
+      save(widths);
+    });
+    rz.addEventListener('mousedown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const x0 = e.clientX;
+      const w0 = widths[i];
+      document.body.classList.add('col-resizing');
+      rz.classList.add('on');
+      const mv = ev => {
+        widths[i] = Math.max(MIN, Math.round(w0 + ev.clientX - x0));
+        apply();
+      };
+      const up = () => {
+        document.removeEventListener('mousemove', mv);
+        document.removeEventListener('mouseup', up);
+        document.body.classList.remove('col-resizing');
+        rz.classList.remove('on');
+        table.dataset.justResized = '1';           // folgenden Klick (Sortieren) ignorieren
+        setTimeout(() => { delete table.dataset.justResized; }, 0);
+        save(widths);
+      };
+      document.addEventListener('mousemove', mv);
+      document.addEventListener('mouseup', up);
+    });
+  });
+}
+
+// ---------------------------------------------------------------- Projektordner
+// Ausgabeordner für Fertigungsdaten: <Revision>\production (alte Projekte ohne diesen Ordner: \fertigung)
+async function prodDir(dir) {
+  const p = P.join(dir, 'production'), f = P.join(dir, 'fertigung');
+  const [pi, fi] = await Promise.all([invoke('path_info', { path: p }), invoke('path_info', { path: f })]);
+  return !pi.exists && fi.exists ? f : p;
+}
+
+// Ausgabeordner zu einem Projektdatei-Ordner: neue Struktur <Rev>\cad-data -> <Rev>\cam-data, production, .misc;
+// alte Projekte: alles in production bzw. fertigung neben den KiCad-Dateien
+async function outDirs(proDir) {
+  if (P.name(proDir).toLowerCase() === 'cad-data') {
+    const r = P.dir(proDir);
+    return { cam: P.join(r, 'cam-data'), prod: P.join(r, 'production'), misc: P.join(r, '.misc'), rev: r };
+  }
+  const f = await prodDir(proDir);
+  return { cam: f, prod: f, misc: f, rev: null };
+}
+
+// ---------------------------------------------------------------- Trennlinie zum Ziehen (Breite eines Bereichs)
+// handle: das Griff-Element; host: Element, an dem die CSS-Variable gesetzt wird; side: 'left' = der Bereich
+// links vom Griff wird breiter, wenn nach rechts gezogen wird; 'right' = der Bereich rechts davon
+async function attachSplitter(handle, { host, cssVar, setting, side = 'left', min = 160, max = 900, def }) {
+  const apply = w => host.style.setProperty(cssVar, Math.round(w) + 'px');
+  const saved = parseInt(await Settings.get(setting), 10);
+  apply(saved > 0 ? Math.min(max, Math.max(min, saved)) : def);
+  handle.title = 'Breite ändern (ziehen, Doppelklick = Standard)';
+  handle.addEventListener('dblclick', () => { apply(def); Settings.set(setting, String(def)); });
+  handle.addEventListener('mousedown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const x0 = e.clientX;
+    const w0 = parseFloat(getComputedStyle(host).getPropertyValue(cssVar)) || def;
+    document.body.classList.add('col-resizing');
+    handle.classList.add('on');
+    let w = w0;
+    const mv = ev => {
+      const dx = ev.clientX - x0;
+      w = Math.min(max, Math.max(min, side === 'left' ? w0 + dx : w0 - dx));
+      apply(w);
+    };
+    const up = () => {
+      document.removeEventListener('mousemove', mv);
+      document.removeEventListener('mouseup', up);
+      document.body.classList.remove('col-resizing');
+      handle.classList.remove('on');
+      Settings.set(setting, String(Math.round(w)));
+    };
+    document.addEventListener('mousemove', mv);
+    document.addEventListener('mouseup', up);
+  });
+}
+
+// ---------------------------------------------------------------- Zwischenablage
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; }
+  catch {
+    const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand('copy'); ta.remove(); return ok;
+  }
+}
+
+// Datei-/Ordnerauswahl von Windows: solange sie offen ist, ist das Hauptfenster gesperrt
+// (Mausklicks und Tasten gehen nicht an die Oberfläche)
+async function pickDialog(cmd, args) {
+  const back = h(`<div class="backdrop pick-lock"><div class="pick-hint">${icon('folderOpen')}<span>Auswahlfenster ist geöffnet – bitte dort eine Datei bzw. einen Ordner wählen oder „Abbrechen“ klicken.</span></div></div>`);
+  const block = e => { e.preventDefault(); e.stopPropagation(); };
+  document.addEventListener('keydown', block, true);
+  document.addEventListener('keyup', block, true);
+  $('#modalLayer').appendChild(back);
+  try { return await invoke(cmd, args); }
+  finally {
+    document.removeEventListener('keydown', block, true);
+    document.removeEventListener('keyup', block, true);
+    back.remove();
+  }
+}
+
+async function openPath(p) {
+  try { await invoke('open_path', { path: p }); }
+  catch (e) { msg.warn('Konnte nicht geöffnet werden:\n' + p + '\n\n' + e); }
+}
+async function showInExplorer(p) {
+  try { await invoke('show_in_explorer', { path: p }); }
+  catch (e) { msg.warn(String(e)); }
+}

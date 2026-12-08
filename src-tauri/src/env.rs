@@ -1,0 +1,427 @@
+// Umgebung: Einstellungen, Geheimnisse (DPAPI), Bibliotheks- und Projektordner, KiCad-Installationen, Git
+use serde::Serialize;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+pub const KICAD_PROCESSES: [&str; 7] = [
+    "kicad", "eeschema", "pcbnew", "pl_editor", "gerbview", "bitmap2component", "pcb_calculator",
+];
+
+pub fn env_path(var: &str) -> Option<PathBuf> {
+    std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+pub fn documents_dir() -> PathBuf {
+    env_path("USERPROFILE").unwrap_or_default().join("Documents")
+}
+
+pub fn no_window(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+// ------------------------------------------------------------------ Programmordner in AppData
+// %APPDATA%\KiCadEngineeringDesktop: Einstellungen (settings.txt) und eigenes Lager (lager.json)
+pub fn app_data_dir() -> PathBuf {
+    env_path("APPDATA").unwrap_or_else(std::env::temp_dir).join("KiCadEngineeringDesktop")
+}
+
+// ------------------------------------------------------------------ Einstellungen
+// gleiche Datei wie die bisherige C#-App: %APPDATA%\KiCadEngineeringDesktop\settings.txt (Schlüssel=Wert)
+fn settings_file() -> PathBuf {
+    app_data_dir().join("settings.txt")
+}
+
+// ------------------------------------------------------------------ Eigenes Lager
+// %APPDATA%\KiCadEngineeringDesktop\lager.json (LCSC-Nummer -> Stück). Fehlt die Datei, wird sie angelegt:
+// einmalig mit dem Inhalt der früheren Ablage <Bibliothek>\.misc\lager.json, sonst leer ({}).
+// Die alte Datei bleibt unverändert liegen.
+pub fn lager_file() -> PathBuf {
+    app_data_dir().join("lager.json")
+}
+
+pub fn ensure_lager_file(lib: Option<&Path>) -> Result<(PathBuf, bool), String> {
+    let f = lager_file();
+    if f.is_file() {
+        return Ok((f, false));
+    }
+    fs::create_dir_all(app_data_dir()).map_err(|e| format!("{}: {}", app_data_dir().display(), e))?;
+    let old = lib.map(|l| l.join(".misc").join("lager.json")).filter(|p| p.is_file());
+    let text = old
+        .as_ref()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .map(|t| t.trim_start_matches('\u{feff}').to_string())
+        .filter(|t| serde_json::from_str::<serde_json::Value>(t).map(|v| v.is_object()).unwrap_or(false));
+    let migrated = text.is_some();
+    let body = text.unwrap_or_else(|| "{}\n".to_string());
+    let mut s = String::from("\u{feff}");
+    s.push_str(&body.replace("\r\n", "\n").replace('\n', "\r\n"));
+    fs::write(&f, s).map_err(|e| format!("{}: {}", f.display(), e))?;
+    Ok((f, migrated))
+}
+
+fn load_settings() -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = Vec::new();
+    if let Ok(t) = fs::read_to_string(settings_file()) {
+        for line in t.trim_start_matches('\u{feff}').lines() {
+            if let Some(i) = line.find('=') {
+                if i == 0 {
+                    continue;
+                }
+                let k = line[..i].trim().to_string();
+                let val = line[i + 1..].trim().to_string();
+                if let Some(e) = v.iter_mut().find(|(a, _)| a.eq_ignore_ascii_case(&k)) {
+                    e.1 = val;
+                } else {
+                    v.push((k, val));
+                }
+            }
+        }
+    }
+    v
+}
+
+pub fn get_setting(key: &str) -> Option<String> {
+    load_settings().into_iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v)
+}
+
+pub fn set_setting(key: &str, value: &str) {
+    let mut v = load_settings();
+    let value = value.replace('\r', " ").replace('\n', " ");
+    if let Some(e) = v.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(key)) {
+        e.1 = value;
+    } else {
+        v.push((key.to_string(), value));
+    }
+    let mut s = String::from("\u{feff}");
+    for (k, val) in &v {
+        s.push_str(k);
+        s.push('=');
+        s.push_str(val);
+        s.push_str("\r\n");
+    }
+    let f = settings_file();
+    if let Some(d) = f.parent() {
+        let _ = fs::create_dir_all(d);
+    }
+    let _ = fs::write(f, s);
+}
+
+// ------------------------------------------------------------------ PowerShell-Hilfen
+pub fn powershell_exe() -> PathBuf {
+    let p = env_path("SystemRoot")
+        .unwrap_or_else(|| PathBuf::from("C:\\Windows"))
+        .join("System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+    if p.exists() {
+        p
+    } else {
+        PathBuf::from("powershell.exe")
+    }
+}
+
+pub fn temp_script(text: &str) -> Result<PathBuf, String> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let p = std::env::temp_dir().join(format!("KED_{}_{}.ps1", std::process::id(), nanos));
+    let mut s = String::from("\u{feff}");
+    s.push_str(&text.replace("\r\n", "\n").replace('\n', "\r\n"));
+    fs::write(&p, s).map_err(|e| e.to_string())?;
+    Ok(p)
+}
+
+// kurzes PowerShell-Skript unsichtbar ausführen, Standardausgabe zurückgeben
+pub fn run_ps_capture(script: &str, envs: &[(&str, String)]) -> Result<String, String> {
+    let f = temp_script(script)?;
+    let mut cmd = Command::new(powershell_exe());
+    cmd.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]);
+    cmd.arg(&f);
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    no_window(&mut cmd);
+    let out = cmd.output();
+    let _ = fs::remove_file(&f);
+    let out = out.map_err(|e| e.to_string())?;
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if err.is_empty() { stdout } else { err });
+    }
+    Ok(stdout)
+}
+
+fn to_hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{:02X}", x)).collect()
+}
+
+fn from_hex(s: &str) -> Option<Vec<u8>> {
+    let s = s.trim();
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
+}
+
+// Geheimnisse wie in der C#-App: DPAPI (CurrentUser) mit Entropie "KiCadEngineeringDesktop", Base64
+pub fn get_secret(key: &str) -> Option<String> {
+    let v = get_setting(key)?;
+    if v.is_empty() {
+        return None;
+    }
+    let script = r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Security
+$b = [Convert]::FromBase64String($env:KED_IN)
+$e = [Text.Encoding]::UTF8.GetBytes('KiCadEngineeringDesktop')
+$p = [Security.Cryptography.ProtectedData]::Unprotect($b, $e, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+[Console]::Out.Write(([BitConverter]::ToString($p) -replace '-', ''))
+"#;
+    let hex = run_ps_capture(script, &[("KED_IN", v)]).ok()?;
+    let bytes = from_hex(&hex)?;
+    String::from_utf8(bytes).ok()
+}
+
+pub fn set_secret(key: &str, value: &str) -> Result<(), String> {
+    if value.is_empty() {
+        set_setting(key, "");
+        return Ok(());
+    }
+    let script = r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Security
+$h = $env:KED_IN
+$b = New-Object byte[] ($h.Length / 2)
+for ($i = 0; $i -lt $b.Length; $i++) { $b[$i] = [Convert]::ToByte($h.Substring(2 * $i, 2), 16) }
+$e = [Text.Encoding]::UTF8.GetBytes('KiCadEngineeringDesktop')
+$p = [Security.Cryptography.ProtectedData]::Protect($b, $e, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+[Console]::Out.Write([Convert]::ToBase64String($p))
+"#;
+    let b64 = run_ps_capture(script, &[("KED_IN", to_hex(value.as_bytes()))])?;
+    if b64.is_empty() {
+        return Err("Verschlüsselung fehlgeschlagen".into());
+    }
+    set_setting(key, &b64);
+    Ok(())
+}
+
+// ------------------------------------------------------------------ Ordner
+pub fn is_library_root(d: &Path) -> bool {
+    d.join("symbols").is_dir() && d.join("footprints").is_dir()
+}
+
+pub fn exe_dir() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|x| x.to_path_buf()))
+        .unwrap_or_default()
+}
+
+// 1. vom Programmordner aufwärts, 2. gespeicherte Einstellung, 3. Dokumente\KiCad\LIBRARY
+pub fn find_library_root() -> Option<PathBuf> {
+    let mut d = Some(exe_dir());
+    while let Some(x) = d {
+        if is_library_root(&x) {
+            return Some(x);
+        }
+        d = x.parent().map(|p| p.to_path_buf());
+    }
+    if let Some(s) = get_setting("LibraryRoot") {
+        let p = PathBuf::from(s);
+        if is_library_root(&p) {
+            return Some(p);
+        }
+    }
+    let def = documents_dir().join("KiCad").join("LIBRARY");
+    if is_library_root(&def) {
+        return Some(def);
+    }
+    None
+}
+
+pub fn find_projects_root(lib: Option<&Path>) -> PathBuf {
+    if let Some(s) = get_setting("ProjectsRoot") {
+        let p = PathBuf::from(s);
+        if p.is_dir() {
+            return p;
+        }
+    }
+    if let Some(l) = lib {
+        if let Some(parent) = l.parent() {
+            let p = parent.join("Projekte");
+            if p.is_dir() {
+                return p;
+            }
+        }
+    }
+    documents_dir().join("KiCad").join("Projekte")
+}
+
+pub fn same_path(a: &str, b: &str) -> bool {
+    let x = a.replace('/', "\\");
+    let y = b.replace('/', "\\");
+    x.trim_end_matches('\\').eq_ignore_ascii_case(y.trim_end_matches('\\'))
+        || x.trim_end_matches('\\').to_lowercase() == y.trim_end_matches('\\').to_lowercase()
+}
+
+// ------------------------------------------------------------------ KiCad
+#[derive(Serialize, Clone)]
+pub struct KiCadInstall {
+    pub version: String,
+    pub dir: String,
+    pub kicad_exe: String,
+    pub cli_exe: Option<String>,
+}
+
+fn version_key(v: &str) -> Vec<u32> {
+    v.split('.').map(|p| p.trim().parse::<u32>().unwrap_or(0)).collect()
+}
+
+pub fn find_kicad() -> Vec<KiCadInstall> {
+    let mut bases: Vec<PathBuf> = Vec::new();
+    for var in ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"] {
+        if let Some(p) = env_path(var) {
+            bases.push(p);
+        }
+    }
+    if let Some(p) = env_path("LOCALAPPDATA") {
+        bases.push(p.join("Programs"));
+    }
+    let mut list: Vec<KiCadInstall> = Vec::new();
+    for b in bases {
+        let k = b.join("KiCad");
+        let rd = match fs::read_dir(&k) {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
+        for e in rd.flatten() {
+            let d = e.path();
+            let exe = d.join("bin").join("kicad.exe");
+            if !exe.is_file() {
+                continue;
+            }
+            let ds = d.to_string_lossy().to_string();
+            if list.iter().any(|x| x.dir.eq_ignore_ascii_case(&ds)) {
+                continue;
+            }
+            let cli = d.join("bin").join("kicad-cli.exe");
+            list.push(KiCadInstall {
+                version: e.file_name().to_string_lossy().to_string(),
+                dir: ds,
+                kicad_exe: exe.to_string_lossy().to_string(),
+                cli_exe: if cli.is_file() { Some(cli.to_string_lossy().to_string()) } else { None },
+            });
+        }
+    }
+    list.sort_by(|a, b| version_key(&b.version).cmp(&version_key(&a.version)));
+    list
+}
+
+// "10.0.8" -> "10.0"
+pub fn config_version(v: &str) -> String {
+    let p: Vec<&str> = v.split('.').collect();
+    if p.len() >= 2 {
+        format!("{}.{}", p[0], p[1])
+    } else if v.is_empty() {
+        "10.0".into()
+    } else {
+        v.to_string()
+    }
+}
+
+// KICAD_LIBRARY aus %APPDATA%\kicad\<ver>\kicad_common.json
+pub fn read_kicad_library_var(cfg_ver: &str) -> Option<String> {
+    let f = env_path("APPDATA")?.join("kicad").join(cfg_ver).join("kicad_common.json");
+    let t = fs::read_to_string(f).ok()?;
+    let j: serde_json::Value = serde_json::from_str(t.trim_start_matches('\u{feff}')).ok()?;
+    j.get("environment")?.get("vars")?.get("KICAD_LIBRARY")?.as_str().map(|s| s.to_string())
+}
+
+// laufende KiCad-Programme (tasklist)
+pub fn running_kicad() -> Vec<String> {
+    let mut cmd = Command::new("tasklist.exe");
+    cmd.args(["/FO", "CSV", "/NH"]);
+    no_window(&mut cmd);
+    let mut r: Vec<String> = Vec::new();
+    if let Ok(out) = cmd.output() {
+        let t = String::from_utf8_lossy(&out.stdout).to_lowercase();
+        for line in t.lines() {
+            let name = line.trim().trim_start_matches('"');
+            let name = name.split('"').next().unwrap_or("");
+            let name = name.trim_end_matches(".exe");
+            if KICAD_PROCESSES.contains(&name) && !r.iter().any(|x| x == name) {
+                r.push(name.to_string());
+            }
+        }
+    }
+    r
+}
+
+// ------------------------------------------------------------------ Git (ohne git.exe)
+pub fn git_branch(repo: &Path) -> Option<String> {
+    let head = fs::read_to_string(repo.join(".git").join("HEAD")).ok()?;
+    let head = head.trim();
+    if let Some(b) = head.strip_prefix("ref: refs/heads/") {
+        Some(b.to_string())
+    } else {
+        Some(head.chars().take(7).collect())
+    }
+}
+
+pub fn git_remote_url(repo: &Path) -> Option<String> {
+    let cfg = fs::read_to_string(repo.join(".git").join("config")).ok()?;
+    let mut in_origin = false;
+    for line in cfg.lines() {
+        let t = line.trim();
+        if t.starts_with('[') {
+            in_origin = t.replace(' ', "") == "[remote\"origin\"]";
+            continue;
+        }
+        if in_origin {
+            if let Some(rest) = t.strip_prefix("url") {
+                let rest = rest.trim_start();
+                if let Some(v) = rest.strip_prefix('=') {
+                    return Some(v.trim().to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+// git@github.com:owner/repo.git -> https://github.com/owner/repo
+pub fn git_web_url(remote: &str) -> Option<String> {
+    let mut u = remote.trim().to_string();
+    if u.is_empty() {
+        return None;
+    }
+    if let Some(rest) = u.strip_prefix("git@") {
+        if let Some(i) = rest.find(':') {
+            u = format!("https://{}/{}", &rest[..i], &rest[i + 1..]);
+        }
+    }
+    if let Some(rest) = u.strip_prefix("ssh://git@") {
+        u = format!("https://{}", rest);
+    }
+    if let Some(rest) = u.strip_prefix("https://") {
+        if let Some(at) = rest.find('@') {
+            if !rest[..at].contains('/') {
+                u = format!("https://{}", &rest[at + 1..]);
+            }
+        }
+    }
+    if let Some(x) = u.strip_suffix(".git") {
+        u = x.to_string();
+    }
+    Some(u)
+}

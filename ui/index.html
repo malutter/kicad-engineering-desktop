@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KiCad Engineering Desktop</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <!-- Seitenleiste -->
+    <aside id="sidebar">
+      <div class="brand">
+        <div class="brand-logo" data-icon="chip"></div>
+        <div class="brand-text">
+          <div class="brand-title">KiCad</div>
+          <div class="brand-sub">Engineering Desktop</div>
+        </div>
+      </div>
+      <nav id="nav">
+        <button class="nav-item" data-page="overview" title="Übersicht"><span data-icon="home"></span><span>Übersicht</span></button>
+        <button class="nav-item" data-page="tools" title="Werkzeuge"><span data-icon="wrench"></span><span>Werkzeuge</span><span class="nav-badge" id="navRunning" hidden></span></button>
+        <button class="nav-item" data-page="parts" title="Bauteile"><span data-icon="chip"></span><span>Bauteile</span></button>
+        <button class="nav-item" data-page="reports" title="Berichte"><span data-icon="chart"></span><span>Berichte</span></button>
+        <button class="nav-item" data-page="docs" title="Dokumentation"><span data-icon="book"></span><span>Dokumentation</span></button>
+        <button class="nav-item" data-page="settings" title="Einstellungen"><span data-icon="gear"></span><span>Einstellungen</span></button>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="theme-switch" id="themeSwitch" role="radiogroup" title="Darstellung">
+          <button data-theme-mode="Light" title="Hell"><span data-icon="sun"></span></button>
+          <button data-theme-mode="Auto" title="Automatisch (wie Windows)"><span data-icon="auto"></span></button>
+          <button data-theme-mode="Dark" title="Dunkel"><span data-icon="moon"></span></button>
+        </div>
+        <div class="version" id="version"></div>
+      </div>
+    </aside>
+
+    <!-- Inhalt -->
+    <main id="main">
+      <header id="topbar">
+        <div class="top-title">
+          <h1 id="pageTitle">Übersicht</h1>
+          <div class="top-sub" id="libPath"></div>
+        </div>
+        <div class="top-actions">
+          <button class="btn ghost" id="btnLibRoot" title="Bibliotheksordner wechseln …"><span data-icon="library"></span><span class="lbl">Bibliotheksordner wechseln …</span></button>
+          <button class="btn ghost" id="btnProjRoot" title="Projektordner wechseln …"><span data-icon="folder"></span><span class="lbl">Projektordner wechseln …</span></button>
+          <button class="btn ghost" id="btnPalette" title="Schnellsuche (Strg+K)"><span data-icon="search"></span><span class="lbl">Suchen</span><kbd class="lbl">Strg+K</kbd></button>
+          <button class="icon-btn" id="btnRefresh" title="Aktualisieren (F5)"><span data-icon="refresh"></span></button>
+        </div>
+      </header>
+
+      <section class="page" id="page-overview"></section>
+      <section class="page" id="page-tools"></section>
+      <section class="page" id="page-parts"></section>
+      <section class="page" id="page-reports"></section>
+      <section class="page" id="page-docs"></section>
+      <section class="page" id="page-settings"></section>
+
+      <footer id="statusbar">
+        <span class="status-dot" id="statusDot"></span>
+        <span id="statusText">Bereit</span>
+        <span class="status-right" id="statusRight"></span>
+      </footer>
+    </main>
+  </div>
+
+  <div id="menuLayer"></div>
+  <div id="modalLayer"></div>
+  <div id="toastLayer"></div>
+  <div id="dropHint" hidden><div><span data-icon="file"></span>Schaltplan oder Projekt hier ablegen – wird für „BOM exportieren“ übernommen</div></div>
+
+  <script src="icons.js"></script>
+  <script src="util.js"></script>
+  <script src="markdown.js"></script>
+  <script src="overview.js"></script>
+  <script src="projects.js"></script>
+  <script src="tools.js"></script>
+  <script src="tools2.js"></script>
+  <script src="parts.js"></script>
+  <script src="extras.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
