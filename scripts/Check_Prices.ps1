@@ -7,7 +7,8 @@
   - dokumentiert den in der Bibliothek hinterlegten Preis (Feld "Price (EUR, <Menge> pcs)")
   - holt live von LCSC den aktuellen Preis (gleiche Regel wie in der Bibliothek:
     Preisstaffel, die 500 Stueck abdeckt, USD / 1.0963) und den Lagerbestand
-  - zeigt Preisunterschiede an; Lagerbestand unter 1000 Stueck wird rot markiert
+  - zeigt Preisunterschiede an; rot markiert wird ein Bauteil nur, wenn kein Lieferant (LCSC bzw.
+    Mouser) mindestens -LagerMin Stueck auf Lager hat
   - speichert den Bericht als HTML in %APPDATA%\KiCadEngineeringDesktop\log\
   - traegt danach die neuen Werte in die Symbole ein: Feld "Price (EUR, <Menge> pcs)" und
     Feld "Stock (LCSC)" (Lagerbestand mit Datum, wird bei Bedarf angelegt).
@@ -27,7 +28,7 @@ param(
     [string]$LibraryRoot = "",
     [double]$UsdEur = 0,           # nur Notfall: LCSC liefert Euro direkt; 0 = bei Bedarf EZB-Kurs holen
     [int]$Menge = 500,             # Preisstaffel, die diese Menge abdeckt
-    [int]$LagerMin = 1000,         # darunter wird der Lagerbestand rot angezeigt
+    [int]$LagerMin = 1000,         # hat kein Lieferant mindestens so viele Stueck, wird das Bauteil rot angezeigt
     [switch]$KeinBrowser,
     [switch]$NichtEintragen,       # nur Bericht, nichts in die Bibliothek schreiben
     [switch]$Ja,                   # ohne Rueckfrage eintragen, auch wenn KiCad geoeffnet ist
@@ -99,7 +100,7 @@ try {
         Write-Host ("{0} Symbole ohne LCSC-Nummer (werden nicht geprueft):" -f $ohneLcsc.Count) -ForegroundColor Yellow
         foreach ($s in $ohneLcsc) { Write-Host ("   " + $s) -ForegroundColor Yellow }
     }
-    Write-Host ("Preisregel: Staffel fuer {0} Stueck, Euro-Preise direkt von LCSC; Lager rot unter {1} Stueck" -f $Menge, $LagerMin)
+    Write-Host ("Preisregel: Staffel fuer {0} Stueck, Preise in EUR; rot, wenn kein Lieferant mindestens {1} Stueck auf Lager hat" -f $Menge, $LagerMin)
 
     # Nur noch Notfall: falls ein Haendler doch USD liefert, mit dem EZB-Referenzkurs umrechnen
     $script:usdEurCache = $UsdEur
@@ -339,6 +340,15 @@ try {
     function FmtDiff($v, [int]$dec) { if ($null -eq $v) { return "-" }; $s = ([double]$v).ToString("N$dec", $De); if ($v -gt 0) { "+" + $s } else { $s } }
 
     # ---- 4. Ausgabe in der Konsole ---------------------------------------------------
+    # knapp ist ein Bauteil nur, wenn kein Lieferant mindestens $LagerMin Stueck auf Lager hat
+    # (gleiche Regel wie auf der Seite Bauteile im Programm)
+    function BestStock($p) {
+        $best = -1
+        if ($null -ne $p.Lager) { $best = [math]::Max($best, [double]$p.Lager) }
+        if ($useMouser -and $p.MouserStatus -ne "nicht bei Mouser" -and $null -ne $p.MouserLager) { $best = [math]::Max($best, [double]$p.MouserLager) }
+        return $best
+    }
+    function IsLow($p) { $b = BestStock $p; return ($b -ge 0 -and $b -lt $LagerMin) }
     Write-Host ""
     $hdr = "{0,-16} {1,-30} {2,-10} {3,10} {4,10} {5,10} {6,8} {7,12}" -f "Bibliothek", "Symbol", "LCSC", "Bib. EUR", "Live EUR", "Diff EUR", "Diff %", "Lager"
     if ($useMouser) { $hdr += " {0,11} {1,12}" -f "Mouser EUR", "Mouser Lager" }
@@ -349,24 +359,20 @@ try {
         if ($useMouser) { $line += " {0,11} {1,12}" -f (Fmt $p.MouserEur 4), $(if ($p.MouserStatus -eq "nicht bei Mouser") { "-" } else { Fmt $p.MouserLager 0 }) }
         $col = "Gray"
         if ($p.Status -eq "teurer") { $col = "Yellow" } elseif ($p.Status -eq "billiger") { $col = "Cyan" }
-        if ($p.Status -like "Fehler*" -or ($null -ne $p.Lager -and $p.Lager -lt $LagerMin)) { $col = "Red" }
+        if ($p.Status -like "Fehler*" -or (IsLow $p)) { $col = "Red" }
         Write-Host $line -ForegroundColor $col
     }
     $chg = @($parts | Where-Object { $_.Status -eq "teurer" -or $_.Status -eq "billiger" })
-    $low = @($parts | Where-Object { $null -ne $_.Lager -and $_.Lager -lt $LagerMin })
+    $low = @($parts | Where-Object { IsLow $_ })
     $err = @($parts | Where-Object { $_.Status -like "Fehler*" })
     Write-Host ""
     Write-Host ("Preisaenderungen: {0}   (gelb = teurer, tuerkis = billiger)" -f $chg.Count) -ForegroundColor $(if ($chg.Count) { "Yellow" } else { "Green" })
-    Write-Host ("Lager unter {0} Stueck: {1}" -f $LagerMin, $low.Count) -ForegroundColor $(if ($low.Count) { "Red" } else { "Green" })
-    foreach ($p in $low) { Write-Host ("   {0}\{1}  {2}  Lager {3}" -f $p.Bibliothek, $p.Symbol, $p.LCSC, (Fmt $p.Lager 0)) -ForegroundColor Red }
-    if ($err.Count) { Write-Host ("Fehler beim Abruf: {0}" -f $err.Count) -ForegroundColor Red }
-    $cheaperM = @(); $notM = @()
-    if ($useMouser) {
-        $cheaperM = @($parts | Where-Object { $null -ne $_.MouserEur -and $null -ne $_.PreisLive -and $_.MouserEur -lt $_.PreisLive })
-        $notM = @($parts | Where-Object { $_.MouserStatus -eq "nicht bei Mouser" })
-        Write-Host ("Bei Mouser guenstiger als bei LCSC: {0}" -f $cheaperM.Count) -ForegroundColor Cyan
-        Write-Host ("Nicht bei Mouser gefunden: {0}" -f $notM.Count) -ForegroundColor DarkGray
+    Write-Host ("Bei keinem Lieferanten mindestens {0} Stueck auf Lager: {1}" -f $LagerMin, $low.Count) -ForegroundColor $(if ($low.Count) { "Red" } else { "Green" })
+    foreach ($p in $low) {
+        $ml = if ($useMouser) { if ($p.MouserStatus -eq "nicht bei Mouser") { "  Mouser -" } else { "  Mouser " + (Fmt $p.MouserLager 0) } } else { "" }
+        Write-Host ("   {0}\{1}  {2}  LCSC {3}{4}" -f $p.Bibliothek, $p.Symbol, $p.LCSC, (Fmt $p.Lager 0), $ml) -ForegroundColor Red
     }
+    if ($err.Count) { Write-Host ("Fehler beim Abruf: {0}" -f $err.Count) -ForegroundColor Red }
 
     # ---- 5. Bericht speichern (HTML) ---------------------------------------------------
     $outDir = $logDir
@@ -374,12 +380,6 @@ try {
     $stamp = Get-Date -Format "yyyy-MM-dd_HHmm"
 
     function ConvertTo-HtmlText([string]$s) { [Net.WebUtility]::HtmlEncode($s) }
-    function IsLow($p) {
-        if ($null -ne $p.Lager -and $p.Lager -lt $LagerMin) { return $true }
-        if ($useMouser -and $p.MouserStatus -ne "nicht bei Mouser" -and $null -ne $p.MouserLager -and $p.MouserLager -lt $LagerMin) { return $true }
-        return $false
-    }
-    $lowAny = @($parts | Where-Object { IsLow $_ })
     function MouserCells($p) {
         $best = ($null -ne $p.MouserEur -and $null -ne $p.PreisLive -and $p.MouserEur -lt $p.PreisLive)
         $price = Fmt $p.MouserEur 4
@@ -388,16 +388,16 @@ try {
               else { "-" }
         $stock = if ($p.MouserStatus -eq "nicht bei Mouser") { "<span class='na'>nicht gelistet</span>" } else { Fmt $p.MouserLager 0 }
         $lowM = ($null -ne $p.MouserLager -and $p.MouserLager -lt $LagerMin -and $p.MouserStatus -ne "nicht bei Mouser")
-        return "<td class='m'>$nr</td><td class='n m$(if ($best) { ' best' })'>$price</td><td class='n m$(if ($lowM) { ' lowm' })'>$stock</td>"
+        return "<td class='m'>$nr</td><td class='n m$(if ($best) { ' best' })'>$price</td><td class='n m$(if ($lowM) { ' lowc' })'>$stock</td>"
     }
     $tr = foreach ($p in $parts) {
         $cls = @()
-        # rot, wenn LCSC oder Mouser (falls dort gelistet) weniger als $LagerMin Stueck hat
+        # Zeile rot nur, wenn kein Lieferant mindestens $LagerMin Stueck hat; einzelne knappe Lagerzahlen nur roter Text
         if (IsLow $p) { $cls += "low" }
         if ($p.Status -like "Fehler*") { $cls += "err" }
         $title = if ($p.Status -like "Fehler*") { " title='" + (ConvertTo-HtmlText $p.Status) + "'" } else { "" }
         "<tr class='$($cls -join ' ')'$title><td>$(ConvertTo-HtmlText $p.Bibliothek)</td><td>$(ConvertTo-HtmlText $p.Symbol)</td><td>$(ConvertTo-HtmlText $p.MPN)</td><td><a href='https://www.lcsc.com/product-detail/$($p.LCSC).html' target='_blank'>$($p.LCSC)</a></td>" +
-        "<td class='n'>$(Fmt $p.PreisLive 4)</td><td class='n'>$(Fmt $p.Lager 0)</td>" + $(if ($useMouser) { MouserCells $p } else { "" }) + "</tr>"
+        "<td class='n'>$(Fmt $p.PreisLive 4)</td><td class='n$(if ($null -ne $p.Lager -and $p.Lager -lt $LagerMin) { ' lowc' })'>$(Fmt $p.Lager 0)</td>" + $(if ($useMouser) { MouserCells $p } else { "" }) + "</tr>"
     }
     $html = @"
 <!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>Preisbericht $stamp</title>
@@ -405,17 +405,25 @@ try {
 body{font-family:Segoe UI,Arial,sans-serif;font-size:13px;margin:20px;color:#222}
 h1{font-size:18px;margin:0 0 4px} .sub{color:#666;margin-bottom:12px}
 .sum span{display:inline-block;margin-right:18px;padding:4px 8px;border-radius:4px;background:#f2f2f2}
-table{border-collapse:collapse;margin-top:12px} th,td{padding:3px 8px;border-bottom:1px solid #e4e4e4;white-space:nowrap}
-th{background:#f5f5f5;position:sticky;top:0;cursor:pointer;text-align:left} td.n{text-align:right;font-variant-numeric:tabular-nums}
+.bar{display:flex;align-items:center;gap:14px;margin-top:10px}
+table{border-collapse:collapse;margin-top:12px} th,td{padding:3px 8px;border-bottom:1px solid #e4e4e4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
+th{background:#f5f5f5;position:sticky;top:0;cursor:pointer;text-align:left;z-index:1} td.n{text-align:right;font-variant-numeric:tabular-nums}
 td.up{color:#b36b00;font-weight:600} td.down{color:#1a7f37;font-weight:600}
 tr.low td{background:#fde2e2;color:#a40000} tr.err td{background:#fde2e2;color:#a40000;font-style:italic}
-td.m{background:#f4f8ff} td.best{color:#1a7f37;font-weight:600} td.lowm{color:#a40000} .na{color:#999}
-input{margin-top:10px;padding:4px 6px;width:260px} label{margin-left:14px}
+td.m{background:#f4f8ff} td.best{color:#1a7f37;font-weight:600} td.lowc{color:#a40000} .na{color:#999}
+.rz{position:absolute;top:0;right:0;width:8px;height:100%;cursor:col-resize}
+.rz:after{content:"";position:absolute;top:25%;bottom:25%;right:0;width:2px;border-radius:2px}
+th:hover .rz:after{background:#c8c8c8} .rz:hover:after,.rz.on:after{background:#2f6fd0;top:0;bottom:0}
+body.rzing,body.rzing *{cursor:col-resize!important;user-select:none}
+#q{padding:4px 6px;width:260px} button{font:inherit;padding:3px 10px;border:1px solid #ccc;border-radius:4px;background:#fafafa;cursor:pointer} button:hover{background:#eee}
+.cm{position:fixed;z-index:10;background:#fff;border:1px solid #ccc;border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,.15);padding:6px;min-width:180px}
+.cm .h{color:#666;font-size:12px;padding:2px 8px 6px} .cm label{display:block;padding:4px 8px;border-radius:4px;cursor:pointer;white-space:nowrap}
+.cm label:hover{background:#eef3fb} .cm hr{border:0;border-top:1px solid #e4e4e4;margin:5px 2px} .cm button{width:100%;text-align:left;border:0;background:none} .cm button:hover{background:#eef3fb}
 </style></head><body>
 <h1>Preis- und Lagerabgleich mit LCSC$(if ($useMouser) { " und Mouser" })</h1>
-<div class="sub">$(Get-Date -Format "dd.MM.yyyy HH:mm") &middot; Preisstaffel f&uuml;r $Menge St&uuml;ck &middot; Preise in EUR direkt vom H&auml;ndler &middot; Lager rot unter $LagerMin St&uuml;ck</div>
-<div class="sum"><span>$($parts.Count) Bauelemente</span><span style="color:#a40000">Lager &lt; ${LagerMin} (LCSC$(if ($useMouser) { " oder Mouser" })): $($lowAny.Count)</span><span>Fehler: $($err.Count)</span>$(if ($useMouser) { "<span style='color:#1a7f37'>bei Mouser g&uuml;nstiger: $($cheaperM.Count)</span><span>nicht bei Mouser: $($notM.Count)</span>" })</div>
-<input id="q" placeholder="Filter (Bibliothek, Symbol, LCSC ...)" oninput="f()"><label><input type="checkbox" id="c" onchange="f()" style="width:auto"> nur niedriger Lagerbestand / Fehler</label>
+<div class="sub">$(Get-Date -Format "dd.MM.yyyy HH:mm") &middot; Preisstaffel f&uuml;r $Menge St&uuml;ck &middot; Preise in EUR &middot; rot: bei keinem Lieferanten mindestens $LagerMin St&uuml;ck auf Lager</div>
+<div class="sum"><span>$($parts.Count) Bauelemente</span><span style="color:#a40000">Lager knapp (kein Lieferant &ge; ${LagerMin}): $($low.Count)</span><span>Fehler: $($err.Count)</span></div>
+<div class="bar"><input id="q" placeholder="Filter (Bibliothek, Symbol, LCSC ...)" oninput="f()"><label><input type="checkbox" id="c" onchange="f()"> nur niedriger Lagerbestand / Fehler</label><button id="cols" title="Spalten ein- und ausblenden (auch per Rechtsklick auf die Spaltenk&ouml;pfe)">Spalten</button></div>
 <table id="t"><thead><tr><th>Bibliothek</th><th>Symbol</th><th>MPN</th><th>LCSC</th><th>LCSC EUR</th><th>LCSC Lager</th>$(if ($useMouser) { "<th>Mouser-Nr.</th><th>Mouser EUR</th><th>Mouser Lager</th>" })</tr></thead><tbody>
 $($tr -join "`n")
 </tbody></table>
@@ -423,7 +431,47 @@ $($tr -join "`n")
 function f(){var q=document.getElementById('q').value.toLowerCase(),c=document.getElementById('c').checked;
 document.querySelectorAll('#t tbody tr').forEach(function(r){var s=r.textContent.toLowerCase();
 var hit=!c||r.classList.contains('low')||r.classList.contains('err');r.style.display=(s.indexOf(q)>=0&&hit)?'':'none';});}
-document.querySelectorAll('#t th').forEach(function(th,i){th.onclick=function(){var tb=document.querySelector('#t tbody'),rs=[].slice.call(tb.rows),d=th.dataset.d=th.dataset.d=='1'?'-1':'1';
+var T=document.getElementById('t'),ths=[].slice.call(T.tHead.rows[0].cells),KEY='ked-preisbericht-spalten',justRz=false;
+var names=ths.map(function(th){return th.textContent.trim();});
+var st={w:{},h:[]};try{var o=JSON.parse(localStorage.getItem(KEY)||'null');if(o){st.w=o.w||{};st.h=o.h||[];}}catch(e){}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(st));}catch(e){}}
+var nat=ths.map(function(th){return Math.ceil(th.getBoundingClientRect().width);});
+var css=document.createElement('style');document.head.appendChild(css);
+function hid(i){return names[i]!=='Symbol'&&st.h.indexOf(names[i])>=0;}
+function wid(i){return st.w[names[i]]||nat[i];}
+function layout(){var sum=0,r=[];ths.forEach(function(th,i){th.style.width=wid(i)+'px';
+if(hid(i))r.push('#t th:nth-child('+(i+1)+'),#t td:nth-child('+(i+1)+'){display:none}');else sum+=wid(i);});
+css.textContent=r.join('\n');T.style.tableLayout='fixed';T.style.width=sum+'px';}
+layout();
+ths.forEach(function(th,i){var g=document.createElement('span');g.className='rz';g.title='Breite ändern (ziehen, Doppelklick = an Inhalt anpassen)';th.appendChild(g);
+g.onclick=function(e){e.stopPropagation();};
+g.ondblclick=function(e){e.stopPropagation();var b=0,m=document.createElement('span');
+m.style.cssText='position:absolute;visibility:hidden;white-space:nowrap;left:-9999px;top:0';document.body.appendChild(m);
+[th].concat([].slice.call(T.tBodies[0].rows,0,3000).map(function(r){return r.cells[i];})).forEach(function(c){if(!c)return;var cs=getComputedStyle(c);
+m.style.font=cs.font;m.style.fontWeight=cs.fontWeight;m.textContent=c.textContent;b=Math.max(b,m.getBoundingClientRect().width+parseFloat(cs.paddingLeft)+parseFloat(cs.paddingRight)+(c===th?14:4));});
+m.remove();st.w[names[i]]=Math.max(36,Math.min(900,Math.ceil(b)));layout();save();};
+g.onmousedown=function(e){if(e.button!==0)return;e.preventDefault();e.stopPropagation();var x0=e.clientX,w0=wid(i);
+document.body.classList.add('rzing');g.classList.add('on');
+function mv(ev){st.w[names[i]]=Math.max(36,Math.round(w0+ev.clientX-x0));layout();}
+function up(){document.removeEventListener('mousemove',mv);document.removeEventListener('mouseup',up);
+document.body.classList.remove('rzing');g.classList.remove('on');justRz=true;setTimeout(function(){justRz=false;},0);save();}
+document.addEventListener('mousemove',mv);document.addEventListener('mouseup',up);};});
+var cm=null;function closeCm(){if(cm){cm.remove();cm=null;}}
+function colMenu(x,y){closeCm();cm=document.createElement('div');cm.className='cm';
+var h=document.createElement('div');h.className='h';h.textContent='Spalten anzeigen';cm.appendChild(h);
+names.forEach(function(n,i){if(n==='Symbol')return;var l=document.createElement('label'),cb=document.createElement('input');cb.type='checkbox';cb.checked=!hid(i);
+cb.onchange=function(){var k=st.h.indexOf(n);if(cb.checked){if(k>=0)st.h.splice(k,1);}else if(k<0)st.h.push(n);layout();save();};
+l.appendChild(cb);l.appendChild(document.createTextNode(' '+n));cm.appendChild(l);});
+cm.appendChild(document.createElement('hr'));
+var a=document.createElement('button');a.textContent='Alle Spalten anzeigen';a.onclick=function(){st.h=[];layout();save();closeCm();};cm.appendChild(a);
+var b=document.createElement('button');b.textContent='Spaltenbreiten zurücksetzen';b.onclick=function(){st.w={};layout();save();closeCm();};cm.appendChild(b);
+cm.onmousedown=function(e){e.stopPropagation();};document.body.appendChild(cm);
+var r=cm.getBoundingClientRect();cm.style.left=Math.max(4,Math.min(x,innerWidth-r.width-4))+'px';cm.style.top=Math.max(4,Math.min(y,innerHeight-r.height-4))+'px';}
+document.addEventListener('mousedown',closeCm);document.addEventListener('keydown',function(e){if(e.key==='Escape')closeCm();});
+document.getElementById('cols').onclick=function(e){var r=this.getBoundingClientRect();e.stopPropagation();colMenu(r.left,r.bottom+4);};
+document.getElementById('cols').onmousedown=function(e){if(cm){e.stopPropagation();closeCm();}};
+T.tHead.oncontextmenu=function(e){e.preventDefault();colMenu(e.clientX,e.clientY);};
+ths.forEach(function(th,i){th.onclick=function(){if(justRz)return;var tb=document.querySelector('#t tbody'),rs=[].slice.call(tb.rows),d=th.dataset.d=th.dataset.d=='1'?'-1':'1';
 var num=tb.rows.length&&tb.rows[0].cells[i].classList.contains('n');
 function v(r){var c=r.cells[i],s=c.textContent.trim();if(!num)return s.toLowerCase();
 var x=parseFloat(s.replace(/\./g,'').replace(',','.').replace('+',''));return isNaN(x)?null:x;}

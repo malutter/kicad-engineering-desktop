@@ -160,9 +160,14 @@ Compares all parts that have an LCSC number with the current state at LCSC (and 
   LCSC number are listed in yellow
 - fetches the LCSC price directly in euros (price break for the selected quantity) and the stock; takes about
   2–4 minutes. If a distributor returns dollars, the script converts them using the ECB reference rate
-- shows differences (yellow = more expensive, cyan = cheaper); stock below the threshold is red
-- saves an HTML report (filterable and sortable) in `%APPDATA%\KiCadEngineeringDesktop\log\` and opens it;
-  the complete output is in `last_run_log.txt`
+- shows differences (yellow = more expensive, cyan = cheaper); a part is marked red only if no distributor
+  (LCSC or, if queried, Mouser) has at least the threshold in stock – a single low stock figure is shown in red
+  text only, the same rule as on the *Parts* page
+- saves an HTML report in `%APPDATA%\KiCadEngineeringDesktop\log\` and opens it; the complete output is in
+  `last_run_log.txt`. All prices in the report are in EUR. The report can be filtered and sorted; as on the
+  *Parts* page, columns can be resized by dragging the right edge of the header (double-click = fit to content)
+  and shown or hidden via *Spalten* or a right-click on the header (Symbol always stays visible). Widths and
+  hidden columns are remembered by the browser for all reports
 - writes price, stock and status into every symbol (`Price (EUR, <quantity> pcs)`, `Stock (LCSC)` = "pieces (date)");
   if KiCad is running, the program asks first. If the price break differs from the previous one, all prices are
   re-entered and the fields renamed
