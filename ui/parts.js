@@ -88,14 +88,18 @@ const Parts = {
     try { this.hidden = new Set(JSON.parse((await Settings.get('TauriPartsHidden')) || '[]')); } catch { this.hidden = new Set(); }
     el.appendChild(h(`<div class="card parts-card">
       <div class="parts-tools">
-        <div class="row">
-          <button class="btn" id="ptDs"><span data-icon="datasheet"></span>Datenblatt öffnen</button>
-          <button class="btn" id="ptLcsc"><span data-icon="external"></span>LCSC-Seite öffnen</button>
-          <button class="btn" id="ptMouser"><span data-icon="external"></span>Mouser-Seite öffnen</button>
-          <button class="btn" id="ptToggle"><span data-icon="collapse"></span>Alle auf-/zuklappen</button>
-          <button class="btn" id="ptGroup"><span data-icon="group"></span><span id="ptGroupText"></span></button>
-          <button class="btn" id="ptCols" title="Spalten ein- und ausblenden (auch per Rechtsklick auf die Spaltenköpfe)"><span data-icon="layers"></span>Spalten</button>
-          <button class="btn" id="ptDetail" title="Vorschau, Lagerverlauf, eigenes Lager, Verwendung (Leertaste)"><span data-icon="info"></span>Details</button>
+        <div>
+          <div class="icon-bar" id="ptBar">
+            <button class="btn icon-btn" id="ptDs" title="Datenblatt öffnen"><span data-icon="datasheet"></span></button>
+            <button class="btn icon-btn" id="ptLcsc" title="LCSC-Seite öffnen"><span data-icon="shopL"></span></button>
+            <button class="btn icon-btn" id="ptMouser" title="Mouser-Seite öffnen"><span data-icon="shopM"></span></button>
+            <span class="sep"></span>
+            <button class="btn icon-btn" id="ptToggle" title="Alle Kategorien auf-/zuklappen"><span data-icon="collapse"></span></button>
+            <button class="btn icon-btn" id="ptGroup"><span data-icon="group"></span></button>
+            <button class="btn icon-btn" id="ptCols" title="Spalten ein- und ausblenden (auch per Rechtsklick auf die Spaltenköpfe)"><span data-icon="columns"></span></button>
+            <button class="btn icon-btn" id="ptDetail" title="Details: Vorschau, Lagerverlauf, eigenes Lager, Verwendung (Leertaste)"><span data-icon="info"></span></button>
+          </div>
+          <div class="icon-tip muted small" id="ptTip"></div>
         </div>
         <div class="row">
           <div class="search-field"><span data-icon="search"></span><input class="field" id="ptSearch" placeholder="Suchen in allen Feldern …" spellcheck="false"></div>
@@ -114,6 +118,12 @@ const Parts = {
       </div>
       <div class="parts-foot" id="ptState"></div>
     </div>`));
+    // Infozeile unter den Symbol-Knöpfen: zeigt beim Überfahren, was der Knopf tut (Text = title, ggf. übersetzt)
+    const tip = $('#ptTip');
+    $('#ptBar').addEventListener('mouseover', e => { const b = e.target.closest('button'); tip.textContent = b ? b.title : ''; });
+    $('#ptBar').addEventListener('mouseleave', () => { tip.textContent = ''; });
+    $('#ptBar').addEventListener('focusin', e => { const b = e.target.closest('button'); if (b) tip.textContent = b.title; });
+    $('#ptBar').addEventListener('focusout', () => { tip.textContent = ''; });
     $('#ptDs').onclick = () => this.openDatasheet(this.cur);
     $('#ptLcsc').onclick = () => this.openLcsc(this.cur);
     $('#ptMouser').onclick = () => this.openMouser(this.cur);
@@ -242,7 +252,8 @@ const Parts = {
 
   render() {
     if (!$('#ptTable')) return;
-    $('#ptGroupText').textContent = this.grouped ? 'Kategorien aus' : 'Kategorien an';
+    $('#ptGroup').title = this.grouped ? 'Kategorien aus: alle Bauteile als flache Liste' : 'Kategorien an: Bauteile nach Bibliothek gruppieren';
+    $('#ptGroup').classList.toggle('on', this.grouped);
     $('#ptToggle').disabled = !this.grouped;
     const cols = this.cols();
     const menge = nf0.format(this.lastMenge);

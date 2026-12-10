@@ -300,7 +300,7 @@ const App = {
     });
   },
 
-  // Preisänderungen zwischen den beiden letzten Preisberichten
+  // Preisänderungen zwischen den beiden letzten Preisberichten (nur Infozeile, ohne Aufklappen)
   async fillChanges() {
     const el = $('#rpChanges');
     if (!el || !this.lib) return;
@@ -309,25 +309,14 @@ const App = {
     const n = Object.values(m).filter(p => p.length).length;
     if (!n) { el.hidden = true; return; }
     el.hidden = false;
-    const open = el.dataset.open === '1';
-    const row = c => {
-      const [lib, sym] = c.key.split(':');
-      const pr = isNaN(c.b.price) ? '–' : nf4.format(c.b.price) + ' €';
-      const d = c.dp ? `<span class="${c.dp > 0 ? 'warn-text' : 'ok-text'}">${c.dp > 0 ? '+' : ''}${(c.dp * 100).toLocaleString('de-DE', { maximumFractionDigits: 1 })} %</span>` : '';
-      const st = c.ds ? `<span class="${c.ds < 0 ? 'warn-text' : 'ok-text'}">${c.ds > 0 ? '+' : ''}${nf0.format(c.ds)}</span>` : '';
-      return `<tr class="item" data-k="${esc(c.key)}"><td>${esc(sym)}<span class="muted small"> · ${esc(lib)}</span></td><td class="num">${pr}</td><td class="num">${d}</td><td class="num">${c.b.stock >= 0 ? nf0.format(c.b.stock) : '–'}</td><td class="num">${st}</td></tr>`;
-    };
     const up = ch.filter(c => c.dp > 0).length, down = ch.filter(c => c.dp < 0).length, st = ch.filter(c => c.ds).length;
-    el.innerHTML = `<div class="ch-head">${icon(open ? 'chevDown' : 'chevRight')}<b>Änderungen seit dem vorigen Preisbericht</b>
+    const t = Hist.times || [];
+    const between = t.length >= 2
+      ? `Verglichen: Preisbericht vom ${fmtDate(t[t.length - 2])} mit dem vom ${fmtDate(t[t.length - 1])}`
+      : t.length === 1 ? `Erst ein Preisbericht vorhanden (${fmtDate(t[0])})` : '';
+    el.innerHTML = `<div class="ch-head"><b>Änderungen seit dem vorigen Preisbericht</b>
         <span class="pill warn">${up} teurer</span><span class="pill ok">${down} günstiger</span><span class="pill info">${st} Lager stark verändert</span></div>
-      ${open ? (ch.length ? `<div class="ch-wrap"><table class="grid" id="chTable"><colgroup><col><col><col><col><col></colgroup><thead><tr><th>Bauteil</th><th style="text-align:right">Preis</th><th style="text-align:right">Änderung</th><th style="text-align:right">Lager</th><th style="text-align:right">Änderung</th></tr></thead><tbody>${ch.slice(0, 200).map(row).join('')}</tbody></table></div>` : '<div class="muted small" style="padding:4px 0 8px">Keine nennenswerten Änderungen (Preis ab 0,5 %, Lager ab 25 %).</div>') : ''}`;
-    $('.ch-head', el).onclick = () => { el.dataset.open = open ? '0' : '1'; this.fillChanges(); };
-    if ($('#chTable', el)) {
-      let w = [300, 110, 110, 110, 110];
-      try { const sv = JSON.parse((await Settings.get('TauriChangeCols')) || 'null'); if (Array.isArray(sv) && sv.length === 5) w = sv.map(x => Math.max(36, +x || 100)); } catch { /* Standard */ }
-      attachColResize($('#chTable', el), w, ww => Settings.set('TauriChangeCols', JSON.stringify(ww)));
-    }
-    $$('tr.item', el).forEach(tr => tr.ondblclick = () => { const p = Parts.all.find(x => partKey(x) === tr.dataset.k); if (p) { Parts.reveal(p); Parts.showDetails(p); } });
+      ${between ? `<div class="ch-sub muted small">${esc(between)}</div>` : ''}`;
   },
 
   async fillReports() {

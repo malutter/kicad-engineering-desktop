@@ -41,6 +41,10 @@ const ICONS = {
   layers: '<path d="m12 4 9 4.5-9 4.5-9-4.5z"/><path d="m3 12.5 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>',
   datasheet: '<path d="M6 3h8.5L19 7.5V21H6z"/><path d="M14 3v5h5"/><path d="M9 12.5h6M9 16h6"/>',
   cart: '<path d="M3 4h2.5l2.2 11h10.6L20.5 7H7"/><circle cx="9.5" cy="19" r="1.4"/><circle cx="16.5" cy="19" r="1.4"/>',
+  // Händlerseite öffnen: Link-Symbol mit Anfangsbuchstaben des Händlers (LCSC / Mouser)
+  shopL: '<path d="M15 4h5v5M20 4l-5.5 5.5"/><path d="M11 4.5H5.5A1.5 1.5 0 0 0 4 6v12.5A1.5 1.5 0 0 0 5.5 20H18a1.5 1.5 0 0 0 1.5-1.5V13"/><path d="M8 11.5v5h4.5"/>',
+  shopM: '<path d="M15 4h5v5M20 4l-5.5 5.5"/><path d="M11 4.5H5.5A1.5 1.5 0 0 0 4 6v12.5A1.5 1.5 0 0 0 5.5 20H18a1.5 1.5 0 0 0 1.5-1.5V13"/><path d="M7 16.5v-5l2.75 3 2.75-3v5"/>',
+  columns: '<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M9.5 4.5v15M14.5 4.5v15"/>',
   collapse: '<path d="m7 15 5-5 5 5"/><path d="m7 9 5-5 5 5" opacity=".5"/>',
   group: '<path d="M4 6h16M4 12h10M4 18h10"/><path d="M17 15v6M14 18h6"/>',
   download: '<path d="M12 4v11M7 10.5l5 5 5-5"/><path d="M5 20h14"/>',

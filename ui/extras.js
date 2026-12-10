@@ -36,7 +36,7 @@ const Hist = {
     if (this.data && !force) return this.data;
     if (this.loading) return this.loading;
     this.loading = (async () => {
-      const map = {};
+      const map = {}, times = [];
       try {
         const reps = (await invoke('reports', { lib: App.lib }))
           .filter(r => /^(prices|preise)_\d{4}-\d{2}-\d{2}_\d{4}\.html$/i.test(r.name)).slice(0, 60).reverse();
@@ -51,6 +51,7 @@ const Hist = {
           const iB = ix(/^Bibliothek$/), iS = ix(/^Symbol$/), iP = ix(/^LCSC (EUR|€|USD)/i), iSt = ix(/^LCSC Lager/i),
             iMP = ix(/^Mouser (EUR|€)/i), iMS = ix(/^Mouser Lager/i);
           if (iS < 0) continue;
+          times.push(t);
           doc.querySelectorAll('tbody tr').forEach(tr => {
             const td = [...tr.children].map(x => x.textContent.trim());
             if (!td[iS]) return;
@@ -63,6 +64,7 @@ const Hist = {
         }
       } catch (e) { console.warn(e); }
       this.data = map;
+      this.times = times;    // Zeitpunkte der gelesenen Preisberichte, älteste zuerst
       this.loading = null;
       return map;
     })();
