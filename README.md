@@ -70,10 +70,10 @@ translation.
 
 | Page | Contents |
 |---|---|
-| Overview | Key figures (parts, low stock, last price report); **General**: library folder (green when KiCad's `KICAD_LIBRARY` points to it, otherwise a hint to run *Set up KiCad*), project folder, KiCad version, Mouser key, number of parts, stock, prices; buttons *Start KiCad*, *Open library folder*, *Open project folder*. **Projects**: folder tree and file list with New project …, New revision …, Open project/schematic/layout (if the layout is missing it is created with layer count, thickness, surface finish, solder mask and outline), Show in Explorer, Check, Manufacturing package, Board image (3D view, always labelled *Top* / *Bottom*); toolbar for up one level, refresh, new folder, rename (F2), duplicate (Ctrl+D), delete (Recycle Bin, Del), copy path (Ctrl+Shift+C), back up as ZIP. Right-click in the tree or file list → *Collapse all folders* closes all folders down to the project level, so the tree shows the list of project folders. The program warns before renaming or deleting KiCad files, project and revision folders. Right-click on a project: Export BOM, Gerber files, pick & place, manufacturing package, check project and more. |
+| Overview | Key figures (parts, low stock, last price report); **General**: library folder (green when KiCad's `KICAD_LIBRARY` points to it, otherwise a hint to run *Set up KiCad*), project folder, KiCad version, Mouser key, number of parts, stock, prices; buttons *Start KiCad*, *Open library folder*, *Open project folder*. **Projects**: folder tree and file list with a toolbar of equally sized square symbol buttons (the tooltip says what each one does): New project, New revision, Open project/schematic/layout (if the layout is missing it is created with layer count, thickness, surface finish, solder mask and outline), Show in Explorer, Check, Manufacturing package, Board image (3D view, always labelled *Top* / *Bottom*); toolbar for up one level, refresh, new folder, rename (F2), duplicate (Ctrl+D), delete (Recycle Bin, Del), copy path (Ctrl+Shift+C), back up as ZIP. Right-click in the tree or file list → *Collapse all folders* closes all folders down to the project level, so the tree shows the list of project folders. The program warns before renaming or deleting KiCad files, project and revision folders. Right-click on a project: Export BOM, Gerber files, pick & place, manufacturing package, check project and more. |
 | Tools | tools on the left, options and the colored log on the right; running tools can be cancelled, and a dialog reports the result at the end. See [Tools](#tools) |
-| Parts | toolbar with equally sized symbol buttons (datasheet, LCSC page, Mouser page, expand/collapse all, categories on/off, columns, details); hovering a button shows what it does in a small info line below the buttons and, after a moment, as a tooltip next to the mouse pointer. All parts of all libraries with status, value, manufacturer, MPN, LCSC and Mouser price and stock, own stock, package, description; search across all fields, sort by column header, show/hide and resize columns, *Categories on/off* (grouped by library or flat list); stock below the threshold is red. Detail pane (Space): symbol and footprint preview, data, stock history from the price reports, *Where used* in the projects, alternatives at LCSC/Mouser. Right-click: datasheet, LCSC/Mouser page, enter own stock, set status and more. |
-| Reports | all price reports and logs from `%APPDATA%\KiCadEngineeringDesktop\log` and an info line with the changes since the previous price report (number of parts more expensive, cheaper, stock changed significantly) and, in small print, the dates of the two compared reports |
+| Parts | toolbar with equally sized symbol buttons (datasheet, LCSC page, Mouser page, expand/collapse all, categories on/off, columns, details); hovering a button for a moment shows a tooltip next to the mouse pointer that says what it does. All parts of all libraries with status, value, manufacturer, MPN, LCSC and Mouser price and stock, own stock, package, description; search across all fields, sort by column header, show/hide and resize columns, *Categories on/off* (grouped by library or flat list); stock below the threshold is red. Detail pane (Space): symbol and footprint preview, data, stock history from the price reports, *Where used* in the projects, alternatives at LCSC/Mouser. Right-click: datasheet, details, alternatives, LCSC/Mouser page, copy numbers and more. |
+| Reports | only the price reports from `%APPDATA%\KiCadEngineeringDesktop\log` (log files are not listed) and an info line with the changes since the previous price report (number of parts more expensive, cheaper, stock changed significantly) and, in small print, the dates of the two compared reports |
 | Documentation | this README (`README.md` in the program folder, copied there by the setup and by `build.cmd`; if it is missing, the copy embedded in the .exe is shown) with a table of contents |
 | Settings | folders (long paths wrap only between folder names), appearance, prices and stock (*Critical stock level* – parts below it are shown red –, *Query Mouser data during “Check prices”*, Mouser API key), automatic price check, version (this version, latest version on GitHub, check at start; below: *Check for updates* and, if a newer version exists, *Install update …*) |
 
@@ -84,9 +84,9 @@ folders are named `01`, `02`, …; *New revision …* copies the latest state an
 block. Projects with the old structure are listed on the overview and converted with *Convert …* (optionally backed
 up as ZIP first; a list of the moves is written to `.misc\umstellung.txt`).
 
-**Own stock:** an own quantity can be entered per part (right-click → *Enter own stock …*). It is stored in
-`%APPDATA%\KiCadEngineeringDesktop\stock.json`; *Export BOM* and *Check project* can subtract it from the order
-quantity.
+**Own stock:** own quantities are stored in `%APPDATA%\KiCadEngineeringDesktop\stock.json`; *Export BOM* and
+*Check project* can subtract them from the order quantity. Entering them in the program is currently not available;
+a different way to maintain the own stock is planned.
 
 **Automatic price check:** can be enabled on the *Settings* page, daily or weekly at a given time (Windows Task
 Scheduler). If the program is open at that time, *Check prices* starts by itself; if it was closed, the program
@@ -232,8 +232,8 @@ Each part can have a status (symbol field `Lifecycle`, source in `Lifecycle Sour
 **NRND** (yellow, not recommended for new designs), **EOL** (red, discontinued) and **Gesperrt** (blocked, red lock).
 On the *Parts* page it is shown as a traffic light in the first column.
 
-- Manually: right-click → *Set status*; *Automatic* releases it again. Manually set values are never overwritten
-  by an automatic run.
+- Manually: setting the status in the program is currently not available. Values entered by hand in the symbol
+  (`Lifecycle Source` = `Benutzer …`) are never overwritten by an automatic run.
 - Automatically: *Check prices* takes the status from Mouser and LCSC; if they differ, the worse one wins.
   *Gesperrt* is never set automatically.
 - BOM, Gerber files, pick & place and manufacturing package report parts with EOL, NRND or Gesperrt in red in the

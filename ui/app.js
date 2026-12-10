@@ -321,7 +321,8 @@ const App = {
 
   async fillReports() {
     if (!this.lib) return;
-    this.reports = await invoke('reports', { lib: this.lib });
+    // nur Preisberichte anzeigen, keine Protokolle oder sonstigen Dateien des log-Ordners
+    this.reports = (await invoke('reports', { lib: this.lib })).filter(r => /^(prices|preise)_.*\.html$/i.test(r.name));
     if (this.page === 'reports') this.fillChanges();
     const kind = n => {
       const x = P.ext(n);

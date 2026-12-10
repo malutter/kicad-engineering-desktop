@@ -55,16 +55,17 @@ const Projects = {
       <div class="card projects">
         <div class="card-head"><h2>Projekte</h2><span class="sub" id="prRootLabel"></span></div>
         <div class="proj-toolbar">
-          <button class="btn primary" id="prNew"><span data-icon="plus"></span>Neues Projekt …</button>
-          <button class="btn" id="prRev" title="Nächsten Revisionsordner (02, 03, …) neben dem aktuellen anlegen und alle Dateien hineinkopieren. Aktiv, wenn der Projektordner oder der neueste Revisionsordner gewählt ist."><span data-icon="tag"></span>Neue Revision …</button>
+          <button class="btn icon-btn" id="prNew" title="Neues Projekt anlegen"><span data-icon="plus"></span></button>
+          <button class="btn icon-btn" id="prRev" title="Neue Revision: nächsten Revisionsordner (02, 03, …) anlegen und alle Dateien hineinkopieren (Projektordner oder neuesten Revisionsordner wählen)"><span data-icon="tag"></span></button>
           <div class="sep"></div>
-          <button class="btn" id="prOpen"><span data-icon="kicad"></span>Projekt öffnen</button>
-          <button class="btn" id="prSch"><span data-icon="schematic"></span>Schaltplan öffnen</button>
-          <button class="btn" id="prPcb"><span data-icon="board"></span>Layout öffnen</button>
-          <button class="btn" id="prExplorer"><span data-icon="external"></span>Im Explorer zeigen</button>
-          <button class="btn" id="prCheck" title="Ampel vor dem Bestellen: ERC, DRC, LCSC, Preise, Lager, Gerber, Kosten"><span data-icon="check"></span>Prüfen</button>
-          <button class="btn" id="prPkg" title="Gerber, Bestückung, BOM, PDF und STEP in einem Ordner mit Revision und als ZIP"><span data-icon="archive"></span>Fertigungspaket</button>
-          <button class="btn" id="prBoard" title="3D-Bild der Leiterplatte (oben/unten)"><span data-icon="photo"></span>Platinenbild</button>
+          <button class="btn icon-btn" id="prOpen" title="Projekt in KiCad öffnen"><span data-icon="kicad"></span></button>
+          <button class="btn icon-btn" id="prSch" title="Schaltplan öffnen"><span data-icon="schematic"></span></button>
+          <button class="btn icon-btn" id="prPcb" title="Layout öffnen (fehlt es, wird es angelegt)"><span data-icon="board"></span></button>
+          <button class="btn icon-btn" id="prExplorer" title="Im Explorer zeigen"><span data-icon="folderOpen"></span></button>
+          <div class="sep"></div>
+          <button class="btn icon-btn" id="prCheck" title="Projekt prüfen: Ampel vor dem Bestellen (ERC, DRC, LCSC, Preise, Lager, Gerber, Kosten)"><span data-icon="check"></span></button>
+          <button class="btn icon-btn" id="prPkg" title="Fertigungspaket: Gerber, Bestückung, BOM, PDF und STEP in einem Ordner mit Revision und als ZIP"><span data-icon="archive"></span></button>
+          <button class="btn icon-btn" id="prBoard" title="Platinenbild: 3D-Bild der Leiterplatte (oben/unten)"><span data-icon="photo"></span></button>
         </div>
         <div class="proj-migrate" id="prMigrate" hidden></div>
         <div class="proj-path" id="prPath"></div>

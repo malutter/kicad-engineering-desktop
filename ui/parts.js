@@ -97,9 +97,9 @@ const Parts = {
             <button class="btn icon-btn" id="ptToggle" title="Alle Kategorien auf-/zuklappen"><span data-icon="collapse"></span></button>
             <button class="btn icon-btn" id="ptGroup"><span data-icon="group"></span></button>
             <button class="btn icon-btn" id="ptCols" title="Spalten ein- und ausblenden (auch per Rechtsklick auf die Spaltenköpfe)"><span data-icon="columns"></span></button>
+            <span class="sep"></span>
             <button class="btn icon-btn" id="ptDetail" title="Details: Vorschau, Lagerverlauf, eigenes Lager, Verwendung (Leertaste)"><span data-icon="info"></span></button>
           </div>
-          <div class="icon-tip muted small" id="ptTip"></div>
         </div>
         <div class="row">
           <div class="search-field"><span data-icon="search"></span><input class="field" id="ptSearch" placeholder="Suchen in allen Feldern …" spellcheck="false"></div>
@@ -118,12 +118,6 @@ const Parts = {
       </div>
       <div class="parts-foot" id="ptState"></div>
     </div>`));
-    // Infozeile unter den Symbol-Knöpfen: zeigt beim Überfahren, was der Knopf tut (Text = title, ggf. übersetzt)
-    const tip = $('#ptTip');
-    $('#ptBar').addEventListener('mouseover', e => { const b = e.target.closest('button'); tip.textContent = b ? b.title : ''; });
-    $('#ptBar').addEventListener('mouseleave', () => { tip.textContent = ''; });
-    $('#ptBar').addEventListener('focusin', e => { const b = e.target.closest('button'); if (b) tip.textContent = b.title; });
-    $('#ptBar').addEventListener('focusout', () => { tip.textContent = ''; });
     $('#ptDs').onclick = () => this.openDatasheet(this.cur);
     $('#ptLcsc').onclick = () => this.openLcsc(this.cur);
     $('#ptMouser').onclick = () => this.openMouser(this.cur);
@@ -376,7 +370,7 @@ const Parts = {
         <div class="pd-img" id="pdFp">${fp ? '<span class="muted small">Footprint wird gezeichnet …</span>' : '<span class="muted small">kein Footprint</span>'}</div></div>
       <div class="pd-sec">Daten</div>
       <div class="d-info pd-info"><div class="k">Status</div><div class="v pd-lc">${lcIcon(lcOf(p), prop(p, 'Lifecycle Source'))}<span>${esc(lcOf(p) ? LIFECYCLE[lcOf(p)].label + ' – ' + LIFECYCLE[lcOf(p)].text : 'unbekannt')}</span>${prop(p, 'Lifecycle Source') ? `<span class="muted small">${esc(prop(p, 'Lifecycle Source'))}</span>` : ''}</div>${field('Wert', prop(p, 'Value'))}${field('Hersteller', prop(p, 'Manufacturer'))}${field('MPN', prop(p, 'MPN'))}${field('LCSC', prop(p, 'LCSC'))}${field('Mouser', prop(p, 'Mouser'))}${field('Gehäuse', prop(p, 'Package'))}${field('Footprint', fp)}${field('Beschreibung', partDesc(p))}</div>
-      <div class="pd-sec">Lager <button class="btn ghost small-btn" id="pdOwn">${icon('edit')}Eigenen Bestand …</button></div>
+      <div class="pd-sec">Lager</div>
       <div class="d-info pd-info"><div class="k">Eigenes Lager</div><div class="v">${own >= 0 ? nf0.format(own) : '<span class="muted">nicht erfasst</span>'}</div>
         <div class="k">LCSC</div><div class="v">${p._stock >= 0 ? nf0.format(p._stock) : '–'}</div><div class="k">Mouser</div><div class="v">${p._mstock >= 0 ? nf0.format(p._mstock) : '–'}</div></div>
       <div class="pd-sec">Lagerverlauf</div><div id="pdHist"><span class="muted small">wird aus den Berichten gelesen …</span></div>
@@ -384,7 +378,6 @@ const Parts = {
       <div class="pd-sec">Alternativen</div>
       <div class="row pd-alt"><button class="btn" id="pdAltL">${icon('external')}Bei LCSC suchen</button><button class="btn" id="pdAltM">${icon('external')}Bei Mouser suchen</button></div>
       <div class="muted small">Suche nach „${esc(altQuery(p))}“</div>`;
-    $('#pdOwn', el).onclick = () => Lager.edit(p);
     $('#pdAltL', el).onclick = () => searchAlternatives(p, 'lcsc');
     $('#pdAltM', el).onclick = () => searchAlternatives(p, 'mouser');
     const put = (id, html) => { if (gen === this.detGen) { const x = $('#' + id, el); if (x) x.innerHTML = html; } };
@@ -476,7 +469,7 @@ const Parts = {
     else if (mpn) openPath('https://www.mouser.de/c/?q=' + encodeURIComponent(mpn));
     else msg.info('Dieses Bauteil hat weder eine Mouser- noch eine Herstellernummer.');
   },
-  // Status von Hand setzen (Quelle „Benutzer“, wird von „Preise prüfen“ nicht überschrieben);
+  // Status von Hand setzen (derzeit nicht im Menü; Quelle „Benutzer“, wird von „Preise prüfen“ nicht überschrieben);
   // leer = zurück auf automatisch (Feld leeren, beim nächsten „Preise prüfen“ von Mouser/LCSC)
   async setStatus(p, st) {
     if (!p) return;
@@ -503,11 +496,6 @@ const Parts = {
     contextMenu(x, y, [
       { label: 'Datenblatt öffnen', icon: 'datasheet', bold: true, key: 'Eingabe', disabled: !fExists && !this.datasheetUrl(p), action: () => this.openDatasheet(p) },
       { label: 'Details anzeigen', icon: 'info', key: 'Leertaste', action: () => this.showDetails(p) },
-      { label: 'Eigenen Bestand eintragen …' + (Lager.get(p) >= 0 ? '   (' + nf0.format(Lager.get(p)) + ')' : ''), icon: 'edit', action: () => Lager.edit(p) },
-      '-',
-      { header: 'Status setzen' + (prop(p, 'Lifecycle Source') ? '   (' + prop(p, 'Lifecycle Source') + ')' : '') },
-      ...Object.keys(LIFECYCLE).map(k => ({ label: LIFECYCLE[k].label + '   – ' + LIFECYCLE[k].text, check: lcOf(p) === k, action: () => this.setStatus(p, k) })),
-      { label: 'Automatisch (Mouser/LCSC bei „Preise prüfen“)', icon: 'refresh', disabled: !prop(p, 'Lifecycle') && !prop(p, 'Lifecycle Source'), action: () => this.setStatus(p, '') },
       '-',
       { header: 'Alternativen suchen' },
       { label: 'Bei LCSC   (' + altQuery(p) + ')', icon: 'search', action: () => searchAlternatives(p, 'lcsc') },

@@ -280,13 +280,12 @@ input[type=number].field { width: 130px; }
 
 /* ------------------------------------------------------------ Projekte */
 .projects { display: flex; flex-direction: column; min-height: 420px; flex: 1; }
-.proj-toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 14px 18px 10px; }
+.proj-toolbar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 14px 18px 10px; }
 .icon-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .icon-bar .sep { width: 1px; height: 26px; background: var(--border); margin: 0 4px; }
-.btn.icon-btn { width: 40px; height: 40px; padding: 0; flex: none; }
+.btn.icon-btn { width: 40px; height: 40px; padding: 0; flex: none; border-color: color-mix(in srgb, var(--text) 32%, var(--surface)); }
 .btn.icon-btn .ico { width: 21px; height: 21px; }
-.icon-tip { min-height: 1.4em; margin-top: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.proj-toolbar .sep { width: 1px; height: 22px; background: var(--border); margin: 0 4px; }
+.proj-toolbar .sep { width: 1px; height: 26px; background: var(--border); margin: 0 4px; }
 .proj-path { padding: 0 18px 10px; color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .crumb { cursor: pointer; padding: 1px 5px; border-radius: 5px; color: var(--text); }
 .crumb:hover { background: var(--hover); }
