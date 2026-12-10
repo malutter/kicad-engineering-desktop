@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Setup-Fenster: eigene Befehle aufrufen",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

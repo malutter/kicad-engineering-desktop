@@ -1,0 +1,10 @@
+# Build-Ausgabe von Cargo (Programm und Setup, ca. 1,6 GB) - entsteht beim Bauen neu
+src-tauri/target/
+setup/target/
+
+# von Tauri bei jedem Bau erzeugte Schemadateien
+src-tauri/gen/
+setup/gen/
+
+# fertige Installer (setup\build_setup.cmd erzeugt sie neu)
+setup/*.exe

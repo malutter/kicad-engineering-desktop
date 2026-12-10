@@ -1,0 +1,142 @@
+﻿<#
+  KED_Status.ps1  -  Bauteilstatus (Lifecycle) fuer Ausgaben von KiCad Engineering Desktop
+
+  Wird von Export_BOM, Manufacturing, Package und Check_Project per Punkt-Aufruf geladen.
+  Status steht im Symbolfeld "Lifecycle" der Bibliothek: Mass Production | NRND | EOL | Gesperrt
+  (gesetzt im Reiter Bauteile per Rechtsklick oder automatisch von "Preise pruefen" aus Mouser/LCSC).
+  Fuer die Bauteile eines Schaltplans gilt der aktuelle Wert der Bibliothek; fehlt das Symbol dort,
+  der beim Platzieren kopierte Wert im Schaltplan.
+
+  Get-PartStatusIssues  -> Bauteile mit NRND, EOL oder Gesperrt (ohne DNP / nicht in der Stueckliste)
+  Write-PartStatusNote  -> rote Hinweise im Protokoll + HINWEIS_Bauteilstatus.txt im Ausgabeordner
+#>
+
+$script:KedStatusRank = @{ "Mass Production" = 0; "NRND" = 1; "EOL" = 2; "Gesperrt" = 3 }
+
+function ConvertTo-KedLifecycle([string]$s) {
+    $t = $s.Trim().ToLowerInvariant()
+    if (-not $t) { return "" }
+    if ($t -match 'gesperrt|blocked|locked') { return "Gesperrt" }
+    if ($t -match 'not recommended|nrnd') { return "NRND" }
+    if ($t -match 'obsolete|end of life|^eol|last time buy|discontinu') { return "EOL" }
+    if ($t -match 'mass production|production|active|aktiv') { return "Mass Production" }
+    return ""
+}
+
+function Get-KedStatusText([string]$st) {
+    switch ($st) {
+        "NRND" { "NRND - nicht fuer Neuentwicklungen empfohlen" }
+        "EOL" { "EOL - abgekuendigt / nicht mehr lieferbar" }
+        "Gesperrt" { "Gesperrt - darf nicht verwendet werden" }
+        default { $st }
+    }
+}
+
+# "Bibliothek:Symbol" -> Status aus symbols\*.kicad_sym
+function Get-LibStatusMap([string]$LibraryRoot) {
+    $map = @{}
+    if (-not $LibraryRoot) { $LibraryRoot = [string]$env:KICAD_LIBRARY }
+    if (-not $LibraryRoot) { return $map }
+    $symDir = Join-Path $LibraryRoot "symbols"
+    if (-not (Test-Path -LiteralPath $symDir)) { return $map }
+    foreach ($f in Get-ChildItem -LiteralPath $symDir -Filter "*.kicad_sym") {
+        $txt = [IO.File]::ReadAllText($f.FullName, [Text.Encoding]::UTF8)
+        if (-not $txt.Contains('(property "Lifecycle"')) { continue }
+        $heads = [regex]::Matches($txt, '(?m)^\t\(symbol "([^"]+)"')
+        for ($k = 0; $k -lt $heads.Count; $k++) {
+            $end = if ($k + 1 -lt $heads.Count) { $heads[$k + 1].Index } else { $txt.Length }
+            $blk = $txt.Substring($heads[$k].Index, $end - $heads[$k].Index)
+            $m = [regex]::Match($blk, '\(property "Lifecycle" "([^"]*)"')
+            if (-not $m.Success) { continue }
+            $src = [regex]::Match($blk, '\(property "Lifecycle Source" "([^"]*)"').Groups[1].Value
+            $map[$f.BaseName + ":" + $heads[$k].Groups[1].Value] = [pscustomobject]@{ Status = (ConvertTo-KedLifecycle $m.Groups[1].Value); Quelle = $src }
+        }
+    }
+    return $map
+}
+
+# Bauteile des Schaltplans (alle .kicad_sch im selben Ordner = Unterblaetter) mit Status NRND/EOL/Gesperrt
+function Get-PartStatusIssues([string]$LibraryRoot, [string]$Schematic) {
+    $res = New-Object System.Collections.Generic.List[object]
+    if (-not $Schematic -or -not (Test-Path -LiteralPath $Schematic)) { return $res }
+    $lib = Get-LibStatusMap $LibraryRoot
+    $seen = @{}
+    $files = @(Get-ChildItem -LiteralPath (Split-Path $Schematic -Parent) -Filter "*.kicad_sch")
+    foreach ($f in $files) {
+        $txt = [IO.File]::ReadAllText($f.FullName, [Text.Encoding]::UTF8)
+        foreach ($m in [regex]::Matches($txt, '(?ms)^\t\(symbol\s*\r?\n(.*?)^\t\)')) {
+            $b = $m.Groups[1].Value
+            $libId = [regex]::Match($b, '\(lib_id "([^"]+)"').Groups[1].Value
+            if (-not $libId) { continue }
+            if ($b -match '\(dnp yes\)' -or $b -match '\(in_bom no\)') { continue }
+            $ref = [regex]::Match($b, '\(property "Reference" "([^"]*)"').Groups[1].Value
+            if (-not $ref -or $ref.StartsWith("#")) { continue }
+            # mehrfach verwendete Unterblaetter: Referenzen aus den instances
+            $refs = @([regex]::Matches($b, '\(reference "([^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+            if ($refs.Count -eq 0) { $refs = @($ref) }
+            $st = ""; $src = ""
+            if ($lib.ContainsKey($libId)) { $st = $lib[$libId].Status; $src = $lib[$libId].Quelle }
+            else {
+                $pm = [regex]::Match($b, '\(property "Lifecycle" "([^"]*)"')
+                if ($pm.Success) { $st = ConvertTo-KedLifecycle $pm.Groups[1].Value; $src = "Schaltplan" }
+            }
+            if (-not $st -or $st -eq "Mass Production") { continue }
+            foreach ($r in $refs) {
+                if ($seen.ContainsKey($r)) { continue }
+                $seen[$r] = $true
+                $res.Add([pscustomobject]@{ Ref = $r; Symbol = $libId; Status = $st; Quelle = $src })
+            }
+        }
+    }
+    return $res
+}
+
+# Referenz -> Status (fuer eine Status-Spalte in Stuecklisten)
+function Get-PartStatusByRef($Issues) {
+    $h = @{}
+    foreach ($i in @($Issues)) { $h[$i.Ref] = $i.Status }
+    return $h
+}
+
+# schlechtester Status einer Referenzliste "R1, R2, R5"
+function Get-WorstStatus($ByRef, [string]$RefList) {
+    $best = ""; $rank = -1
+    foreach ($r in ($RefList -split '[,\s]+')) {
+        if ($r -and $ByRef.ContainsKey($r) -and $script:KedStatusRank[$ByRef[$r]] -gt $rank) { $best = $ByRef[$r]; $rank = $script:KedStatusRank[$best] }
+    }
+    return $best
+}
+
+function Get-PartStatusLines($Issues) {
+    $lines = New-Object System.Collections.Generic.List[string]
+    foreach ($g in (@($Issues) | Group-Object Status | Sort-Object { - $script:KedStatusRank[$_.Name] })) {
+        $byPart = $g.Group | Group-Object Symbol
+        $lines.Add(("{0}  ({1} Bauteile):" -f (Get-KedStatusText $g.Name), $g.Count))
+        foreach ($p in $byPart) {
+            $refs = ($p.Group | ForEach-Object { $_.Ref } | Sort-Object { [regex]::Replace($_, '\d+', { param($x) $x.Value.PadLeft(6, '0') }) }) -join ", "
+            $q = [string]$p.Group[0].Quelle
+            $lines.Add(("   {0,-34} {1}{2}" -f $p.Name, $refs, $(if ($q) { "   [Quelle: " + $q + "]" } else { "" })))
+        }
+    }
+    return $lines
+}
+
+# Hinweis ins Protokoll und als Textdatei in den Ausgabeordner (ohne Probleme: alte Hinweisdatei entfernen)
+function Write-PartStatusNote($Issues, [string]$OutDir, [string]$Title) {
+    $file = if ($OutDir) { Join-Path $OutDir "HINWEIS_Bauteilstatus.txt" } else { $null }
+    if (@($Issues).Count -eq 0) {
+        if ($file -and (Test-Path -LiteralPath $file)) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
+        return
+    }
+    $lines = Get-PartStatusLines $Issues
+    Write-Host ""
+    Write-Host ("ACHTUNG: Auf der Platine sind {0} Bauteile mit Status EOL, NRND oder Gesperrt:" -f @($Issues).Count) -ForegroundColor Red
+    foreach ($l in $lines) { Write-Host ("   " + $l) -ForegroundColor Red }
+    if ($file) {
+        $txt = @("HINWEIS BAUTEILSTATUS - " + $Title, ("erzeugt " + (Get-Date -Format "dd.MM.yyyy HH:mm") + " von KiCad Engineering Desktop"), "",
+            "Auf dieser Platine befinden sich Bauteile mit Status EOL, NRND oder Gesperrt.",
+            "Bitte vor Bestellung und Fertigung pruefen bzw. Alternativen einsetzen.", "") + $lines
+        [IO.File]::WriteAllText($file, (($txt -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $true))
+        Write-Host ("   Hinweis gespeichert: {0}" -f $file) -ForegroundColor Red
+    }
+}

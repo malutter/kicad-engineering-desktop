@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>KiCad Engineering Desktop – Setup</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f3f4f7; --card: #ffffff; --text: #1d2130; --muted: #646b7d; --line: #dfe2ea;
+    --accent: #3b6cf6; --accent-2: #5b4cf0; --accent-soft: #e9eefe; --danger: #d64545; --ok: #1f9d55;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0e1015; --card: #171a21; --text: #e6e8ee; --muted: #9aa1b2; --line: #2a2f3a;
+      --accent: #5b8cff; --accent-2: #7c6cff; --accent-soft: #1d2540; }
+  }
+  * { box-sizing: border-box; }
+  /* Scrollbalken passend zum hellen bzw. dunklen Design */
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 6px; border: 2px solid var(--bg); }
+  ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+  html, body { margin: 0; height: 100%; }
+  body { font: 14px/1.45 "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text);
+    display: flex; flex-direction: column; user-select: none; }
+  header { position: relative; padding: 22px 28px 16px; background: linear-gradient(120deg, var(--accent), var(--accent-2)); color: #fff; }
+  header h1 { margin: 0; font-size: 20px; font-weight: 600; padding-right: 90px; }
+  .lang { position: absolute; top: 50%; right: 28px; transform: translateY(-50%); display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: rgba(255,255,255,.18); }
+  .lang button { padding: 3px 10px; border: 0; border-radius: 6px; background: transparent; color: #fff; font-size: 12px; font-weight: 600; opacity: .8; }
+  .lang button:hover { opacity: 1; border-color: transparent; }
+  .lang button.on { background: #fff; color: var(--accent-2); opacity: 1; }
+  header p { margin: 4px 0 0; opacity: .85; font-size: 13px; }
+  /* nur senkrecht scrollen (Notfall bei sehr kleinem Bildschirm); lange Pfade werden umbrochen */
+  main { flex: 1; padding: 22px 28px 24px; overflow-x: hidden; overflow-y: auto; overflow-wrap: anywhere; }
+  main > p:first-child { margin-top: 0; }
+  main > :last-child:not(.msg) { margin-bottom: 0; }
+  footer { padding: 14px 28px; display: flex; justify-content: flex-end; gap: 10px; border-top: 1px solid var(--line); background: var(--card); }
+  .opt { display: flex; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px;
+    background: var(--card); margin-bottom: 12px; cursor: pointer; }
+  .opt.sel { border-color: var(--accent); background: var(--accent-soft); }
+  .opt input { margin-top: 3px; accent-color: var(--accent); }
+  .opt b { display: block; font-weight: 600; }
+  .opt span { color: var(--muted); font-size: 12.5px; }
+  label.h { display: block; font-weight: 600; margin: 22px 0 8px; }
+  .row { display: flex; gap: 8px; }
+  input[type=text] { flex: 1; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--card); color: var(--text); font: inherit; user-select: text; }
+  input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  input[type=text]:disabled { opacity: .55; background: var(--bg); cursor: default; user-select: none; }
+  button:disabled:hover { border-color: var(--line); }
+  .checks { margin-top: 20px; display: grid; gap: 8px; }
+  .checks label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+  .checks input { accent-color: var(--accent); }
+  button { font: inherit; padding: 7px 16px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--card); color: var(--text); cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+  /* Aktualisieren: grün */
+  button.success { background: var(--ok); border-color: var(--ok); color: #fff; }
+  button.success:hover { border-color: var(--ok); filter: brightness(1.08); }
+  button:disabled { opacity: .5; cursor: default; }
+  .hint { color: var(--muted); font-size: 12.5px; margin-top: 6px; }
+  .msg { margin-top: 18px; padding: 10px 12px; border-radius: 8px; display: none; white-space: pre-wrap; }
+  .msg.err { display: block; background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
+  .msg.info { display: block; background: var(--accent-soft); }
+  .done { text-align: center; padding: 20px 0 10px; }
+  .done .ic { font-size: 44px; color: var(--ok); }
+  .done h2 { margin: 6px 0; font-weight: 600; }
+  code { background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; user-select: text; }
+  .hidden { display: none !important; }
+  .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
+  .dlg { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px; width: 460px;
+    box-shadow: 0 10px 40px rgba(0,0,0,.35); }
+  .dlg h3 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+  .dlg p { margin: 0 0 6px; color: var(--muted); }
+  .dlg .btns { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title"></h1>
+  <p id="sub"></p>
+  <div class="lang" title="Language / Sprache">
+    <button data-lang="de">DE</button><button data-lang="en">EN</button>
+  </div>
+</header>
+
+<!-- Installation -->
+<main id="pInstall" class="hidden">
+  <div class="opt sel" data-mode="user">
+    <input type="radio" name="mode" value="user" checked>
+    <div><b data-t="opt_user_b"></b><span data-t="opt_user_s"></span></div>
+  </div>
+  <div class="opt" data-mode="all">
+    <input type="radio" name="mode" value="all">
+    <div><b data-t="opt_all_b"></b><span data-t="opt_all_s"></span></div>
+  </div>
+
+  <label class="h" for="dir" data-t="dir_label"></label>
+  <div class="row">
+    <input type="text" id="dir" spellcheck="false">
+    <button id="browse" data-t="browse"></button>
+  </div>
+
+  <div class="checks">
+    <label><input type="checkbox" id="startmenu" checked> <span data-t="startmenu"></span></label>
+    <label><input type="checkbox" id="desktop" checked> <span data-t="desktop"></span></label>
+    <label><input type="checkbox" id="launch" checked> <span data-t="launch"></span></label>
+  </div>
+  <div class="msg" id="msgI"></div>
+</main>
+
+<!-- bereits installiert -->
+<main id="pExisting" class="hidden">
+  <p><b data-t="ex_head"></b></p>
+  <p><code id="exDir"></code></p>
+  <p id="exInfo"></p>
+  <p><span data-t="ex_body"></span><span id="exUpd" data-t="ex_upd"></span>.</p>
+  <div class="checks">
+    <label><input type="checkbox" id="exRemoveData"> <span data-t="ex_removedata"></span></label>
+  </div>
+  <div class="msg" id="msgE"></div>
+</main>
+
+<!-- Deinstallation -->
+<main id="pUninstall" class="hidden">
+  <p data-t="un_head"></p>
+  <p><code id="unDir"></code></p>
+  <p data-t="un_links"></p>
+  <div class="checks">
+    <label><input type="checkbox" id="removeData"> <span data-t="un_removedata"></span></label>
+  </div>
+  <div class="hint" data-t="un_hint"></div>
+  <div class="msg" id="msgU"></div>
+</main>
+
+<!-- Fertig -->
+<main id="pDone" class="hidden">
+  <div class="done">
+    <div class="ic">✔</div>
+    <h2 id="doneTitle"></h2>
+    <p id="doneText"></p>
+  </div>
+</main>
+
+<div class="overlay hidden" id="runDlg">
+  <div class="dlg">
+    <h3 data-t="run_title"></h3>
+    <p data-t="run_text"></p>
+    <div class="btns">
+      <button id="runClose" class="primary" data-t="run_close"></button>
+    </div>
+  </div>
+</div>
+
+<footer>
+  <button id="openDir" class="hidden" data-t="open_dir"></button>
+  <button id="update" class="success hidden"></button>
+  <button id="cancel" data-t="cancel"></button>
+  <button id="go" class="primary"></button>
+</footer>
+
+<script>
+const invoke = window.__TAURI__.core.invoke;
+const $ = id => document.getElementById(id);
+const esc = x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// ------------------------------------------------------------------ Texte (Englisch ist Standard)
+const T = {
+  en: {
+    title_install: 'Install KiCad Engineering Desktop',
+    title_existing: 'KiCad Engineering Desktop is already installed',
+    title_uninstall: 'Remove KiCad Engineering Desktop',
+    version: 'Version {v}',
+    opt_user_b: 'Only for me',
+    opt_user_s: 'No administrator rights needed. Only the current Windows user can start the program.',
+    opt_all_b: 'For all users of this PC',
+    opt_all_s: 'Administrator rights needed. Every user has their own settings and their own stock.',
+    dir_label: 'Installation folder',
+    browse: 'Browse …',
+    startmenu: 'Start menu entry',
+    desktop: 'Desktop shortcut',
+    launch: 'Start the program after installation',
+    ex_head: 'KiCad Engineering Desktop is already installed on this PC.',
+    ex_body: 'The program cannot be installed a second time. You can <b>remove</b> the existing installation and then install again',
+    ex_upd: ', or <b>update it to version {v}</b> in the same folder',
+    ex_ver: 'Installed version: {v}.', ex_ver_unknown: 'Installed version: unknown.',
+    ex_others: ' Also found: {list}. After removing the first one, the setup shows the next.',
+    ex_removedata: 'When removing, also delete my settings, my stock and the reports',
+    un_head: 'KiCad Engineering Desktop will be removed from this folder:',
+    un_links: 'Shortcuts and the entry under “Apps” will be removed as well.',
+    un_removedata: 'Also delete my settings, my stock and the reports',
+    un_hint: 'The part library and the projects are never deleted.',
+    run_title: 'KiCad Engineering Desktop is still open',
+    run_text: 'The program has to be closed before uninstalling or installing. The setup then continues automatically.',
+    run_close: 'Close program',
+    open_dir: 'Open folder', update: 'Update to {v}', cancel: 'Cancel', close: 'Close', wait: 'Please wait …',
+    install: 'Install', install_admin: 'Install (administrator)', remove: 'Remove', remove_admin: 'Remove (administrator)',
+    done_installed: 'KiCad Engineering Desktop {v} is installed',
+    done_removed: 'KiCad Engineering Desktop has been removed',
+    done_removed_data: 'Your settings and the stock were deleted as well.',
+    done_kept: 'Your settings and the stock are kept in {d}.',
+    msg_removed: 'The existing installation was removed. You can install again now.',
+    err_nodir: 'Please enter an installation folder.',
+  },
+  de: {
+    title_install: 'KiCad Engineering Desktop installieren',
+    title_existing: 'KiCad Engineering Desktop ist bereits installiert',
+    title_uninstall: 'KiCad Engineering Desktop entfernen',
+    version: 'Version {v}',
+    opt_user_b: 'Nur für mich',
+    opt_user_s: 'Keine Administratorrechte nötig. Nur der aktuelle Windows-Benutzer kann das Programm starten.',
+    opt_all_b: 'Für alle Benutzer dieses PCs',
+    opt_all_s: 'Administratorrechte nötig. Jeder Benutzer hat eigene Einstellungen und ein eigenes Lager.',
+    dir_label: 'Installationsordner',
+    browse: 'Durchsuchen …',
+    startmenu: 'Eintrag im Startmenü',
+    desktop: 'Verknüpfung auf dem Desktop',
+    launch: 'Programm nach der Installation starten',
+    ex_head: 'KiCad Engineering Desktop ist auf diesem PC bereits installiert.',
+    ex_body: 'Ein zweites Mal kann das Programm nicht installiert werden. Du kannst die vorhandene Installation <b>entfernen</b> und danach neu installieren',
+    ex_upd: ', oder sie im selben Ordner <b>auf Version {v} aktualisieren</b>',
+    ex_ver: 'Installierte Version: {v}.', ex_ver_unknown: 'Installierte Version: unbekannt.',
+    ex_others: ' Außerdem gefunden: {list}. Nach dem Entfernen der ersten zeigt das Setup die nächste an.',
+    ex_removedata: 'Beim Entfernen auch meine Einstellungen, mein Lager und die Berichte löschen',
+    un_head: 'KiCad Engineering Desktop wird aus diesem Ordner entfernt:',
+    un_links: 'Verknüpfungen und der Eintrag unter „Apps“ werden ebenfalls entfernt.',
+    un_removedata: 'Auch meine Einstellungen, mein Lager und die Berichte löschen',
+    un_hint: 'Bauteilbibliothek und Projekte werden nie gelöscht.',
+    run_title: 'KiCad Engineering Desktop ist noch geöffnet',
+    run_text: 'Das Programm muss vor dem Deinstallieren bzw. Installieren geschlossen werden. Danach geht es hier automatisch weiter.',
+    run_close: 'Programm schließen',
+    open_dir: 'Ordner öffnen', update: 'Auf {v} aktualisieren', cancel: 'Abbrechen', close: 'Schließen', wait: 'Bitte warten …',
+    install: 'Installieren', install_admin: 'Installieren (Administrator)', remove: 'Entfernen', remove_admin: 'Entfernen (Administrator)',
+    done_installed: 'KiCad Engineering Desktop {v} ist installiert',
+    done_removed: 'KiCad Engineering Desktop wurde entfernt',
+    done_removed_data: 'Auch deine Einstellungen und das Lager wurden gelöscht.',
+    done_kept: 'Deine Einstellungen und das Lager bleiben in {d} erhalten.',
+    msg_removed: 'Die vorhandene Installation wurde entfernt. Du kannst jetzt neu installieren.',
+    err_nodir: 'Bitte einen Installationsordner angeben.',
+  },
+};
+let lang = 'en';
+const t = (k, a = {}) => (T[lang][k] ?? T.en[k] ?? k).replace(/\{(\w+)\}/g, (_, n) => a[n] ?? '');
+
+let info = null, mode = 'user', dirs = { user: '', all: '' }, finished = false, installedExe = '';
+let page = '', busyBtn = null, done = null;
+const msgs = {};   // Meldungsfeld -> { kind, key, args } oder { kind, raw } (Fehlertexte des Setups)
+
+// Aktualisieren nur, wenn die installierte Version bekannt und älter als die des Setups ist
+function older(a, b) {
+  const x = String(a).split('.').map(n => parseInt(n, 10) || 0), y = String(b).split('.').map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); }
+  return false;
+}
+function canUpdate() { return !!(info && info.existing && info.existing.version && older(info.existing.version, info.version)); }
+
+// alle Texte in der gewählten Sprache setzen
+function render() {
+  document.documentElement.lang = lang;
+  const v = info ? esc(info.version) : '';
+  document.querySelectorAll('[data-t]').forEach(e => { e.innerHTML = t(e.dataset.t, { v }); });
+  document.querySelectorAll('.lang button').forEach(b => b.classList.toggle('on', b.dataset.lang === lang));
+  if (!info) return;
+  const ex = info.existing;
+  $('sub').textContent = t('version', { v: info.version });
+  $('title').textContent = t(info.mode === 'uninstall' ? 'title_uninstall'
+    : page === 'pExisting' ? 'title_existing' : 'title_install');
+  $('update').textContent = t('update', { v: info.version });
+  if (ex) {
+    $('exInfo').textContent = (ex.version ? t('ex_ver', { v: ex.version }) : t('ex_ver_unknown'))
+      + (info.others.length ? t('ex_others', { list: info.others.join(', ') }) : '');
+  }
+  $('go').textContent = finished ? t('close')
+    : page === 'pUninstall' ? t(info.uninstall_all ? 'remove_admin' : 'remove')
+    : page === 'pExisting' ? t(ex && ex.all ? 'remove_admin' : 'remove')
+    : t(mode === 'all' ? 'install_admin' : 'install');
+  if (done) {
+    $('doneTitle').textContent = t(done.title, done.args);
+    // langer Pfad: Umbruch bevorzugt nach einem \ (unsichtbares Trennzeichen)
+    $('doneText').textContent = done.text ? t(done.text, done.args) : (done.raw || '').replace(/\\/g, '\\\u200B');
+  }
+  for (const [id, m] of Object.entries(msgs)) {
+    const el = $(id);
+    el.textContent = m ? (m.raw ?? t(m.key, m.args)) : '';
+    el.className = 'msg' + (m ? ' ' + m.kind : '');
+  }
+  if (busyBtn) busyBtn.textContent = t('wait');
+}
+function setLang(l) {
+  lang = l;
+  invoke('set_lang', { lang: l }).catch(() => {});
+  render();
+}
+document.querySelectorAll('.lang button').forEach(b => b.onclick = () => setLang(b.dataset.lang));
+
+function show(id) {
+  page = id;
+  for (const p of ['pInstall', 'pExisting', 'pUninstall', 'pDone']) $(p).classList.toggle('hidden', p !== id);
+  $('update').classList.toggle('hidden', id !== 'pExisting' || !canUpdate());
+  render();
+}
+function setMsg(id, kind, key, args) { msgs[id] = key ? { kind, key, args } : null; render(); }
+function setErr(id, text) { msgs[id] = { kind: 'err', raw: String(text) }; render(); }
+
+function setMode(m) {
+  dirs[mode] = $('dir').value;
+  mode = m;
+  document.querySelectorAll('.opt').forEach(o => {
+    const on = o.dataset.mode === m;
+    o.classList.toggle('sel', on);
+    o.querySelector('input').checked = on;
+  });
+  // „Nur für mich“: fester Standardordner, Pfad und „Durchsuchen …“ gesperrt
+  if (m === 'user') dirs.user = info.default_user;
+  $('dir').value = dirs[m];
+  $('dir').disabled = m === 'user';
+  $('browse').disabled = m === 'user';
+  $('go').className = 'primary';
+  render();
+}
+
+async function start() {
+  info = await invoke('info');
+  if (info.mode === 'uninstall') {
+    $('unDir').textContent = info.uninstall_dir;
+    $('go').className = 'danger';
+    show('pUninstall');
+    ensureClosed();
+    return;
+  }
+  const ex = info.existing;
+  if (ex) {
+    $('exDir').textContent = ex.dir;
+    $('go').className = 'danger';
+    $('exUpd').classList.toggle('hidden', !canUpdate());
+    show('pExisting');
+    return;
+  }
+  dirs.user = info.default_user;
+  dirs.all = info.default_all;
+  $('dir').value = dirs.user;
+  mode = 'user';
+  setMode('user');
+  show('pInstall');
+}
+
+document.querySelectorAll('.opt').forEach(o => o.addEventListener('click', () => setMode(o.dataset.mode)));
+$('browse').onclick = async () => {
+  const p = await invoke('pick_folder', { start: $('dir').value });
+  if (p) $('dir').value = p;
+};
+$('cancel').onclick = () => invoke('quit');
+$('openDir').onclick = () => invoke('open_folder', { path: $('dir').value });
+
+// läuft das Programm noch? Dann Abfrage zeigen und warten, bis es beendet ist
+function ensureClosed() {
+  return new Promise(async resolve => {
+    if (!await invoke('running')) { resolve(true); return; }
+    const dlg = $('runDlg');
+    dlg.classList.remove('hidden');
+    let fin = false;
+    const end = ok => { if (fin) return; fin = true; clearInterval(timer); dlg.classList.add('hidden'); resolve(ok); };
+    const timer = setInterval(async () => { if (!await invoke('running')) end(true); }, 1000);
+    $('runClose').onclick = () => invoke('close_app');
+  });
+}
+
+function busy(on, btn) {
+  for (const b of [$('go'), $('cancel'), $('update')]) b.disabled = on;
+  busyBtn = on ? btn : null;
+  render();
+}
+function finish(title, text, args, withDir, raw) {
+  done = { title, text, args, raw };
+  $('openDir').classList.toggle('hidden', !withDir);
+  finished = true;
+  $('go').className = 'primary';
+  $('cancel').classList.add('hidden');
+  busyBtn = null;
+  for (const b of [$('go'), $('cancel'), $('update')]) b.disabled = false;
+  show('pDone');
+}
+
+async function doInstall(dir, all) {
+  installedExe = await invoke('install', {
+    dir, all, desktop: $('desktop').checked, startmenu: $('startmenu').checked, launch: $('launch').checked
+  });
+  $('dir').value = dir;
+  finish('done_installed', null, { v: info.version }, true, installedExe);
+}
+
+$('update').onclick = async () => {
+  const ex = info.existing;
+  if (!await ensureClosed()) return;
+  busy(true, $('update'));
+  try { await doInstall(ex.dir, ex.all); }
+  catch (e) { busy(false); setErr('msgE', e); }
+};
+
+$('go').onclick = async () => {
+  if (finished) { invoke('quit'); return; }
+  if (!await ensureClosed()) return;
+  busy(true, $('go'));
+  try {
+    if (page === 'pUninstall') {
+      setMsg('msgU');
+      const rd = $('removeData').checked;
+      await invoke('uninstall', { dir: null, removeData: rd });
+      finish('done_removed', rd ? 'done_removed_data' : 'done_kept', { d: info.data_dir }, false);
+    } else if (page === 'pExisting') {
+      setMsg('msgE');
+      await invoke('uninstall', { dir: info.existing.dir, removeData: $('exRemoveData').checked });
+      busy(false);
+      await start();
+      setMsg('msgI', 'info', 'msg_removed');
+    } else {
+      setMsg('msgI');
+      const dir = $('dir').value.trim();
+      if (!dir) { busy(false); setMsg('msgI', 'err', 'err_nodir'); return; }
+      await doInstall(dir, mode === 'all');
+    }
+  } catch (e) {
+    busy(false);
+    setErr({ pUninstall: 'msgU', pExisting: 'msgE' }[page] || 'msgI', e);
+  }
+};
+
+// Fensterhöhe immer an den Inhalt anpassen (keine Scrollbalken), auch wenn Meldungen erscheinen
+let fitTimer = null;
+function fitWindow() {
+  clearTimeout(fitTimer);
+  fitTimer = setTimeout(() => {
+    const m = document.querySelector('main:not(.hidden)');
+    if (!m) return;
+    // Höhe des Inhalts: unterster sichtbarer Baustein + unterer Innenabstand
+    const r = m.getBoundingClientRect();
+    let bottom = r.top;
+    for (const c of m.children) {
+      if (!c.offsetParent) continue;
+      const mb = parseFloat(getComputedStyle(c).marginBottom) || 0;
+      bottom = Math.max(bottom, c.getBoundingClientRect().bottom + mb);
+    }
+    const content = bottom - r.top + m.scrollTop + (parseFloat(getComputedStyle(m).paddingBottom) || 0);
+    // +2 px Reserve gegen Rundung bei Bildschirmskalierung (125 %, 150 % …), sonst erscheint ein Scrollbalken
+    const need = Math.ceil(document.querySelector('header').getBoundingClientRect().height + content + document.querySelector('footer').getBoundingClientRect().height) + 2;
+    if (need > window.innerHeight || need < window.innerHeight - 4) invoke('fit_height', { h: need });
+  }, 30);
+}
+new MutationObserver(fitWindow).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class'] });
+render();
+start().then(fitWindow).catch(e => alert(e));
+</script>
+</body>
+</html>
