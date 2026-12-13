@@ -5,8 +5,6 @@ and KiCad projects: parts database with prices and stock from LCSC and Mouser, p
 and generation of BOMs, Gerber, drill and pick & place data. The library (`Documents\KiCad\LIBRARY`) contains only
 part data and is independent of the program.
 
-This program was vibe-coded with the help of Claude.
-
 Current version: shown at the bottom of the program's sidebar, or see `src-tauri\Cargo.toml`.
 
 ## Folders
@@ -70,7 +68,7 @@ translation.
 
 | Page | Contents |
 |---|---|
-| Overview | Key figures (parts, low stock, last price report); **General**: library folder (green when KiCad's `KICAD_LIBRARY` points to it, otherwise a hint to run *Set up KiCad*), project folder, KiCad version, Mouser key, number of parts, stock, prices; buttons *Start KiCad*, *Open library folder*, *Open project folder*. **Projects**: folder tree and file list with a toolbar of equally sized square symbol buttons (the tooltip says what each one does): New project, New revision, Open project/schematic/layout (if the layout is missing it is created with layer count, thickness, surface finish, solder mask and outline), Show in Explorer, Check, Manufacturing package, Board image (3D view, always labelled *Top* / *Bottom*); toolbar for up one level, refresh, new folder, rename (F2), duplicate (Ctrl+D), delete (Recycle Bin, Del), copy path (Ctrl+Shift+C), back up as ZIP. Right-click in the tree or file list → *Collapse all folders* closes all folders down to the project level, so the tree shows the list of project folders. The program warns before renaming or deleting KiCad files, project and revision folders. Right-click on a project: Export BOM, Gerber files, pick & place, manufacturing package, check project and more. |
+| Overview | Key figures (parts, low stock, last price report); **General**: library folder (green when KiCad's `KICAD_LIBRARY` points to it, otherwise a hint to run *Set up KiCad*), project folder, number of parts, stock, prices; buttons *Start KiCad*, *Open library folder*, *Open project folder*. **Projects**: folder tree and file list with a toolbar of equally sized square symbol buttons (the tooltip says what each one does): New project, New revision, Open project/schematic/layout (if the layout is missing it is created with layer count, thickness, surface finish, solder mask and outline), Show in Explorer, Check, Manufacturing package, Board image (3D view, always labelled *Top* / *Bottom*); toolbar for up one level, refresh, new folder, rename (F2), duplicate (Ctrl+D), delete (Recycle Bin, Del), copy path (Ctrl+Shift+C), back up as ZIP. Right-click in the tree or file list → *Collapse all folders* closes all folders down to the project level, so the tree shows the list of project folders. The program warns before renaming or deleting KiCad files, project and revision folders. Right-click on a project: Export BOM, Gerber files, pick & place, manufacturing package, check project and more. |
 | Tools | tools on the left, options and the colored log on the right; running tools can be cancelled, and a dialog reports the result at the end. See [Tools](#tools) |
 | Parts | toolbar with equally sized symbol buttons (datasheet, LCSC page, Mouser page, expand/collapse all, categories on/off, columns, details); hovering a button for a moment shows a tooltip next to the mouse pointer that says what it does. All parts of all libraries with status, value, manufacturer, MPN, LCSC and Mouser price and stock, own stock, package, description; search across all fields, sort by column header, show/hide and resize columns, *Categories on/off* (grouped by library or flat list); stock below the threshold is red. Detail pane (Space): symbol and footprint preview, data, stock history from the price reports, *Where used* in the projects, alternatives at LCSC/Mouser. Right-click: datasheet, details, alternatives, LCSC/Mouser page, copy numbers and more. |
 | Reports | only the price reports from `%APPDATA%\KiCadEngineeringDesktop\log` (log files are not listed) and an info line with the changes since the previous price report (number of parts more expensive, cheaper, stock changed significantly) and, in small print, the dates of the two compared reports |
@@ -180,43 +178,6 @@ searched by manufacturer part number (`MPN`). The fields `Mouser` (order number)
 and `Stock (Mouser)` are filled in. Enter the key under *Tools → Check prices → API key …* or on the *Settings*
 page; it is stored only locally, encrypted with Windows DPAPI, in `settings.txt`. The API allows 30 requests per
 minute and 1,000 per day; the script queries up to 10 part numbers per request.
-
-### New part
-
-Creates a variant of an existing part: enter and fetch an LCSC number; the data (manufacturer, MPN, package,
-category, datasheet, price, stock) comes from LCSC. Then choose the library, a template (an existing symbol with
-matching graphics and the same pins), symbol name, value and an existing footprint. Graphics and pins are taken from
-the template; symbols and footprints are not drawn here. Afterwards reload the symbol library in KiCad.
-
-### Check library
-
-Read-only, changes nothing: missing fields, footprints, 3D models and datasheets, duplicate LCSC numbers, parts
-without price or with low stock, unused symbols and footprints – grouped into errors, notes and information.
-
-### Developer tools
-
-*Load library* and *GitHub* are combined under **Tools → Developer tools** (switch at the top). Because both modify
-the library or GitHub, they are password protected (set on first use; only a hash is stored). *Lock* protects them
-again, *Change password …* changes it.
-
-**Load library (`Load_Library.ps1`)** downloads everything that is not self-made. The three lists at the beginning
-of the script:
-
-| List | Format | Effect |
-|---|---|---|
-| `$List` | `Library;KiCad source library;Footprint` | footprint + `.step` from KiCad 10.0.8, 3D path changed to `${KICAD_LIBRARY}` |
-| `$Models` | `Library;KiCad source library;Model` | only the `.step` model (for own footprints) |
-| `$Sheets` | `Library;File.pdf;LCSC;` or `Library;File.pdf;;URL` | datasheet via the LCSC number or directly from the URL |
-
-Existing files are skipped; *Reload everything* downloads them again. The output is numbered and ends with a summary.
-
-**GitHub (`Git.ps1`)** – Git for the library folder (requires Git for Windows; sign-in via Git Credential Manager):
-
-- **Status**: branch, distance to GitHub and changed files; **History**: the last 20 commits.
-- **Fetch from GitHub (pull)**: fast-forward only, nothing is overwritten locally.
-- **Upload to GitHub**: commit all or selected changes (*Review and select changes …*), sync with `pull --rebase`
-  and push.
-- *Open on GitHub* shows the repository in the browser.
 
 ### Set up KiCad (`Setup_KiCad.ps1`)
 

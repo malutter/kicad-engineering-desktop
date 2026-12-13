@@ -1,6 +1,6 @@
 // Erweiterungen: Einstellungen, Schnellsuche, Preisverlauf, eigenes Lager, Verwendung,
-// Bibliothek prüfen, Projekt prüfen mit Kosten, Fertigungspaket, neues Bauteil, Revision, Platinenbild,
-// Git-Änderungen, Update-Prüfung, automatische Preisprüfung
+// Projekt prüfen mit Kosten, Fertigungspaket, Revision, Platinenbild,
+// Update-Prüfung, automatische Preisprüfung
 
 // ================================================================== kleine Hilfen
 function deNum(s) {
@@ -494,59 +494,6 @@ const Updates = {
   },
 };
 
-// ================================================================== Bibliothek prüfen (läuft in der App)
-async function lintLibrary(log) {
-  const lib = App.lib;
-  log('Cyan', 'Bibliothek: ' + lib + '\n\n');
-  const files = await invoke('library_files', { lib });
-  const usage = await Usage.load(true).catch(() => ({}));
-  const fps = new Set(files.footprints.map(x => x.toLowerCase()));
-  const models = new Set(files.models.map(x => x.toLowerCase()));
-  const sheets = new Set(files.datasheets.map(x => x.toLowerCase()));
-  const libPath = v => String(v || '').replace('${KICAD_LIBRARY}/', '').replace(/\\/g, '/').toLowerCase();
-  const issues = { err: [], warn: [], info: [] };
-  const add = (lvl, p, t) => issues[lvl].push((p ? partKey(p) + ': ' : '') + t);
-  const seenL = {};
-  const usedFp = new Set();
-  for (const p of Parts.all) {
-    for (const f of ['Value', 'Manufacturer', 'MPN', 'LCSC', 'Package', 'Description']) if (!prop(p, f).trim()) add(f === 'LCSC' || f === 'MPN' ? 'err' : 'warn', p, 'Feld „' + f + '“ fehlt');
-    const fp = prop(p, 'Footprint').trim();
-    if (!fp) add('err', p, 'kein Footprint');
-    else if (!fps.has(fp.toLowerCase())) add('err', p, 'Footprint nicht in der Bibliothek: ' + fp);
-    else {
-      usedFp.add(fp.toLowerCase());
-      const ms = files.fp_models[files.footprints.find(x => x.toLowerCase() === fp.toLowerCase())] || [];
-      if (!ms.length) add('warn', p, 'Footprint ohne 3D-Modell: ' + fp);
-      ms.forEach(m => { if (m.includes('${KICAD_LIBRARY}') && !models.has(libPath(m))) add('err', p, '3D-Modell fehlt: ' + m.replace('${KICAD_LIBRARY}/', '')); });
-    }
-    const ds = prop(p, 'Datasheet').trim();
-    if (!ds || ds === '~') add('warn', p, 'kein Datenblatt eingetragen');
-    else if (ds.includes('${KICAD_LIBRARY}') && !sheets.has(libPath(ds))) add('err', p, 'Datenblatt-Datei fehlt: ' + ds.replace('${KICAD_LIBRARY}/', '') + ' (→ „Bibliothek laden“)');
-    const l = prop(p, 'LCSC').trim();
-    if (l) { (seenL[l] = seenL[l] || []).push(partKey(p)); if (isNaN(p._price)) add('warn', p, 'kein LCSC-Preis (→ „Preise prüfen“)'); }
-    if (p._stock >= 0 && p._stock < Parts.lagerMin() && !(p._mstock >= Parts.lagerMin())) add('warn', p, 'knapp am Lager: ' + nf0.format(p._stock) + ' Stück bei LCSC');
-    if (usage && !usage[partKey(p)]) add('info', p, 'in keinem Projekt verwendet');
-  }
-  Object.entries(seenL).forEach(([l, ks]) => { if (ks.length > 1) add('warn', null, 'LCSC-Nummer ' + l + ' mehrfach: ' + ks.join(', ')); });
-  files.footprints.forEach(f => { if (!usedFp.has(f.toLowerCase())) add('info', null, 'Footprint von keinem Symbol benutzt: ' + f); });
-
-  const show = (lvl, color, title) => {
-    log(color, `${title}: ${issues[lvl].length}\n`);
-    issues[lvl].slice(0, lvl === 'info' ? 60 : 400).forEach(x => log(lvl === 'info' ? 'DarkGray' : color, '   ' + x + '\n'));
-    if (issues[lvl].length > (lvl === 'info' ? 60 : 400)) log('DarkGray', '   …\n');
-    log('', '\n');
-  };
-  show('err', 'Red', 'Fehler');
-  show('warn', 'Yellow', 'Hinweise');
-  show('info', 'Gray', 'Information');
-  const verdict = issues.err.length ? 'error' : issues.warn.length ? 'warn' : 'ok';
-  return {
-    kind: verdict === 'error' ? 'warning' : 'success',
-    lines: [['Bauteile geprüft', String(Parts.all.length)], ['Footprints', String(files.footprints.length)], ['Fehler', String(issues.err.length)], ['Hinweise', String(issues.warn.length)], ['Information', String(issues.info.length)]],
-    note: issues.err.length ? 'Die Details stehen im Protokoll.' : '',
-  };
-}
-
 // ================================================================== Projekt prüfen: Ampel und Kosten
 function evaluateCheck(j, opts) {
   const rows = [];
@@ -671,45 +618,6 @@ async function showBoard(pcbPath) {
   $$('.board-tabs .btn', box).forEach(b => b.onclick = () => load(b.dataset.s));
   load('top');
   dialog({ kind: 'info', title: 'Platinenbild – ' + P.stem(pcbPath), html: '', extra: box, wide: true });
-}
-
-// ================================================================== Git-Änderungen ansehen und auswählen
-async function gitChangesDialog() {
-  let ch;
-  try { ch = await invoke('git_changes', { lib: App.lib }); } catch (e) { msg.warn(String(e)); return; }
-  if (!ch.length) { msg.info('Keine Änderungen – alles ist auf dem Stand des letzten Commits.'); return; }
-  const kind = s => s.includes('?') ? ['neu', 'ok'] : s.includes('D') ? ['gelöscht', 'warn'] : s.includes('A') ? ['neu', 'ok'] : s.includes('R') ? ['umbenannt', 'info'] : ['geändert', 'info'];
-  const box = h(`<div class="git-box"><div class="row" style="margin-bottom:8px"><label class="check"><input type="checkbox" class="all" checked><span>alle auswählen</span></label><span class="muted small" style="margin-left:auto">${ch.length} Dateien</span></div><div class="git-list"></div></div>`);
-  const list = $('.git-list', box);
-  list.innerHTML = ch.map((c, i) => {
-    const [t, cls] = kind(c.status);
-    return `<div class="git-it"><label class="check"><input type="checkbox" data-i="${i}" checked><span class="mono small">${esc(c.path)}</span></label><span class="pill ${cls}">${t}</span>${/\.kicad_sym$/i.test(c.path) && !c.status.includes('?') ? `<button class="btn ghost small-btn" data-d="${i}">${icon('search')}Details</button>` : ''}<div class="git-diff" data-o="${i}" hidden></div></div>`;
-  }).join('');
-  $('.all', box).onchange = e => $$('input[data-i]', list).forEach(c => { c.checked = e.target.checked; });
-  $$('button[data-d]', list).forEach(b => b.onclick = async () => {
-    const i = +b.dataset.d, out = $(`.git-diff[data-o="${i}"]`, list);
-    if (!out.hidden) { out.hidden = true; return; }
-    out.hidden = false;
-    out.innerHTML = '<span class="muted">wird verglichen …</span>';
-    try {
-      const d = await invoke('git_symbol_diff', { lib: App.lib, path: ch[i].path });
-      const parts = [];
-      d.added.forEach(s => parts.push(`<div class="ok-text">+ ${esc(s)}</div>`));
-      d.removed.forEach(s => parts.push(`<div class="warn-text">− ${esc(s)}</div>`));
-      d.changed.forEach(c => parts.push(`<div><b>${esc(c.symbol)}</b>${c.fields.slice(0, 12).map(([k, a, b2]) => `<div class="gd-f"><span>${esc(k)}</span><span class="warn-text">${esc(a || '–')}</span>→<span class="ok-text">${esc(b2 || '–')}</span></div>`).join('')}</div>`));
-      out.innerHTML = parts.join('') || '<span class="muted">nur Formatierung geändert</span>';
-    } catch (e) { out.textContent = String(e); }
-  });
-  const msgIn = h(`<textarea class="field" rows="2" placeholder="Commit-Nachricht (leer = „Bibliothek aktualisiert (Datum Uhrzeit)“)" style="width:100%;margin-top:10px"></textarea>`);
-  msgIn.value = Tools.v.commit || '';
-  box.appendChild(msgIn);
-  const r = await dialog({ kind: 'info', title: 'Änderungen in der Bibliothek', wide: true, html: 'Ausgewählte Dateien werden committet und auf GitHub hochgeladen.', extra: box,
-    buttons: [{ label: 'Ausgewählte hochladen', value: 'up', primary: true }, { label: 'Abbrechen', value: 'no' }] });
-  if (r !== 'up') return;
-  const files = $$('input[data-i]', list).filter(c => c.checked).map(c => ch[+c.dataset.i].path);
-  if (!files.length) { msg.info('Keine Datei ausgewählt.'); return; }
-  Tools.v.commit = msgIn.value;
-  Tools.runGit('Hochladen', files);
 }
 
 // ================================================================== Ersteinrichtung (erster Start)

@@ -1,22 +1,16 @@
 // Werkzeuge: Auswahl, Einstellungen je Werkzeug, Skriptstart mit farbigem Protokoll
-const TOOL_ORDER = ['BOM exportieren', 'Gerber-Daten erzeugen', 'Bestückungsdaten erzeugen', 'Fertigungspaket', 'Projekt prüfen', 'Preise prüfen', 'Neues Bauteil', 'Bibliothek prüfen', 'Entwicklungswerkzeuge', 'KiCad einrichten'];
+const TOOL_ORDER = ['BOM exportieren', 'Gerber-Daten erzeugen', 'Bestückungsdaten erzeugen', 'Fertigungspaket', 'Projekt prüfen', 'Preise prüfen', 'KiCad einrichten'];
 const TOOL_ICONS = {
   'BOM exportieren': 'cart', 'Gerber-Daten erzeugen': 'layers', 'Bestückungsdaten erzeugen': 'chip', 'Preise prüfen': 'chart',
-  'Bibliothek laden': 'download', 'GitHub': 'git', 'Entwicklungswerkzeuge': 'wrench', 'KiCad einrichten': 'kicad',
-  'Fertigungspaket': 'archive', 'Projekt prüfen': 'check', 'Neues Bauteil': 'plus', 'Bibliothek prüfen': 'search',
+  'KiCad einrichten': 'kicad', 'Fertigungspaket': 'archive', 'Projekt prüfen': 'check',
 };
 const TOOL_DESC = {
   'BOM exportieren': 'Erzeugt aus einem Schaltplan (.kicad_sch oder .kicad_pro) im Unterordner „bom“ die Stückliste im gewählten Format und eine Kostenübersicht. Die Datei kann auch auf das Fenster gezogen werden.',
   'Gerber-Daten erzeugen': 'Fertigungsdaten der Leiterplatte (.kicad_pcb) für den Leiterplattenhersteller.',
   'Bestückungsdaten erzeugen': 'Pick-&-Place-Daten aller Bauteile der Leiterplatte.',
   'Preise prüfen': 'Fragt Preis und Lagerbestand aller Bauteile ab, trägt sie in die Symbole ein und speichert einen Bericht (HTML) unter %APPDATA%\\KiCadEngineeringDesktop\\log.',
-  'Bibliothek laden': 'Lädt fehlende Footprints und 3D-Modelle (KiCad 10.0.8) sowie die Datenblätter (LCSC/Hersteller) in den Bibliotheksordner. Vorhandene Dateien werden übersprungen.',
-  'GitHub': 'Versionsverwaltung der Bibliothek: Stand prüfen, Änderungen von GitHub holen und eigene Änderungen hochladen (Commit + Push). Braucht Git für Windows.',
-  'Entwicklungswerkzeuge': 'Pflege der Bibliothek selbst: fehlende Footprints, 3D-Modelle und Datenblätter laden und den Stand mit GitHub abgleichen. Da hierüber die Dateien der Bibliothek und auf GitHub geändert werden, ist der Zugriff mit einem Passwort geschützt.',
   'Fertigungspaket': 'Alles für die Fertigung mit einem Klick: Gerber- und Bohrdaten, Bestückungsdaten, Stückliste, Schaltplan als PDF und 3D-Modell (STEP) – in einem Ordner mit Revision und Datum und als ZIP.',
   'Projekt prüfen': 'Ampel vor dem Bestellen: Schaltplan (ERC), Leiterplatte (DRC und Abgleich mit dem Schaltplan), LCSC-Nummern, Preise, Lager für die gewünschte Platinenanzahl, aktuelle Gerber-Daten – dazu die Kosten.',
-  'Neues Bauteil': 'Legt eine Variante eines vorhandenen Bauteils an: LCSC-Nummer eingeben, die Daten (Hersteller, MPN, Gehäuse, Datenblatt, Preis, Lager) kommen von LCSC. Grafik und Pins stammen von einem Symbol, das schon in der Bibliothek steht, und der Footprint muss ebenfalls schon vorhanden sein – für Bauteile ohne passendes Symbol oder ohne Footprint geht das hier nicht (die zuerst in KiCad bzw. über „Bibliothek laden“ anlegen).',
-  'Bibliothek prüfen': 'Sucht Fehler in der Bibliothek: fehlende Felder, Footprints, 3D-Modelle und Datenblätter, doppelte LCSC-Nummern, Bauteile ohne Preis oder knapp am Lager, unbenutzte Symbole und Footprints.',
   'KiCad einrichten': 'Trägt KICAD_LIBRARY, alle Symbol- und Footprint-Bibliotheken, Vorlagen und Zeichnungsrahmen in KiCad ein (bestehende Einträge bleiben erhalten). KiCad muss dafür geschlossen sein.',
 };
 
@@ -82,18 +76,11 @@ const Tools = {
       bomOwn: (await g('TauriBomOwn', '0')) === '1', bomMouser: (await g('TauriBomMouser', '0')) === '1',
       pkgFormat: (await g('TauriPkgFormat', 'JLCPCB')) === 'Standard' ? 'Standard' : 'JLCPCB', pkgDrc: true, pkgStep: true, pkgOpen: true,
       pcbCost: parseFloat(await g('TauriPcbCost', '0')) || 0, asmCost: parseFloat(await g('TauriAsmCost', '0')) || 0, chkOwn: true,
-      npCode: '', npData: null, npLib: '', npTemplate: '', npName: '', npValue: '', npFp: '', npDesc: '',
       mouser: (await g('UseMouser', '1')) !== '0',
       nurBericht: false, keinBrowser: false,
-      force: false,
-      commit: '',
       kiVer: '10.0',
     };
-    this.v.devTab = await g('TauriDevTab', 'load');
-    this.v.gitRelease = (await g('TauriGitRelease', '1')) !== '0';
-    let last = await g('SelectedTool', TOOL_ORDER[0]);
-    // früher eigene Werkzeuge, jetzt unter „Entwicklungswerkzeuge“
-    if (last === 'GitHub' || last === 'Bibliothek laden') { this.v.devTab = last === 'GitHub' ? 'git' : 'load'; last = 'Entwicklungswerkzeuge'; }
+    const last = await g('SelectedTool', TOOL_ORDER[0]);
     this.show(TOOL_ORDER.includes(last) ? last : TOOL_ORDER[0]);
   },
 
@@ -110,8 +97,8 @@ const Tools = {
     card.appendChild(body);
     const fn = {
       'BOM exportieren': this.formBom, 'Gerber-Daten erzeugen': this.formGerber, 'Bestückungsdaten erzeugen': this.formPos,
-      'Preise prüfen': this.formPrices, 'Entwicklungswerkzeuge': this.formDev, 'KiCad einrichten': this.formSetup,
-      'Fertigungspaket': this.formPackage, 'Projekt prüfen': this.formCheck, 'Neues Bauteil': this.formNewPart, 'Bibliothek prüfen': this.formLint,
+      'Preise prüfen': this.formPrices, 'KiCad einrichten': this.formSetup,
+      'Fertigungspaket': this.formPackage, 'Projekt prüfen': this.formCheck,
     }[title];
     fn.call(this, body);
     this.setRunning(this.running);
@@ -264,130 +251,6 @@ const Tools = {
       this.check('keinBrowser', 'Bericht danach nicht im Browser öffnen'),
       this.runBtn('Preise prüfen', () => this.doPrices()));
     upd();
-  },
-
-  formLoad(b) {
-    b.append(
-      this.check('force', 'Alles neu laden (vorhandene Dateien überschreiben)'),
-      this.runBtn('Bibliothek laden', () => this.run('Bibliothek laden', 'Load_Library.ps1',
-        [['-LibraryRoot', App.lib]].concat(this.v.force ? [['-Force']] : []), () => App.refreshAll(), null, () => ({
-          lines: [['Bibliothek', App.lib], ['Footprints', P.join(App.lib, 'footprints')], ['3D-Modelle', P.join(App.lib, '3dmodels')],
-            ['Datenblätter', P.join(App.lib, 'datasheets')], ['Modus', this.v.force ? 'alles neu geladen' : 'nur fehlende Dateien geladen']],
-          folder: App.lib,
-        }))));
-  },
-
-  // ------------------------------------------------------------ Entwicklungswerkzeuge (Bibliothek laden + GitHub)
-  // ein gemeinsames Passwort schützt beide Unterwerkzeuge; entsperrt bis zum Schließen des Programms oder „Sperren“
-  formDev(b) {
-    if (!this.devUnlocked) { this.formDevLocked(b); return; }
-    const tab = this.v.devTab === 'git' ? 'git' : 'load';
-    const btn = (ic, text, fn) => { const x = h(`<button class="btn">${icon(ic)}${esc(text)}</button>`); x.onclick = fn; return x; };
-    const top = h(`<div class="dev-top"><div class="seg"><button data-k="load">${icon('download')}Bibliothek laden</button><button data-k="git">${icon('git')}GitHub</button></div><div class="dev-lock"></div></div>`);
-    $$('.seg button', top).forEach(x => {
-      x.classList.toggle('on', x.dataset.k === tab);
-      x.onclick = () => { this.v.devTab = x.dataset.k; Settings.set('TauriDevTab', x.dataset.k); this.show('Entwicklungswerkzeuge'); };
-    });
-    $('.dev-lock', top).append(btn('key', 'Sperren', () => { this.devUnlocked = false; this.show('Entwicklungswerkzeuge'); }), btn('pencil', 'Passwort ändern …', () => this.changeGitPw()));
-    const desc = h(`<div class="tool-desc dev-desc">${esc(tab === 'git' ? TOOL_DESC.GitHub : TOOL_DESC['Bibliothek laden'])}</div>`);
-    const sub = h('<div class="tool-body dev-body"></div>');
-    b.append(top, desc, sub);
-    if (tab === 'git') this.formGit(sub); else this.formLoad(sub);
-  },
-
-  // ------------------------------------------------------------ Passwort (Entwicklungswerkzeuge)
-  // gespeichert wird nur ein PBKDF2-Hash (Einstellung TauriGitPw = Salz:Hash), nicht das Passwort
-  async pwHash(pw, saltHex) {
-    const enc = new TextEncoder();
-    const salt = saltHex ? new Uint8Array(saltHex.match(/../g).map(x => parseInt(x, 16))) : crypto.getRandomValues(new Uint8Array(16));
-    const key = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']);
-    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 150000, hash: 'SHA-256' }, key, 256);
-    const hex = a => [...new Uint8Array(a)].map(b => b.toString(16).padStart(2, '0')).join('');
-    return hex(salt) + ':' + hex(bits);
-  },
-  async checkGitPw(pw) {
-    const stored = (await Settings.get('TauriGitPw')) || '';
-    if (!stored.includes(':')) return false;
-    return (await this.pwHash(pw, stored.split(':')[0])) === stored;
-  },
-  async formDevLocked(b) {
-    const stored = (await Settings.get('TauriGitPw')) || '';
-    const isNew = !stored.includes(':');
-    const pw1 = h('<input class="field" type="password" autocomplete="off" style="max-width:280px">');
-    const pw2 = h('<input class="field" type="password" autocomplete="off" style="max-width:280px">');
-    const err = h('<div class="warn-text small" style="min-height:18px"></div>');
-    const go = async () => {
-      err.textContent = '';
-      if (isNew) {
-        if (pw1.value.length < 4) { err.textContent = 'Bitte mindestens 4 Zeichen.'; return; }
-        if (pw1.value !== pw2.value) { err.textContent = 'Die beiden Eingaben stimmen nicht überein.'; return; }
-        await Settings.set('TauriGitPw', await this.pwHash(pw1.value));
-        toast('Passwort für die Entwicklungswerkzeuge festgelegt');
-      } else if (!await this.checkGitPw(pw1.value)) {
-        err.textContent = 'Falsches Passwort.';
-        pw1.select();
-        return;
-      }
-      this.devUnlocked = true;
-      this.show('Entwicklungswerkzeuge');
-    };
-    [pw1, pw2].forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') go(); }));
-    const btn = h(`<button class="btn primary big">${icon('key')}${isNew ? 'Festlegen und entsperren' : 'Entsperren'}</button>`);
-    btn.onclick = go;
-    b.append(
-      h(`<div class="info-box">${isNew
-        ? 'Hierüber werden die Dateien der Bibliothek und auf GitHub geändert (Bibliothek laden, GitHub). Deshalb ist der Zugriff mit einem Passwort geschützt – bitte jetzt eins festlegen.'
-        : 'Hierüber werden die Dateien der Bibliothek und auf GitHub geändert (Bibliothek laden, GitHub). Bitte das Passwort eingeben.'}</div>`),
-      this.row(isNew ? 'Neues Passwort:' : 'Passwort:', pw1));
-    if (isNew) b.append(this.row('Wiederholen:', pw2));
-    b.append(err, h('<div class="run-row"></div>'));
-    $('.run-row', b).appendChild(btn);
-    setTimeout(() => pw1.focus(), 0);
-  },
-  async changeGitPw() {
-    const v = await formDialog({
-      title: 'Passwort für die Entwicklungswerkzeuge ändern', ic: 'key', ok: 'Ändern',
-      fields: [
-        { id: 'old', type: 'password', label: 'Bisheriges Passwort' },
-        { id: 'p1', type: 'password', label: 'Neues Passwort' },
-        { id: 'p2', type: 'password', label: 'Neues Passwort wiederholen' },
-      ],
-      validate: async x => {
-        if (!await this.checkGitPw(x.old)) return 'Das bisherige Passwort stimmt nicht.';
-        if (x.p1.length < 4) return 'Bitte mindestens 4 Zeichen.';
-        if (x.p1 !== x.p2) return 'Die beiden Eingaben stimmen nicht überein.';
-        return null;
-      },
-    });
-    if (!v) return;
-    await Settings.set('TauriGitPw', await this.pwHash(v.p1));
-    toast('Passwort geändert');
-  },
-
-  formGit(b) {
-    const ov = App.ov || {};
-    const info = this.info(ov.git_branch == null ? 'Der Bibliotheksordner ist (noch) kein Git-Repository.'
-      : 'Zweig: ' + ov.git_branch + (ov.git_web ? '   ·   ' + ov.git_web : '   ·   kein GitHub-Remote'));
-    const btn = (ic, text, fn, run) => { const x = h(`<button class="btn${run ? ' run' : ''}">${icon(ic)}${esc(text)}</button>`); x.onclick = fn; return x; };
-    const commit = h('<textarea class="field" rows="3" spellcheck="true" placeholder="leer lassen = „Bibliothek aktualisiert (Datum Uhrzeit)“"></textarea>');
-    commit.value = this.v.commit;
-    commit.oninput = () => { this.v.commit = commit.value; };
-    b.append(
-      info,
-      this.section('Anzeigen', 1),
-      h('<div class="row"></div>'),
-      this.section('Von GitHub holen', 2),
-      h('<div class="row"></div>'),
-      this.section('Auf GitHub hochladen', 3),
-      h('<div class="muted">Beschreibung der Änderungen (Commit-Nachricht):</div>'),
-      commit,
-      this.check('gitRelease', 'Bei neuer Programmversion automatisch ein GitHub-Release erzeugen (Versionsnummer aus Cargo.toml, mit .exe)', v => Settings.set('TauriGitRelease', v ? '1' : '0')),
-      this.runBtn('Alles hochladen', () => this.runGit('Hochladen')));
-    const rows = $$('.row', b);
-    rows[0].append(btn('chart', 'Status', () => this.runGit('Status'), true), btn('history', 'Verlauf', () => this.runGit('Verlauf'), true),
-      btn('external', 'Auf GitHub öffnen', () => ov.git_web ? openPath(ov.git_web) : msg.info('Für den Bibliotheksordner ist kein GitHub-Remote eingetragen.')));
-    rows[1].append(btn('download', 'Herunterladen (Pull)', () => this.runGit('Pull'), true));
-    rows[0].append(btn('search', 'Änderungen ansehen und auswählen …', () => gitChangesDialog(), true));
   },
 
   formSetup(b) {
@@ -602,29 +465,6 @@ const Tools = {
     if (this.current === 'Preise prüfen') this.show(this.current);
     await App.refreshOverview();
     return true;
-  },
-
-  runGit(action, files) {
-    if (!this.devUnlocked) { msg.warn('Die Entwicklungswerkzeuge sind gesperrt. Bitte unter Werkzeuge → Entwicklungswerkzeuge das Passwort eingeben.'); return; }
-    const a = [['-LibraryRoot', App.lib], ['-Aktion', action]];
-    const title = { Status: 'Git-Status', Verlauf: 'Git-Verlauf', Pull: 'Von GitHub herunterladen' }[action] || 'Auf GitHub hochladen';
-    if (action === 'Hochladen' && this.v.commit.trim()) a.push(['-Nachricht', this.v.commit.trim()]);
-    const msgText = this.v.commit.trim();
-    const gitEnv = { KED_GIT_RELEASE: this.v.gitRelease ? '1' : '0' };
-    if (files && files.length) gitEnv.KED_GIT_FILES = files.join('\n');
-    this.run(title, 'Git.ps1', a, async () => {
-      if (action === 'Hochladen' || action === 'Pull') {
-        if (action === 'Hochladen') { this.v.commit = ''; if (this.current === 'Entwicklungswerkzeuge') this.show(this.current); }
-        await App.refreshAll();
-      }
-    }, gitEnv, () => {
-      const ov = App.ov || {};
-      const lines = [['Repository', App.lib], ['Zweig', ov.git_branch || '–']];
-      if (ov.git_web) lines.push(['GitHub', ov.git_web]);
-      if (action === 'Hochladen') lines.push(['Commit-Nachricht', msgText || 'Bibliothek aktualisiert (Datum Uhrzeit)'], ['Dateien', files && files.length ? files.length + ' ausgewählt' : 'alle Änderungen'], ['GitHub-Release', this.v.gitRelease ? 'bei neuer Programmversion' : 'aus']);
-      if (action === 'Status' || action === 'Verlauf') lines.push(['Ergebnis', 'steht im Protokoll unter Werkzeuge']);
-      return { lines, url: ov.git_web, urlLabel: 'Auf GitHub öffnen' };
-    });
   },
 
   async doSetup() {

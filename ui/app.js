@@ -175,7 +175,7 @@ const App = {
       Overview.render();
       if (!Projects.root || !P.same(Projects.root, this.projectsRoot)) await Projects.setRoot(this.projectsRoot);
       else await Projects.reload();
-      if (Tools.current === 'Entwicklungswerkzeuge' || Tools.current === 'KiCad einrichten' || Tools.current === 'Preise prüfen') Tools.show(Tools.current);
+      if (Tools.current === 'KiCad einrichten' || Tools.current === 'Preise prüfen') Tools.show(Tools.current);
       await this.fillReports();
       await this.loadReadme();
       const t = new Date();

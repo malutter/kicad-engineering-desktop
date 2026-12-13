@@ -699,14 +699,6 @@ select.field:disabled { opacity: .55; cursor: not-allowed; }
 .split-h::before { content: ""; position: absolute; top: 0; bottom: 0; left: -4px; width: 8px; cursor: col-resize; }
 .split-h::after { content: ""; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: transparent; transition: background .1s; pointer-events: none; }
 .split-h:hover::after, .split-h.on::after { background: var(--accent); }
-/* Entwicklungswerkzeuge: Umschalter Bibliothek laden / GitHub */
-.dev-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.dev-top .seg button { display: inline-flex; align-items: center; gap: 6px; }
-.dev-top .seg .ico { width: 15px; height: 15px; }
-.dev-lock { display: flex; gap: 8px; }
-.dev-desc { margin-top: 4px; }
-.dev-body { padding: 0 !important; }
-
 /* Bauteilstatus (Lifecycle): Ampel in der ersten Spalte */
 .lc { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; }
 .lc .ico { width: 14px; height: 14px; }

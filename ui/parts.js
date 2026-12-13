@@ -454,7 +454,7 @@ const Parts = {
     if (f && (await invoke('path_info', { path: f })).exists) { openPath(f); return; }
     const u = this.datasheetUrl(p);
     if (u) { openPath(u); return; }
-    msg.info('Für dieses Bauteil ist kein Datenblatt vorhanden.\n\nTipp: Werkzeuge → Entwicklungswerkzeuge → „Bibliothek laden“ lädt fehlende Datenblätter nach.');
+    msg.info('Für dieses Bauteil ist kein Datenblatt vorhanden.');
   },
   openLcsc(p) {
     if (!p) return;

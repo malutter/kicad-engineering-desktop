@@ -49,12 +49,6 @@ const Overview = {
     else if (P.same(libVar, App.lib)) add('Bibliotheksordner', `${libVar}   –  OK, KiCad ${ov.cfg_version} ist eingerichtet`, 'ok');
     else add('Bibliotheksordner', `${App.lib}   –  KiCad zeigt auf ${libVar} – bitte „KiCad einrichten“ ausführen`, 'warn');
     add('Projektordner', App.projectsRoot, App.projectsRootExists ? '' : 'warn');
-    if (!ov.kicads.length) add('KiCad', 'nicht gefunden – bitte KiCad installieren (kicad.org)', 'warn');
-    else add('KiCad', ov.kicads.map(k => k.version).join(', ') + '   (' + ov.kicads[0].dir + ')');
-    const useMouser = App.useMouser;
-    add('Mouser', !ov.has_mouser_key ? 'kein API-Key – unter Werkzeuge → Preise prüfen eintragen'
-      : useMouser ? 'API-Key eingetragen, wird bei „Preise prüfen“ mit abgefragt' : 'API-Key eingetragen, Abfrage ist ausgeschaltet',
-      ov.has_mouser_key ? '' : 'dim');
 
     const st = Parts.stats();
     const stats = [];
