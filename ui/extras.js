@@ -254,7 +254,8 @@ const Palette = {
       const words = s.split(/\s+/).filter(Boolean);
       const hit = t => words.every(w => t.toLowerCase().includes(w));
       const res = [];
-      const pages = [['overview', 'Übersicht', 'home'], ['tools', 'Werkzeuge', 'wrench'], ['parts', 'Bauteile', 'chip'], ['reports', 'Berichte', 'chart'], ['docs', 'Dokumentation', 'book'], ['settings', 'Einstellungen', 'gear']];
+      const pages = [['overview', 'Übersicht', 'home'], ['tools', 'Werkzeuge', 'wrench'], ['parts', 'Bauteile', 'chip'], ['reports', 'Berichte', 'chart'], ['docs', 'Dokumentation', 'book'], ['settings', 'Einstellungen', 'gear'],
+        ['libhome', 'Bibliothek', 'library'], ['libparts', 'Bauteile verwalten', 'chip'], ['libstock', 'Lager', 'archive'], ['libstatus', 'Bauteilstatus', 'dot'], ['libcheck', 'Bibliothek prüfen', 'check']];
       pages.forEach(([k, t, ic]) => { if (!s || hit(t)) res.push({ ic, t, sub: 'Seite', run: () => App.go(k) }); });
       TOOL_ORDER.forEach(t => { if (!s || hit(t + ' werkzeug')) res.push({ ic: TOOL_ICONS[t], t, sub: 'Werkzeug', run: () => { App.go('tools'); Tools.show(t); } }); });
       if (s) {

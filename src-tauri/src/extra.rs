@@ -700,7 +700,7 @@ if (-not $r.result) { throw ('LCSC kennt die Nummer ' + $env:KED_CODE + ' nicht.
 
 // ================================================================== neues Symbol aus Vorlage
 // Bereiche der Symbole auf oberster Ebene: (Name, Start, Ende inklusive)
-fn top_symbols(t: &str) -> Vec<(String, usize, usize)> {
+pub(crate) fn top_symbols(t: &str) -> Vec<(String, usize, usize)> {
     let b = t.as_bytes();
     let mut v = Vec::new();
     let mut depth = 0i32;
@@ -742,7 +742,7 @@ fn esc(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")
 }
 
-fn set_prop(block: &mut String, key: &str, value: &str) {
+pub(crate) fn set_prop(block: &mut String, key: &str, value: &str) {
     let pat = format!("(property \"{}\" \"", esc(key));
     if let Some(i) = block.find(&pat) {
         let st = i + pat.len();
@@ -773,7 +773,7 @@ fn set_prop(block: &mut String, key: &str, value: &str) {
 
 // Feld entfernen (samt Unterausdrücken und der eigenen Zeile). Endet key auf ", ", gilt er als Anfang
 // des Feldnamens (z. B. "Price 2 (EUR, " für jede Preisstaffel). Liefert true, wenn etwas entfernt wurde.
-fn remove_prop(block: &mut String, key: &str) -> bool {
+pub(crate) fn remove_prop(block: &mut String, key: &str) -> bool {
     let prefix = key.ends_with(", ");
     let pat = if prefix { format!("(property \"{}", esc(key)) } else { format!("(property \"{}\" \"", esc(key)) };
     let i = match block.find(&pat) {

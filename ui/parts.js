@@ -651,6 +651,7 @@ const Parts = {
     contextMenu(x, y, [
       { label: 'Datenblatt öffnen', icon: 'datasheet', bold: true, key: 'Eingabe', disabled: !fExists && !this.datasheetUrl(p), action: () => this.openDatasheet(p) },
       { label: 'Details anzeigen', icon: 'info', key: 'Leertaste', action: () => this.showDetails(p) },
+      { label: 'Im Library Desktop bearbeiten', icon: 'library', action: () => LibDesk.edit(p) },
       '-',
       { header: 'Alternativen suchen' },
       { label: 'Bei LCSC   (' + altQuery(p) + ')', icon: 'search', action: () => searchAlternatives(p, 'lcsc') },

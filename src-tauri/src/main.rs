@@ -6,6 +6,7 @@
 mod env;
 mod extra;
 mod files;
+mod libedit;
 mod library;
 mod runner;
 
@@ -539,6 +540,55 @@ async fn set_symbol_props(lib: String, items: Vec<(String, String)>, props: Vec<
 }
 
 #[tauri::command]
+async fn delete_symbols(lib: String, items: Vec<(String, String)>) -> Result<Vec<libedit::Removed>, String> {
+    libedit::delete_symbols(Path::new(&lib), &items)
+}
+
+#[tauri::command]
+async fn restore_symbol(lib: String, library: String, block: String) -> Result<String, String> {
+    libedit::restore_symbol(Path::new(&lib), &library, &block)
+}
+
+#[tauri::command]
+async fn rename_symbol(lib: String, library: String, old: String, new: String) -> Result<(), String> {
+    libedit::rename_symbol(Path::new(&lib), &library, &old, &new)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn copy_symbol(
+    lib: String,
+    from_library: String,
+    symbol: String,
+    to_library: String,
+    new_name: String,
+    props: Option<Vec<(String, String)>>,
+    remove: Option<Vec<String>>,
+    mv: Option<bool>,
+) -> Result<(), String> {
+    libedit::copy_symbol(
+        Path::new(&lib),
+        &from_library,
+        &symbol,
+        &to_library,
+        &new_name,
+        &props.unwrap_or_default(),
+        &remove.unwrap_or_default(),
+        mv.unwrap_or(false),
+    )
+}
+
+#[tauri::command]
+async fn create_library(lib: String, name: String) -> Result<String, String> {
+    libedit::create_library(Path::new(&lib), &name)
+}
+
+#[tauri::command]
+async fn query_part_status(lcsc: String, mpn: String, manufacturer: Option<String>) -> Result<String, String> {
+    libedit::query_part_status(&lcsc, &mpn, &manufacturer.unwrap_or_default())
+}
+
+#[tauri::command]
 async fn schedule_prices(state: State<'_, AppState>, enable: bool, day: String, time: String, lib: String, daily: Option<bool>) -> Result<(), String> {
     let dir = state.scripts.lock().unwrap().clone().map(|(d, _)| d);
     let script = dir.unwrap_or_else(|| env::exe_dir().join("scripts")).join("Preise_automatisch.ps1");
@@ -929,6 +979,12 @@ fn main() {
             lcsc_lookup,
             create_symbol,
             set_symbol_props,
+            delete_symbols,
+            restore_symbol,
+            rename_symbol,
+            copy_symbol,
+            create_library,
+            query_part_status,
             schedule_prices,
             schedule_exists,
             list_versions,

@@ -11,21 +11,30 @@
     <!-- Seitenleiste -->
     <aside id="sidebar">
       <div class="brand">
-        <div class="brand-logo" data-icon="chip"></div>
+        <div class="brand-logo" id="brandLogo"></div>
         <div class="brand-text">
           <div class="brand-title">KiCad</div>
-          <div class="brand-sub">Engineering Desktop</div>
+          <div class="brand-sub" id="brandSub">Engineering Desktop</div>
         </div>
       </div>
       <nav id="nav">
-        <button class="nav-item" data-page="overview" title="Übersicht"><span data-icon="home"></span><span>Übersicht</span></button>
-        <button class="nav-item" data-page="tools" title="Werkzeuge"><span data-icon="wrench"></span><span>Werkzeuge</span><span class="nav-badge" id="navRunning" hidden></span></button>
-        <button class="nav-item" data-page="parts" title="Bauteile"><span data-icon="chip"></span><span>Bauteile</span></button>
-        <button class="nav-item" data-page="reports" title="Berichte"><span data-icon="chart"></span><span>Berichte</span></button>
+        <button class="nav-item nav-eng" data-page="overview" title="Übersicht"><span data-icon="home"></span><span>Übersicht</span></button>
+        <button class="nav-item nav-eng" data-page="tools" title="Werkzeuge"><span data-icon="wrench"></span><span>Werkzeuge</span><span class="nav-badge" id="navRunning" hidden></span></button>
+        <button class="nav-item nav-eng" data-page="parts" title="Bauteile"><span data-icon="chip"></span><span>Bauteile</span></button>
+        <button class="nav-item nav-eng" data-page="reports" title="Berichte"><span data-icon="chart"></span><span>Berichte</span></button>
+        <button class="nav-item nav-lib" data-page="libhome" title="Bibliothek"><span data-icon="home"></span><span>Bibliothek</span></button>
+        <button class="nav-item nav-lib" data-page="libparts" title="Bauteile verwalten"><span data-icon="chip"></span><span>Bauteile verwalten</span></button>
+        <button class="nav-item nav-lib" data-page="libstock" title="Lager"><span data-icon="archive"></span><span>Lager</span></button>
+        <button class="nav-item nav-lib" data-page="libstatus" title="Bauteilstatus"><span data-icon="dot"></span><span>Bauteilstatus</span></button>
+        <button class="nav-item nav-lib" data-page="libcheck" title="Bibliothek prüfen"><span data-icon="check"></span><span>Bibliothek prüfen</span></button>
         <button class="nav-item" data-page="docs" title="Dokumentation"><span data-icon="book"></span><span>Dokumentation</span></button>
         <button class="nav-item" data-page="settings" title="Einstellungen"><span data-icon="gear"></span><span>Einstellungen</span></button>
       </nav>
       <div class="sidebar-foot">
+        <button class="mode-switch" id="modeSwitch">
+          <span class="ms-logo" id="msLogo"></span>
+          <span class="ms-text"><span class="ms-small">Wechseln zu</span><span class="ms-name" id="msName">Library Desktop</span></span>
+        </button>
         <div class="theme-switch" id="themeSwitch" role="radiogroup" title="Darstellung">
           <button data-theme-mode="Light" title="Hell"><span data-icon="sun"></span></button>
           <button data-theme-mode="Auto" title="Automatisch (wie Windows)"><span data-icon="auto"></span></button>
@@ -55,6 +64,11 @@
       <section class="page" id="page-tools"></section>
       <section class="page" id="page-parts"></section>
       <section class="page" id="page-reports"></section>
+      <section class="page" id="page-libhome"></section>
+      <section class="page" id="page-libparts"></section>
+      <section class="page" id="page-libstock"></section>
+      <section class="page" id="page-libstatus"></section>
+      <section class="page" id="page-libcheck"></section>
       <section class="page" id="page-docs"></section>
       <section class="page" id="page-settings"></section>
 
@@ -74,6 +88,7 @@
   <script src="icons.js"></script>
   <script src="util.js"></script>
   <script src="i18n.js"></script>
+  <script src="i18n_lib.js"></script>
   <script src="markdown.js"></script>
   <script src="overview.js"></script>
   <script src="projects.js"></script>
@@ -81,6 +96,7 @@
   <script src="tools2.js"></script>
   <script src="parts.js"></script>
   <script src="extras.js"></script>
+  <script src="library.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

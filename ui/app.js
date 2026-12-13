@@ -1,5 +1,14 @@
 // Hauptprogramm: Navigation, Darstellung, Laden, Berichte, Dokumentation
-const PAGE_TITLES = { overview: 'Übersicht', tools: 'Werkzeuge', parts: 'Bauteile', reports: 'Berichte', docs: 'Dokumentation', settings: 'Einstellungen' };
+const PAGE_TITLES = {
+  overview: 'Übersicht', tools: 'Werkzeuge', parts: 'Bauteile', reports: 'Berichte', docs: 'Dokumentation', settings: 'Einstellungen',
+  libhome: 'Bibliothek', libparts: 'Bauteile verwalten', libstock: 'Lager', libstatus: 'Bauteilstatus', libcheck: 'Bibliothek prüfen',
+};
+// zwei Programmbereiche: Engineering Desktop (Projekte, blau) und Library Desktop (Bibliothekspflege, rot)
+const MODE_PAGES = {
+  eng: ['overview', 'tools', 'parts', 'reports', 'docs', 'settings'],
+  lib: ['libhome', 'libparts', 'libstock', 'libstatus', 'libcheck', 'docs', 'settings'],
+};
+const MODE_NAMES = { eng: 'Engineering Desktop', lib: 'Library Desktop' };
 
 const App = {
   lib: null,
@@ -11,6 +20,7 @@ const App = {
   ov: null,
   scan: null,
   page: 'overview',
+  mode: 'eng',
   useMouser: true,
   themeMode: 'Auto',
   version: '',
@@ -22,11 +32,14 @@ const App = {
     $$('#langSwitch button').forEach(b => b.onclick = () => { I18N.set(b.dataset.lang); Settings.set('Language', I18N.lang); });
     applyIcons();
     $$('#nav .nav-item').forEach(b => b.onclick = () => this.go(b.dataset.page));
+    $('#modeSwitch').onclick = () => this.setMode(this.mode === 'lib' ? 'eng' : 'lib');
+    this.applyMode((await Settings.get('AppMode').catch(() => null)) === 'lib' ? 'lib' : 'eng');
     $$('#themeSwitch button').forEach(b => b.onclick = () => this.setTheme(b.dataset.themeMode));
     $('#btnRefresh').onclick = () => this.refreshCurrent();
     document.addEventListener('keydown', e => {
       if (e.key === 'F5') { e.preventDefault(); this.refreshCurrent(); }
-      if (e.ctrlKey && /^[1-6]$/.test(e.key)) { e.preventDefault(); this.go(Object.keys(PAGE_TITLES)[+e.key - 1]); }
+      if (e.ctrlKey && /^[1-7]$/.test(e.key)) { e.preventDefault(); const pg = MODE_PAGES[this.mode][+e.key - 1]; if (pg) this.go(pg); }
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); this.setMode(this.mode === 'lib' ? 'eng' : 'lib'); }
       if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); closeMenus(); Palette.open(); }
     });
     // Links: Webadressen extern öffnen, Anker in der Dokumentation anspringen
@@ -81,10 +94,11 @@ const App = {
       await msg.warn('Der Bibliotheksordner wurde nicht gefunden (Ordner mit „symbols“ und „footprints“).\n\nBitte im nächsten Fenster wählen.');
       await this.changeLibRoot(true);
     }
-    this.go('overview');
+    this.go(MODE_PAGES[this.mode][0]);
     await this.refreshAll();
     if (firstRun) await FirstRun.fit();
     this.ready = true;
+    if (LIB_PAGES.includes(this.page)) LibDesk.show(this.page).catch(e => console.warn(e));
     await this.legacyCleanup();
     AutoPrices.start().catch(() => {});
     if ((await Settings.get('TauriUpdateCheck')) === '1') setTimeout(() => Updates.check(false), 4000);
@@ -104,11 +118,18 @@ const App = {
   },
 
   go(page) {
+    // ungespeicherte Änderungen im Bauteil-Editor des Library Desktop
+    if (this.page === 'libparts' && page !== 'libparts' && LibDesk.dirty) {
+      LibDesk.confirmLeave().then(ok => { if (ok) this.go(page); });
+      return;
+    }
+    // Seite gehört zum anderen Programmbereich: dorthin wechseln
+    if (!MODE_PAGES[this.mode].includes(page)) this.applyMode(LIB_PAGES.includes(page) ? 'lib' : 'eng');
     this.page = page;
     $$('#nav .nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === page));
     $$('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + page));
     $('#pageTitle').textContent = PAGE_TITLES[page];
-    $('#btnRefresh').disabled = !['overview', 'reports', 'docs', 'parts', 'settings'].includes(page);
+    $('#btnRefresh').disabled = !['overview', 'reports', 'docs', 'parts', 'settings', ...LIB_PAGES].includes(page);
     closeMenus();
     if (page === 'tools') Tools.syncProject();
     // beim Öffnen eines Reiters dessen Daten neu einlesen
@@ -132,7 +153,33 @@ const App = {
         if (Parts.detail) Parts.renderDetail(Parts.cur);
       }
       else if (page === 'settings') await SettingsPage.build();
+      else if (LIB_PAGES.includes(page)) await LibDesk.show(page);
     } finally { this._refreshing = null; }
+  },
+
+  // ------------------------------------------------------------ Programmbereich (Engineering / Library Desktop)
+  applyMode(mode) {
+    this.mode = mode === 'lib' ? 'lib' : 'eng';
+    const lib = this.mode === 'lib';
+    document.documentElement.dataset.mode = this.mode;
+    $$('#nav .nav-eng').forEach(b => { b.hidden = lib; });
+    $$('#nav .nav-lib').forEach(b => { b.hidden = !lib; });
+    $('#brandLogo').innerHTML = icon(lib ? 'library' : 'chip');
+    $('#brandSub').textContent = MODE_NAMES[this.mode];
+    const other = lib ? 'eng' : 'lib';
+    $('#msLogo').className = 'ms-logo ms-' + other;
+    $('#msLogo').innerHTML = icon(other === 'lib' ? 'library' : 'chip');
+    $('#msName').textContent = MODE_NAMES[other];
+    $('#modeSwitch').title = `Wechseln zu KiCad ${MODE_NAMES[other]} (Strg+Umschalt+L)`;
+    document.title = 'KiCad ' + MODE_NAMES[this.mode];
+    Settings.set('AppMode', this.mode);
+  },
+  async setMode(mode, page) {
+    if (this.mode === 'lib' && mode !== 'lib' && !await LibDesk.confirmLeave()) return;
+    LibDesk.dirty = false;
+    this.applyMode(mode);
+    // gemeinsame Seiten (Dokumentation, Einstellungen) bleiben offen
+    this.go(page || (['docs', 'settings'].includes(this.page) ? this.page : MODE_PAGES[this.mode][0]));
   },
 
   // ------------------------------------------------------------ Darstellung
@@ -211,6 +258,13 @@ const App = {
     else if (this.page === 'docs') { await this.loadReadme(); status('Dokumentation neu geladen'); }
     else if (this.page === 'parts') { Parts.svgCache = {}; Usage.map = null; await this.refreshAll(); Parts.renderDetail(Parts.cur); }
     else if (this.page === 'settings') { await SettingsPage.build(); }
+    else if (LIB_PAGES.includes(this.page)) {
+      if (LibDesk.dirty && !await LibDesk.confirmLeave()) return;
+      Parts.svgCache = {}; Usage.map = null; LibDesk.libFiles = null;
+      await StockMeta.load(); await LibTrash.load();
+      await LibDesk.refresh(this.page);
+      status(`${Parts.all.length} Bauteile neu eingelesen`);
+    }
   },
 
   async changeLibRoot(mustChoose) {

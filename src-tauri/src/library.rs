@@ -20,6 +20,7 @@ pub struct LibStats {
     pub footprints: usize,
     pub models: usize,
     pub datasheets: usize,
+    pub sym_file: bool,
 }
 
 #[derive(Serialize, Default)]
@@ -48,6 +49,7 @@ pub fn scan(root: &Path) -> ScanResult {
                     let parts = parse_symbols(&text, &lib);
                     let st = stats.entry(lib.to_lowercase()).or_insert_with(|| LibStats { name: lib.clone(), ..Default::default() });
                     st.symbols = parts.len();
+                    st.sym_file = true;
                     st.parts = parts.iter().filter(|p| !p.power).count();
                     res.parts.extend(parts);
                 }

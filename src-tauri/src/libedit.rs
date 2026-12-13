@@ -1,0 +1,341 @@
+// Library Desktop: Symbole löschen, wiederherstellen, umbenennen, kopieren/verschieben, neue Bibliothek,
+// Bauteilstatus einzeln abfragen (LCSC und Mouser)
+use crate::env;
+use crate::extra::{remove_prop, set_prop, top_symbols};
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn sym_file(lib: &Path, library: &str) -> PathBuf {
+    lib.join("symbols").join(format!("{}.kicad_sym", library))
+}
+
+fn read(file: &Path) -> Result<String, String> {
+    fs::read_to_string(file).map_err(|e| format!("{}: {}", file.to_string_lossy(), e))
+}
+
+// über eine temporäre Datei schreiben und dann ersetzen (wie set_symbol_props)
+fn write_atomic(file: &Path, text: &str) -> Result<(), String> {
+    let tmp = file.with_extension("kicad_sym.ked-neu");
+    fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, file).map_err(|e| e.to_string())
+}
+
+fn check_name(name: &str) -> Result<String, String> {
+    let n = name.trim();
+    if n.is_empty() || n.chars().any(|c| "\":/\\".contains(c)) {
+        return Err("Ungültiger Name (keine \" : / \\ verwenden).".into());
+    }
+    Ok(n.to_string())
+}
+
+// Bereich eines Blocks samt Einrückung davor und Zeilenende danach
+fn line_range(t: &str, s: usize, e: usize) -> (usize, usize) {
+    let b = t.as_bytes();
+    let mut a = s;
+    while a > 0 && (b[a - 1] == b'\t' || b[a - 1] == b' ') {
+        a -= 1;
+    }
+    let mut z = e + 1;
+    if z < b.len() && b[z] == b'\r' {
+        z += 1;
+    }
+    if z < b.len() && b[z] == b'\n' {
+        z += 1;
+    }
+    (a, z)
+}
+
+// Block am Ende der Datei (vor der letzten schließenden Klammer) einfügen
+fn append_block(t: &str, block: &str) -> Result<String, String> {
+    let end = t.rfind(')').ok_or("Die Symbolbibliothek ist beschädigt (keine schließende Klammer).")?;
+    let mut head = t[..end].to_string();
+    while head.ends_with(|c: char| c.is_whitespace()) {
+        head.pop();
+    }
+    Ok(format!("{}\n\t{}\n{}", head, block.trim(), &t[end..]))
+}
+
+// Kopf (symbol "ALT" …) und Untersymbole (symbol "ALT_0_1" …) umbenennen
+fn rename_block(block: &str, old: &str, new: &str) -> String {
+    let head_old = format!("(symbol \"{}\"", old);
+    let Some(rest) = block.strip_prefix(&head_old) else { return block.to_string() };
+    format!("(symbol \"{}\"{}", new, rest.replace(&format!("(symbol \"{}_", old), &format!("(symbol \"{}_", new)))
+}
+
+fn extends_of(block: &str) -> Option<String> {
+    let i = block.find("(extends \"")?;
+    let rest = &block[i + 10..];
+    rest.find('"').map(|j| rest[..j].to_string())
+}
+
+#[derive(Serialize)]
+pub struct Removed {
+    pub library: String,
+    pub symbol: String,
+    pub block: String,
+}
+
+// Symbole löschen; liefert die entfernten Blöcke (das Programm legt sie in seinen Papierkorb)
+pub fn delete_symbols(lib: &Path, items: &[(String, String)]) -> Result<Vec<Removed>, String> {
+    let mut by_lib: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (l, s) in items {
+        by_lib.entry(l.clone()).or_default().push(s.clone());
+    }
+    // abgeleitete Symbole (extends) dürfen ihre Basis nicht verlieren
+    for (library, names) in &by_lib {
+        let t = read(&sym_file(lib, library))?;
+        for (n, s, e) in top_symbols(&t) {
+            if names.contains(&n) {
+                continue;
+            }
+            if let Some(base) = extends_of(&t[s..=e]) {
+                if names.contains(&base) {
+                    return Err(format!("„{}“ kann nicht gelöscht werden: Das Symbol „{}“ in {} ist davon abgeleitet. Bitte beide zusammen löschen.", base, n, library));
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (library, names) in by_lib {
+        let file = sym_file(lib, &library);
+        let t = read(&file)?;
+        let mut res = String::with_capacity(t.len());
+        let mut last = 0usize;
+        for (n, s, e) in top_symbols(&t) {
+            if !names.contains(&n) {
+                continue;
+            }
+            let (a, z) = line_range(&t, s, e);
+            res.push_str(&t[last..a]);
+            last = z;
+            out.push(Removed { library: library.clone(), symbol: n.clone(), block: t[s..=e].to_string() });
+        }
+        res.push_str(&t[last..]);
+        if res != t {
+            write_atomic(&file, &res)?;
+        }
+    }
+    Ok(out)
+}
+
+// gelöschtes Symbol zurückholen (Name darf in der Bibliothek nicht vergeben sein)
+pub fn restore_symbol(lib: &Path, library: &str, block: &str) -> Result<String, String> {
+    let file = sym_file(lib, library);
+    if !file.is_file() {
+        return Err(format!("Die Bibliothek {} gibt es nicht mehr.", library));
+    }
+    let t = read(&file)?;
+    let name = top_symbols(&format!("(x\n{}\n)", block)).first().map(|x| x.0.clone()).ok_or("Ungültiger Symbolblock.")?;
+    if top_symbols(&t).iter().any(|x| x.0 == name) {
+        return Err(format!("In {} gibt es schon ein Symbol „{}“.", library, name));
+    }
+    if let Some(base) = extends_of(block) {
+        if !top_symbols(&t).iter().any(|x| x.0 == base) {
+            return Err(format!("Das Symbol ist von „{}“ abgeleitet, das in {} fehlt. Bitte zuerst dieses wiederherstellen.", base, library));
+        }
+    }
+    write_atomic(&file, &append_block(&t, block)?)?;
+    Ok(name)
+}
+
+// Symbol umbenennen (abgeleitete Symbole derselben Datei werden mitgezogen)
+pub fn rename_symbol(lib: &Path, library: &str, old: &str, new: &str) -> Result<(), String> {
+    let new = check_name(new)?;
+    if new == old {
+        return Ok(());
+    }
+    let file = sym_file(lib, library);
+    let t = read(&file)?;
+    let syms = top_symbols(&t);
+    if syms.iter().any(|x| x.0 == new) {
+        return Err(format!("Das Symbol „{}“ gibt es in {} schon.", new, library));
+    }
+    let (_, s, e) = syms.iter().find(|x| x.0 == old).cloned().ok_or_else(|| format!("Symbol „{}“ nicht gefunden.", old))?;
+    let mut res = String::with_capacity(t.len() + 64);
+    res.push_str(&t[..s]);
+    res.push_str(&rename_block(&t[s..=e], old, &new));
+    res.push_str(&t[e + 1..]);
+    let res = res.replace(&format!("(extends \"{}\")", old), &format!("(extends \"{}\")", new));
+    write_atomic(&file, &res)
+}
+
+// Symbol als neues Bauteil kopieren (Vorlage aus beliebiger Bibliothek) oder verschieben (move = true).
+// props werden im neuen Symbol gesetzt, remove entfernt (z. B. Preise und Lager der Vorlage).
+pub fn copy_symbol(
+    lib: &Path,
+    from_library: &str,
+    symbol: &str,
+    to_library: &str,
+    new_name: &str,
+    props: &[(String, String)],
+    remove: &[String],
+    mv: bool,
+) -> Result<(), String> {
+    let new_name = check_name(new_name)?;
+    let src_file = sym_file(lib, from_library);
+    let dst_file = sym_file(lib, to_library);
+    if !dst_file.is_file() {
+        return Err(format!("Die Bibliothek {} gibt es nicht.", to_library));
+    }
+    let src = read(&src_file)?;
+    let (_, s, e) = top_symbols(&src).into_iter().find(|x| x.0 == symbol).ok_or_else(|| format!("Symbol „{}“ nicht gefunden.", symbol))?;
+    let orig = src[s..=e].to_string();
+    if from_library != to_library {
+        if let Some(base) = extends_of(&orig) {
+            return Err(format!("„{}“ ist von „{}“ abgeleitet und kann deshalb nicht in eine andere Bibliothek kopiert oder verschoben werden. In KiCad lässt es sich im Symbol-Editor ableiten lösen (Rechtsklick → Flatten / Ableitung lösen).", symbol, base));
+        }
+        if mv && top_symbols(&src).iter().any(|(_, a, b)| extends_of(&src[*a..=*b]).as_deref() == Some(symbol)) {
+            return Err(format!("Von „{}“ sind andere Symbole abgeleitet; es kann nicht verschoben werden.", symbol));
+        }
+    }
+    let mut block = rename_block(&orig, symbol, &new_name);
+    for k in remove {
+        while remove_prop(&mut block, k) {}
+    }
+    for (k, v) in props {
+        set_prop(&mut block, k, v);
+    }
+    if from_library == to_library {
+        let syms = top_symbols(&src);
+        if mv {
+            // Verschieben in dieselbe Bibliothek = Umbenennen und Felder setzen
+            if new_name != symbol && syms.iter().any(|x| x.0 == new_name) {
+                return Err(format!("Das Symbol „{}“ gibt es in {} schon.", new_name, to_library));
+            }
+            let res = format!("{}{}{}", &src[..s], block, &src[e + 1..]);
+            return write_atomic(&src_file, &res);
+        }
+        if syms.iter().any(|x| x.0 == new_name) {
+            return Err(format!("Das Symbol „{}“ gibt es in {} schon.", new_name, to_library));
+        }
+        // direkt hinter der Vorlage einfügen
+        let res = format!("{}\n\t{}{}", &src[..=e], block, &src[e + 1..]);
+        return write_atomic(&src_file, &res);
+    }
+    let dst = read(&dst_file)?;
+    if top_symbols(&dst).iter().any(|x| x.0 == new_name) {
+        return Err(format!("Das Symbol „{}“ gibt es in {} schon.", new_name, to_library));
+    }
+    write_atomic(&dst_file, &append_block(&dst, &block)?)?;
+    if mv {
+        let (a, z) = line_range(&src, s, e);
+        let res = format!("{}{}", &src[..a], &src[z..]);
+        write_atomic(&src_file, &res)?;
+    }
+    Ok(())
+}
+
+// neue, leere Symbolbibliothek (dazu ein leerer Footprint-Ordner); Kopf wie die vorhandenen Bibliotheken
+pub fn create_library(lib: &Path, name: &str) -> Result<String, String> {
+    let name = check_name(name)?;
+    if name.contains(' ') {
+        return Err("Bitte keine Leerzeichen im Bibliotheksnamen verwenden.".into());
+    }
+    let dir = lib.join("symbols");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = sym_file(lib, &name);
+    if file.exists() {
+        return Err(format!("Die Bibliothek {} gibt es schon.", name));
+    }
+    // Version und Generator aus einer vorhandenen Bibliothek übernehmen
+    let mut head = "(kicad_symbol_lib\n\t(version 20241209)\n\t(generator \"kicad_symbol_editor\")\n\t(generator_version \"9.0\")\n".to_string();
+    if let Ok(rd) = fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if !p.extension().map(|x| x.eq_ignore_ascii_case("kicad_sym")).unwrap_or(false) {
+                continue;
+            }
+            if let Ok(t) = fs::read_to_string(&p) {
+                let first_sym = t.find("\n\t(symbol \"").unwrap_or(t.len());
+                if let Some(end) = t[..first_sym].rfind(')') {
+                    let h = &t[..=end];
+                    if h.starts_with("(kicad_symbol_lib") {
+                        head = format!("{}\n", h);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    fs::write(&file, format!("{})\n", head)).map_err(|e| e.to_string())?;
+    let _ = fs::create_dir_all(lib.join("footprints").join(format!("{}.pretty", name)));
+    Ok(file.to_string_lossy().to_string())
+}
+
+// Bauteilstatus einzeln abfragen: LCSC über die LCSC-Nummer, Mouser über die Herstellernummer (mit API-Key).
+// Rückgabe JSON: { lcsc: {status, raw, stock, model, error}, mouser: {...} }
+pub fn query_part_status(lcsc: &str, mpn: &str, manufacturer: &str) -> Result<String, String> {
+    let key = env::get_secret("MouserApiKey").unwrap_or_default();
+    let script = r#"
+$ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+function ConvertTo-Lifecycle([string]$s) {
+    $t = $s.Trim().ToLowerInvariant()
+    if (-not $t) { return "" }
+    if ($t -match 'not recommended|nrnd|nicht empfohlen') { return "NRND" }
+    if ($t -match 'obsolete|end of life|^eol|last time buy|discontinu|abgekuendigt|eingestellt') { return "EOL" }
+    if ($t -match 'new product|new at mouser|active|mass production|production|aktiv') { return "Mass Production" }
+    return ""
+}
+$out = [ordered]@{ lcsc = $null; mouser = $null }
+if ($env:KED_LCSC) {
+    $r = [ordered]@{ status = ""; raw = ""; stock = -1; model = ""; maker = ""; error = "" }
+    try {
+        $url = 'https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=' + $env:KED_LCSC
+        $res = (Invoke-RestMethod -Uri $url -UserAgent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' -TimeoutSec 30 -Headers @{ Cookie = 'currencyCode=EUR' }).result
+        if (-not $res) { throw ('LCSC kennt die Nummer ' + $env:KED_LCSC + ' nicht.') }
+        $r.stock = [int64]$res.stockNumber; $r.model = [string]$res.productModel; $r.maker = [string]$res.brandNameEn
+        $st = "Mass Production"; $raw = @()
+        foreach ($pr in @($res.PSObject.Properties)) {
+            if ($pr.Name -notmatch 'discontinu|lifecycle|eol|nrnd|productStatus') { continue }
+            $v = $pr.Value
+            if ($null -eq $v -or [string]$v -eq '') { continue }
+            $raw += ($pr.Name + '=' + [string]$v)
+            if ($v -is [bool]) { if ($v -and $pr.Name -match 'discontinu|eol') { $st = "EOL" } elseif ($v -and $pr.Name -match 'nrnd') { $st = "NRND" }; continue }
+            if ($pr.Name -match 'discontinu|eol' -and [string]$v -match '^(true|1)$') { $st = "EOL"; continue }
+            $lc = ConvertTo-Lifecycle ([string]$v)
+            if ($lc -and $lc -ne "Mass Production") { $st = $lc }
+        }
+        $r.status = $st; $r.raw = ($raw -join ', ')
+    } catch { $r.error = $_.Exception.Message }
+    $out.lcsc = $r
+}
+if ($env:KED_MPN -and $env:KED_KEY) {
+    $r = [ordered]@{ status = ""; raw = ""; stock = -1; model = ""; maker = ""; number = ""; error = "" }
+    try {
+        $body = @{ SearchByPartRequest = @{ mouserPartNumber = $env:KED_MPN; partSearchOptions = "Exact" } } | ConvertTo-Json -Depth 4
+        $url = "https://api.mouser.com/api/v1/search/partnumber?apiKey=" + [Uri]::EscapeDataString($env:KED_KEY)
+        $res = Invoke-RestMethod -Method Post -Uri $url -Body ([Text.Encoding]::UTF8.GetBytes($body)) -ContentType "application/json; charset=utf-8" -Headers @{ Accept = "application/json" } -TimeoutSec 40
+        if ($res.Errors -and @($res.Errors).Count -gt 0) { throw ("Mouser: " + ((@($res.Errors) | ForEach-Object { $_.Message }) -join '; ')) }
+        $norm = { param($s) ([string]$s -replace '\s', '').ToUpperInvariant() }
+        $cands = @($res.SearchResults.Parts | Where-Object { (& $norm $_.ManufacturerPartNumber) -eq (& $norm $env:KED_MPN) })
+        if (-not $cands.Count) { throw "nicht bei Mouser gefunden" }
+        $mf = (([string]$env:KED_MAN -split '[\s(/,]')[0]).ToUpperInvariant()
+        $best = $cands[0]
+        foreach ($c in $cands) { if ($mf.Length -ge 3 -and ([string]$c.Manufacturer).ToUpperInvariant().Contains($mf)) { $best = $c; break } }
+        $s = [string]$best.AvailabilityInStock
+        $d = ($s -replace '[^\d]', ''); $r.stock = if ($d) { [int64]$d } else { 0 }
+        $r.model = [string]$best.ManufacturerPartNumber; $r.maker = [string]$best.Manufacturer; $r.number = [string]$best.MouserPartNumber
+        $r.raw = (@([string]$best.LifecycleStatus, $(if ([string]$best.IsDiscontinued -eq 'true') { 'discontinued' })) | Where-Object { $_ }) -join ', '
+        if ([string]$best.IsDiscontinued -eq "true") { $r.status = "EOL" }
+        else { $lc = ConvertTo-Lifecycle ([string]$best.LifecycleStatus); $r.status = if ($lc) { $lc } else { "Mass Production" } }
+    } catch { $r.error = ([string]$_.Exception.Message).Replace($env:KED_KEY, '***') }
+    $out.mouser = $r
+}
+[Console]::Out.Write(($out | ConvertTo-Json -Depth 4 -Compress))
+"#;
+    let lc = lcsc.trim().to_uppercase();
+    if !lc.is_empty() && !(lc.starts_with('C') && lc.len() > 1 && lc[1..].chars().all(|c| c.is_ascii_digit())) {
+        return Err("Die LCSC-Nummer hat die Form C12345.".into());
+    }
+    if lc.is_empty() && mpn.trim().is_empty() {
+        return Err("Für die Abfrage braucht das Bauteil eine LCSC-Nummer oder eine Herstellernummer (MPN).".into());
+    }
+    env::run_ps_capture(
+        script,
+        &[("KED_LCSC", lc), ("KED_MPN", mpn.trim().to_string()), ("KED_MAN", manufacturer.trim().to_string()), ("KED_KEY", key)],
+    )
+}
