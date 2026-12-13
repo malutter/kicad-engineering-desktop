@@ -353,6 +353,21 @@ async fn write_text(path: String, text: String) -> Result<(), String> {
     fs::write(&path, s).map_err(|e| e.to_string())
 }
 
+// Datei neu schreiben, Änderungszeit aber behalten (Preisberichte nach geändertem Grenzwert neu einfärben:
+// Datum und Reihenfolge der Berichte bleiben dadurch unverändert)
+#[tauri::command]
+async fn rewrite_text_keep_time(path: String, text: String) -> Result<(), String> {
+    let t = fs::metadata(&path).and_then(|m| m.modified()).map_err(|e| e.to_string())?;
+    let mut s = String::from("\u{feff}");
+    s.push_str(&text.replace("\r\n", "\n").replace('\n', "\r\n"));
+    fs::write(&path, s).map_err(|e| e.to_string())?;
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .and_then(|f| f.set_modified(t))
+        .map_err(|e| e.to_string())
+}
+
 // ================================================================== Dateien
 #[tauri::command]
 async fn list_dir(path: String) -> Result<Vec<files::Entry>, String> {
@@ -869,6 +884,7 @@ fn main() {
             reports,
             read_text,
             write_text,
+            rewrite_text_keep_time,
             list_dir,
             list_subdirs,
             dir_signature,

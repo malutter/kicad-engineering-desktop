@@ -11,6 +11,13 @@ function deNum(s) {
 function deStock(s) { const d = String(s || '').replace(/\D/g, ''); return d ? parseInt(d, 10) : -1; }
 function euro(v, d = 2) { return isNaN(v) ? '–' : v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d }) + ' €'; }
 function partKey(p) { return p.library + ':' + p.symbol; }
+// knapp am Lager: kein Lieferant und auch nicht das eigene Lager hat mindestens min Stück;
+// ohne Angaben der Lieferanten (alle < 0) gilt ein Bauteil nicht als knapp
+function stockLow(dist, own, min) {
+  const best = Math.max(-1, ...dist.filter(v => v >= 0));
+  if (best < 0) return false;
+  return Math.max(best, own >= 0 ? own : -1) < min;
+}
 function dot(level) { return `<span class="amp amp-${level}"></span>`; }
 
 // Verlaufslinie als SVG (Werte über die Zeit)
@@ -226,13 +233,29 @@ const SettingsPage = {
     sec('Darstellung', '', [row('Farben:', th), h('<div class="hint-text">„Automatisch“ übernimmt die Windows-Einstellung (Einstellungen → Personalisierung → Farben → Hell/Dunkel) und wechselt mit ihr.</div>')]);
 
     // Preise und Lager
-    const lm = h(`<input class="field" type="number" min="0" value="${Tools.v.lagerMin}">`);
-    lm.onchange = () => { Tools.v.lagerMin = Math.max(0, parseInt(lm.value || '0', 10)); Settings.set('TauriLagerMin', Tools.v.lagerMin); Parts.render(); Overview.render(); };
+    // Kritischer Lagerbestand: erst mit „Übernehmen“ gültig (Knopf rechts, direkt über „Mouser-API-Key …“,
+    // ausgegraut, solange kein neuer Wert eingetragen ist)
+    const lm = h(`<input class="field" type="number" min="0" step="1" value="${Tools.v.lagerMin}">`);
+    const lmVal = () => { const n = parseInt(lm.value, 10); return isNaN(n) || n < 0 ? null : n; };
+    const lmBtn = btn('check', 'Übernehmen', () => applyLagerMin(), 'primary');
+    const lmUpd = () => { const n = lmVal(); lmBtn.disabled = n == null || n === Tools.v.lagerMin; };
+    const applyLagerMin = async () => {
+      const n = lmVal();
+      if (n == null || n === Tools.v.lagerMin) return;
+      lmBtn.disabled = true;
+      await setLagerMin(n);
+      lm.value = String(Tools.v.lagerMin);
+      lmUpd();
+    };
+    lm.addEventListener('input', lmUpd);
+    lm.addEventListener('change', lmUpd);
+    lm.addEventListener('keydown', e => { if (e.key === 'Enter' && !lmBtn.disabled) applyLagerMin(); });
+    lmUpd();
     const keyBtn = btn('key', 'Mouser-API-Key …', () => Tools.editMouserKey());
-    const mouserRow = srow('Mouser:', chk('Mouser-Datensätze bei „Preise prüfen“ abfragen', Tools.v.mouser, v => { Tools.v.mouser = v; Settings.set('UseMouser', v ? '1' : '0'); App.useMouser = v; }), keyBtn);
+    const mouserRow = srow('Mouser:', chk('Mouser-Datensätze bei „Preise & Lager prüfen“ abfragen', Tools.v.mouser, v => { Tools.v.mouser = v; Settings.set('UseMouser', v ? '1' : '0'); App.useMouser = v; }), keyBtn);
     mouserRow.classList.add('mouser-row');
     sec('Preise und Lager', 'Grenzwerte, Lieferanten', [
-      srow('Kritischer Lagerbestand:', [lm, h('<span class="muted">Stück</span>')]),
+      srow('Kritischer Lagerbestand:', [lm, h('<span class="muted">Stück</span>')], lmBtn),
       mouserRow,
     ]);
 
@@ -259,7 +282,7 @@ const SettingsPage = {
       toast(on ? 'Automatische Preisprüfung eingeschaltet' : 'Automatische Preisprüfung ausgeschaltet');
       this.build();
     };
-    sec('Preise automatisch prüfen', 'im Programm, wie „Werkzeuge → Preise prüfen“', [
+    sec('Preise automatisch prüfen', 'im Programm, wie „Werkzeuge → Preise & Lager prüfen“', [
       row('Status:', state, nextTxt),
       row('Häufigkeit:', freq),
       row('Wann:', day, time),
@@ -307,6 +330,82 @@ const SettingsPage = {
       el.innerHTML = `<span class="muted small">Prüfung nicht möglich: ${esc(String(e)).slice(0, 160)}</span>`;
       if (manual) msg.warn('Die Update-Prüfung ist fehlgeschlagen:\n' + e);
     }
+  },
+};
+
+// ================================================================== Kritischer Lagerbestand
+// neuen Grenzwert übernehmen: speichern, alle Anzeigen neu zeichnen und die gespeicherten Preisberichte neu einfärben
+async function setLagerMin(n) {
+  Tools.v.lagerMin = n;
+  await Settings.set('TauriLagerMin', String(n));
+  Parts.render();
+  Overview.render();
+  if (Tools.current === 'Preise & Lager prüfen' && !Tools.running) Tools.show(Tools.current);
+  const r = await ReportColors.all(n);
+  await App.fillReports();
+  toast(r.changed ? `Kritischer Lagerbestand: ${nf0.format(n)} Stück – Anzeigen und ${r.changed} Preisberichte aktualisiert`
+    : `Kritischer Lagerbestand: ${nf0.format(n)} Stück – Anzeigen aktualisiert`);
+  if (r.failed.length) msg.warn('Diese Preisberichte konnten nicht angepasst werden:\n' + r.failed.join('\n'));
+}
+
+// Preisberichte (%APPDATA%\KiCadEngineeringDesktop\log\Prices_*.html) an den Grenzwert anpassen:
+// Zeile rot, wenn weder ein Lieferant noch das eigene Lager mindestens min Stück hat; einzelne Lieferanten-
+// Lagerzahlen unter min als roter Text. Ältere Berichte ohne Spalte „Eigenes Lager“ nehmen den heutigen
+// eigenen Bestand. Die Änderungszeit der Dateien bleibt erhalten.
+const ReportColors = {
+  async all(min) {
+    const res = { changed: 0, failed: [] };
+    let reps = [];
+    try { reps = (await invoke('reports', { lib: App.lib })).filter(r => /^(prices|preise)_.*\.html$/i.test(r.name)); }
+    catch { return res; }
+    for (const r of reps) {
+      try {
+        const out = this.recolor(await invoke('read_text', { path: r.path }), min);
+        if (out) { await invoke('rewrite_text_keep_time', { path: r.path, text: out }); res.changed++; }
+      } catch { res.failed.push(r.name); }
+    }
+    return res;
+  },
+  // liefert das geänderte HTML oder null, wenn sich nichts ändert
+  recolor(html, min) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const t = doc.querySelector('#t') || doc.querySelector('table');
+    if (!t) return null;
+    const ths = [...t.querySelectorAll('thead th')].map(x => x.textContent.trim());
+    const ix = re => ths.findIndex(x => re.test(x));
+    const iL = ix(/^LCSC Lager/i), iM = ix(/^Mouser Lager/i), iO = ix(/^Eigenes Lager/i), iC = ix(/^LCSC$/i), iB = ix(/^Bibliothek$/), iS = ix(/^Symbol$/);
+    if (iL < 0 && iM < 0) return null;
+    let dirty = false, low = 0;
+    const toggle = (el, cls, on) => { if (el && el.classList.contains(cls) !== on) { el.classList.toggle(cls, on); dirty = true; } };
+    t.querySelectorAll('tbody tr').forEach(tr => {
+      const td = [...tr.children];
+      const num = i => (i >= 0 && td[i] ? deStock(td[i].textContent) : -1);   // „-“ und „nicht gelistet“ -> -1
+      const l = num(iL), m = num(iM);
+      let own = -1;
+      if (iO >= 0) own = num(iO);
+      else {
+        const k1 = iC >= 0 && td[iC] ? td[iC].textContent.trim() : '';
+        const k2 = iB >= 0 && iS >= 0 && td[iB] && td[iS] ? td[iB].textContent.trim() + ':' + td[iS].textContent.trim() : '';
+        const v = (k1 && Lager.data[k1] != null) ? Lager.data[k1] : (k2 && Lager.data[k2] != null ? Lager.data[k2] : null);
+        if (v != null && !isNaN(+v)) own = +v;
+      }
+      if (iL >= 0) toggle(td[iL], 'lowc', l >= 0 && l < min);
+      if (iM >= 0) toggle(td[iM], 'lowc', m >= 0 && m < min);
+      const isLow = stockLow([l, m], own, min);
+      if (isLow) low++;
+      toggle(tr, 'low', isLow);
+    });
+    const sub = doc.querySelector('.sub');
+    if (sub) {
+      const nx = sub.innerHTML.replace(/rot: .*$/, `rot: weder bei einem Lieferanten noch im eigenen Lager mindestens ${min} Stück`);
+      if (nx !== sub.innerHTML) { sub.innerHTML = nx; dirty = true; }
+    }
+    const span = [...doc.querySelectorAll('.sum span')].find(x => /^Lager knapp/.test(x.textContent.trim()));
+    if (span) {
+      const nx = `Lager knapp (weder Lieferant noch eigenes Lager ≥ ${min}): ${low}`;
+      if (span.textContent !== nx) { span.textContent = nx; dirty = true; }
+    }
+    return dirty ? '<!DOCTYPE html>\n' + doc.documentElement.outerHTML : null;
   },
 };
 
@@ -438,7 +537,7 @@ const AutoPrices = {
     this.asking = true;
     const r = await dialog({
       kind: 'question', title: 'Preise aktualisieren?',
-      text: `Für ${this.fmt(due)} war die automatische Preisprüfung geplant – das Programm war da nicht geöffnet.\n\nSollen die Preise und Lagerbestände jetzt aktualisiert werden? (läuft unter Werkzeuge, wie „Preise prüfen“)`,
+      text: `Für ${this.fmt(due)} war die automatische Preisprüfung geplant – das Programm war da nicht geöffnet.\n\nSollen die Preise und Lagerbestände jetzt aktualisiert werden? (läuft unter Werkzeuge, wie „Preise & Lager prüfen“)`,
       buttons: [{ label: 'Jetzt aktualisieren', value: true, primary: true }, { label: 'Nicht jetzt', value: false }],
     });
     this.asking = false;

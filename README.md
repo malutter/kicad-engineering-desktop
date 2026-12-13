@@ -68,12 +68,12 @@ translation.
 
 | Page | Contents |
 |---|---|
-| Overview | Key figures (parts, low stock, last price report); **General**: library folder (green when KiCad's `KICAD_LIBRARY` points to it, otherwise a hint to run *Set up KiCad*), project folder, number of parts, stock, prices; buttons *Start KiCad*, *Open library folder*, *Open project folder*. **Projects**: folder tree and file list with a toolbar of equally sized square symbol buttons (the tooltip says what each one does): New project, New revision, Open project/schematic/layout (if the layout is missing it is created with layer count, thickness, surface finish, solder mask and outline), Show in Explorer, Check, Manufacturing package, Board image (3D view, always labelled *Top* / *Bottom*); toolbar for up one level, refresh, new folder, rename (F2), duplicate (Ctrl+D), delete (Recycle Bin, Del), copy path (Ctrl+Shift+C), back up as ZIP. Right-click in the tree or file list → *Collapse all folders* closes all folders down to the project level, so the tree shows the list of project folders. The program warns before renaming or deleting KiCad files, project and revision folders. Right-click on a project: Export BOM, Gerber files, pick & place, manufacturing package, check project and more. |
+| Overview | Key figures (parts, low stock – below the critical stock level at all distributors and in own stock –, last price report); **General**: library folder (green when KiCad's `KICAD_LIBRARY` points to it, otherwise a hint to run *Set up KiCad*), project folder, number of parts, stock, prices; buttons *Start KiCad*, *Open library folder*, *Open project folder*. **Projects**: folder tree and file list with a toolbar of equally sized square symbol buttons (the tooltip says what each one does): New project, New revision, Open project/schematic/layout (if the layout is missing it is created with layer count, thickness, surface finish, solder mask and outline), Show in Explorer, Check, Manufacturing package, Board image (3D view, always labelled *Top* / *Bottom*); toolbar for up one level, refresh, new folder, rename (F2), duplicate (Ctrl+D), delete (Recycle Bin, Del), copy path (Ctrl+Shift+C), back up as ZIP. Right-click in the tree or file list → *Collapse all folders* closes all folders down to the project level, so the tree shows the list of project folders. The program warns before renaming or deleting KiCad files, project and revision folders. Right-click on a project: Export BOM, Gerber files, pick & place, manufacturing package, check project and more. |
 | Tools | tools on the left, options and the colored log on the right; running tools can be cancelled, and a dialog reports the result at the end. See [Tools](#tools) |
 | Parts | toolbar with equally sized symbol buttons (datasheet, LCSC page, Mouser page, expand/collapse all, categories on/off, columns, details); hovering a button for a moment shows a tooltip next to the mouse pointer that says what it does. All parts of all libraries with status, value, manufacturer, MPN, LCSC and Mouser price and stock, own stock, package, description; search across all fields, sort by column header, show/hide and resize columns, *Categories on/off* (grouped by library or flat list); stock below the threshold is red. Detail pane (Space): symbol and footprint preview, data, stock history from the price reports, *Where used* in the projects, alternatives at LCSC/Mouser. Right-click: datasheet, details, alternatives, LCSC/Mouser page, copy numbers and more. |
 | Reports | only the price reports from `%APPDATA%\KiCadEngineeringDesktop\log` (log files are not listed) and an info line with the changes since the previous price report (number of parts more expensive, cheaper, stock changed significantly) and, in small print, the dates of the two compared reports |
 | Documentation | this README (`README.md` in the program folder, copied there by the setup and by `build.cmd`; if it is missing, the copy embedded in the .exe is shown) with a table of contents |
-| Settings | folders (long paths wrap only between folder names), appearance, prices and stock (*Critical stock level* – parts below it are shown red –, *Query Mouser data during “Check prices”*, Mouser API key), automatic price check, version (this version, latest version on GitHub, check at start; below: *Check for updates* and, if a newer version exists, *Install update …*) |
+| Settings | folders (long paths wrap only between folder names), appearance, prices and stock (*Critical stock level* – parts below it are shown red; a new value only takes effect with the *Apply* button to the right of it, directly above *Mouser API key …*, which stays greyed out until a different value is entered. *Apply* refreshes all views and re-colors all saved price reports to the new value, keeping their dates –, *Query Mouser data during “Check prices & stock”*, Mouser API key), automatic price check, version (this version, latest version on GitHub, check at start; below: *Check for updates* and, if a newer version exists, *Install update …*) |
 
 **Project structure:** new projects (*New project …*, template "Standard") and new revisions have the layout
 `<Project>\<Revision>\` with `cad-data` (KiCad project), `cam-data` (Gerber and drill files), `production`
@@ -87,7 +87,7 @@ up as ZIP first; a list of the moves is written to `.misc\umstellung.txt`).
 a different way to maintain the own stock is planned.
 
 **Automatic price check:** can be enabled on the *Settings* page, daily or weekly at a given time (Windows Task
-Scheduler). If the program is open at that time, *Check prices* starts by itself; if it was closed, the program
+Scheduler). If the program is open at that time, *Check prices & stock* starts by itself; if it was closed, the program
 asks at the next start. If the window is closed during the check, the check is discarded.
 
 The scripts run invisibly in the background (PowerShell). `KED_Host.ps1` forwards the colored output to the
@@ -104,7 +104,7 @@ boards and click **Export BOM**. The subfolder `bom` then contains:
 
 - `<Project>_BOM.csv`: lines grouped by LCSC number, with quantity (per board and total), references, value,
   footprint, manufacturer, MPN, LCSC, status, stock, unit price, line total and grand total (Excel, separator `;`).
-  Prices and stock come from the library, i.e. from the last *Check prices* run.
+  Prices and stock come from the library, i.e. from the last *Check prices & stock* run.
 - `<Project>_LCSC.csv`: order list for the LCSC BOM tool (lcsc.com/bom); `Quantity` = quantity per board × number of boards.
 - optionally `<Project>_Mouser.csv` for the Mouser BOM tool.
 
@@ -150,7 +150,7 @@ for the desired number of boards (optionally including own stock), part status a
 to date – plus the cost (parts according to the library, optionally PCBs and assembly). The raw result is stored in
 `<Project>\<Revision>\.misc\pruefung.json`.
 
-### Check prices (`Check_Prices.ps1`)
+### Check prices & stock (`Check_Prices.ps1`)
 
 Compares all parts that have an LCSC number with the current state at LCSC (and optionally Mouser):
 
@@ -159,8 +159,11 @@ Compares all parts that have an LCSC number with the current state at LCSC (and 
 - fetches the LCSC price directly in euros (price break for the selected quantity) and the stock; takes about
   2–4 minutes. If a distributor returns dollars, the script converts them using the ECB reference rate
 - shows differences (yellow = more expensive, cyan = cheaper); a part is marked red only if no distributor
-  (LCSC or, if queried, Mouser) has at least the threshold in stock – a single low stock figure is shown in red
-  text only, the same rule as on the *Parts* page
+  (LCSC or, if queried, Mouser) and not the own stock (`stock.json`) has at least the *Critical stock level* from the
+  *Settings* page – a single low distributor stock figure is shown in red text only. The same rule applies to
+  *Low stock* on the *Overview*: a part that no distributor has but that is in own stock in sufficient quantity is not
+  counted; if neither the distributors nor the own stock have enough, it is. The report has an additional column
+  *Eigenes Lager* (own stock)
 - saves an HTML report in `%APPDATA%\KiCadEngineeringDesktop\log\` and opens it; the complete output is in
   `last_run_log.txt`. All prices in the report are in EUR. The report can be filtered and sorted; as on the
   *Parts* page, columns can be resized by dragging the right edge of the header (double-click = fit to content)
@@ -170,12 +173,13 @@ Compares all parts that have an LCSC number with the current state at LCSC (and 
   if KiCad is running, the program asks first. If the price break differs from the previous one, all prices are
   re-entered and the fields renamed
 
-Options: price break, stock threshold, Mouser on/off, *Report only* (library stays unchanged),
-*Do not open the report in the browser*.
+Options: 1 price break, 2 suppliers (Mouser on/off), 3 output (*Report only* – library stays unchanged –,
+*Do not open the report in the browser*). The stock threshold is no longer set here; it is the *Critical stock level*
+on the *Settings* page.
 
 **Mouser (optional):** with a free Mouser API key (Search API), price and stock are also queried at Mouser,
 searched by manufacturer part number (`MPN`). The fields `Mouser` (order number), `Price Mouser (EUR, <quantity> pcs)`
-and `Stock (Mouser)` are filled in. Enter the key under *Tools → Check prices → API key …* or on the *Settings*
+and `Stock (Mouser)` are filled in. Enter the key under *Tools → Check prices & stock → API key …* or on the *Settings*
 page; it is stored only locally, encrypted with Windows DPAPI, in `settings.txt`. The API allows 30 requests per
 minute and 1,000 per day; the script queries up to 10 part numbers per request.
 
@@ -195,7 +199,7 @@ On the *Parts* page it is shown as a traffic light in the first column.
 
 - Manually: setting the status in the program is currently not available. Values entered by hand in the symbol
   (`Lifecycle Source` = `Benutzer …`) are never overwritten by an automatic run.
-- Automatically: *Check prices* takes the status from Mouser and LCSC; if they differ, the worse one wins.
+- Automatically: *Check prices & stock* takes the status from Mouser and LCSC; if they differ, the worse one wins.
   *Gesperrt* is never set automatically.
 - BOM, Gerber files, pick & place and manufacturing package report parts with EOL, NRND or Gesperrt in red in the
   log and write `HINWEIS_Bauteilstatus.txt` into the output folder (`KED_Status.ps1`); *Check project* shows a

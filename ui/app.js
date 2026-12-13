@@ -65,7 +65,7 @@ const App = {
     await listen('tool-output', e => Tools.onOutput(e.payload));
     await listen('tool-exit', e => Tools.onExit(e.payload));
     await listen('close-requested', async () => {
-      const prices = Tools.runTitle === 'Preise prüfen';
+      const prices = Tools.runTitle === 'Preise & Lager prüfen';
       const text = prices
         ? 'Die Preisprüfung (Update der Preise und Lagerbestände) läuft noch.\n\nWird das Programm jetzt beendet, wird sie abgebrochen und verworfen – in der Bibliothek ändert sich nichts.\n\nTrotzdem beenden?'
         : Tools.runTitle + ' läuft noch. Abbrechen und beenden?';
@@ -175,7 +175,7 @@ const App = {
       Overview.render();
       if (!Projects.root || !P.same(Projects.root, this.projectsRoot)) await Projects.setRoot(this.projectsRoot);
       else await Projects.reload();
-      if (Tools.current === 'KiCad einrichten' || Tools.current === 'Preise prüfen') Tools.show(Tools.current);
+      if (Tools.current === 'KiCad einrichten' || Tools.current === 'Preise & Lager prüfen') Tools.show(Tools.current);
       await this.fillReports();
       await this.loadReadme();
       const t = new Date();

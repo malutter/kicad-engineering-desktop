@@ -1,14 +1,14 @@
 // Werkzeuge: Auswahl, Einstellungen je Werkzeug, Skriptstart mit farbigem Protokoll
-const TOOL_ORDER = ['BOM exportieren', 'Gerber-Daten erzeugen', 'Bestückungsdaten erzeugen', 'Fertigungspaket', 'Projekt prüfen', 'Preise prüfen', 'KiCad einrichten'];
+const TOOL_ORDER = ['BOM exportieren', 'Gerber-Daten erzeugen', 'Bestückungsdaten erzeugen', 'Fertigungspaket', 'Projekt prüfen', 'Preise & Lager prüfen', 'KiCad einrichten'];
 const TOOL_ICONS = {
-  'BOM exportieren': 'cart', 'Gerber-Daten erzeugen': 'layers', 'Bestückungsdaten erzeugen': 'chip', 'Preise prüfen': 'chart',
+  'BOM exportieren': 'cart', 'Gerber-Daten erzeugen': 'layers', 'Bestückungsdaten erzeugen': 'chip', 'Preise & Lager prüfen': 'chart',
   'KiCad einrichten': 'kicad', 'Fertigungspaket': 'archive', 'Projekt prüfen': 'check',
 };
 const TOOL_DESC = {
   'BOM exportieren': 'Erzeugt aus einem Schaltplan (.kicad_sch oder .kicad_pro) im Unterordner „bom“ die Stückliste im gewählten Format und eine Kostenübersicht. Die Datei kann auch auf das Fenster gezogen werden.',
   'Gerber-Daten erzeugen': 'Fertigungsdaten der Leiterplatte (.kicad_pcb) für den Leiterplattenhersteller.',
   'Bestückungsdaten erzeugen': 'Pick-&-Place-Daten aller Bauteile der Leiterplatte.',
-  'Preise prüfen': 'Fragt Preis und Lagerbestand aller Bauteile ab, trägt sie in die Symbole ein und speichert einen Bericht (HTML) unter %APPDATA%\\KiCadEngineeringDesktop\\log.',
+  'Preise & Lager prüfen': 'Fragt Preis und Lagerbestand aller Bauteile ab, trägt sie in die Symbole ein und speichert einen Bericht (HTML) unter %APPDATA%\\KiCadEngineeringDesktop\\log.',
   'Fertigungspaket': 'Alles für die Fertigung mit einem Klick: Gerber- und Bohrdaten, Bestückungsdaten, Stückliste, Schaltplan als PDF und 3D-Modell (STEP) – in einem Ordner mit Revision und Datum und als ZIP.',
   'Projekt prüfen': 'Ampel vor dem Bestellen: Schaltplan (ERC), Leiterplatte (DRC und Abgleich mit dem Schaltplan), LCSC-Nummern, Preise, Lager für die gewünschte Platinenanzahl, aktuelle Gerber-Daten – dazu die Kosten.',
   'KiCad einrichten': 'Trägt KICAD_LIBRARY, alle Symbol- und Footprint-Bibliotheken, Vorlagen und Zeichnungsrahmen in KiCad ein (bestehende Einträge bleiben erhalten). KiCad muss dafür geschlossen sein.',
@@ -72,7 +72,7 @@ const Tools = {
       posFormat: (await g('PosFormat', 'Allgemein')) === 'JLCPCB' ? 'JLCPCB' : 'Allgemein',
       posSmd: false, posDnp: true, posOpen: true,
       menge: 500, mengeInit: false,
-      lagerMin: parseInt(await g('TauriLagerMin', '1000'), 10) || 1000,
+      lagerMin: (n => isNaN(n) || n < 0 ? 1000 : n)(parseInt(await g('TauriLagerMin', '1000'), 10)),
       bomOwn: (await g('TauriBomOwn', '0')) === '1', bomMouser: (await g('TauriBomMouser', '0')) === '1',
       pkgFormat: (await g('TauriPkgFormat', 'JLCPCB')) === 'Standard' ? 'Standard' : 'JLCPCB', pkgDrc: true, pkgStep: true, pkgOpen: true,
       pcbCost: parseFloat(await g('TauriPcbCost', '0')) || 0, asmCost: parseFloat(await g('TauriAsmCost', '0')) || 0, chkOwn: true,
@@ -80,7 +80,8 @@ const Tools = {
       nurBericht: false, keinBrowser: false,
       kiVer: '10.0',
     };
-    const last = await g('SelectedTool', TOOL_ORDER[0]);
+    let last = await g('SelectedTool', TOOL_ORDER[0]);
+    if (last === 'Preise prüfen') last = 'Preise & Lager prüfen';   // Name bis 0.1.5
     this.show(TOOL_ORDER.includes(last) ? last : TOOL_ORDER[0]);
   },
 
@@ -97,7 +98,7 @@ const Tools = {
     card.appendChild(body);
     const fn = {
       'BOM exportieren': this.formBom, 'Gerber-Daten erzeugen': this.formGerber, 'Bestückungsdaten erzeugen': this.formPos,
-      'Preise prüfen': this.formPrices, 'KiCad einrichten': this.formSetup,
+      'Preise & Lager prüfen': this.formPrices, 'KiCad einrichten': this.formSetup,
       'Fertigungspaket': this.formPackage, 'Projekt prüfen': this.formCheck,
     }[title];
     fn.call(this, body);
@@ -235,7 +236,6 @@ const Tools = {
       cb.disabled = changed;
     };
     const menge = this.input('menge', { type: 'number', min: 1, change: upd });
-    const lager = this.input('lagerMin', { type: 'number', min: 0, change: () => { Parts.render(); Overview.render(); } });
     const keyBtn = h(`<button class="btn">${icon('key')}API-Key …</button>`);
     keyBtn.onclick = () => this.editMouserKey();
     b.append(
@@ -245,11 +245,10 @@ const Tools = {
       this.section('Lieferanten', 2),
       this.row('LCSC:', h('<span class="pill info">wird immer abgefragt</span>')),
       this.row('Mouser:', this.check('mouser', 'zusätzlich abfragen', v => { Settings.set('UseMouser', v ? '1' : '0'); App.useMouser = v; Overview.render(); }), keyBtn),
-      this.section('Lager und Ausgabe', 3),
-      this.row('Lager rot unter:', lager, h('<span class="muted">Stück</span>')),
+      this.section('Ausgabe', 3),
       nur,
       this.check('keinBrowser', 'Bericht danach nicht im Browser öffnen'),
-      this.runBtn('Preise prüfen', () => this.doPrices()));
+      this.runBtn('Preise & Lager prüfen', () => this.doPrices()));
     upd();
   },
 
@@ -417,7 +416,10 @@ const Tools = {
       a.push(['-Mouser']);
       envs.KED_MOUSER_KEY = key;
     }
-    this.run('Preise prüfen', 'Check_Prices.ps1', a, async () => {
+    const min = this.v.lagerMin;
+    this.run('Preise & Lager prüfen', 'Check_Prices.ps1', a, async () => {
+      // Grenzwert während der Prüfung geändert: den neuen Bericht gleich anpassen
+      if (this.v.lagerMin !== min) await ReportColors.all(this.v.lagerMin).catch(() => {});
       // komplette Ausgabe als Protokoll neben den Berichten ablegen
       try { if (App.logDir) await invoke('write_text', { path: P.join(App.logDir, 'last_run_log.txt'), text: this.plain }); } catch { /* egal */ }
       await App.refreshAll();
@@ -436,7 +438,7 @@ const Tools = {
     const cur = await invoke('get_secret', { key: 'MouserApiKey' });
     const v = await formDialog({
       title: 'Mouser-API-Key',
-      text: 'Mit dem Key fragt „Preise prüfen“ zusätzlich Preis und Lagerbestand bei Mouser ab (offizielle Mouser Search API, Suche über die Herstellernummer).',
+      text: 'Mit dem Key fragt „Preise & Lager prüfen“ zusätzlich Preis und Lagerbestand bei Mouser ab (offizielle Mouser Search API, Suche über die Herstellernummer).',
       kind: 'info', ok: 'Speichern',
       fields: [
         { id: 'key', label: 'API-Key (Search API):', type: 'password', value: cur || '' },
@@ -462,7 +464,7 @@ const Tools = {
     Settings.set('UseMouser', '1');
     App.useMouser = true;
     status('Mouser-API-Key gespeichert');
-    if (this.current === 'Preise prüfen') this.show(this.current);
+    if (this.current === 'Preise & Lager prüfen') this.show(this.current);
     await App.refreshOverview();
     return true;
   },
@@ -512,11 +514,11 @@ const Tools = {
     });
   },
 
-  // automatische Preisprüfung: wie „Preise prüfen“, ohne den Bericht im Browser zu öffnen
+  // automatische Preisprüfung: wie „Preise & Lager prüfen“, ohne den Bericht im Browser zu öffnen
   async autoPrices() {
     if (this.running) return;
     App.go('tools');
-    this.show('Preise prüfen');
+    this.show('Preise & Lager prüfen');
     const kb = this.v.keinBrowser;
     this.v.keinBrowser = true;
     try { await this.doPrices(); } finally { this.v.keinBrowser = kb; }

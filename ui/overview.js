@@ -58,13 +58,13 @@ const Overview = {
         ? `   (unter ${minText} Stück bei LCSC: ${st.lowL}${st.mouser > 0 ? `, bei Mouser: ${st.lowM}, bei beiden: ${st.lowBoth}` : ''}  –  im Bauteile-Reiter rot)` : '';
       add('Bauteile', `${st.parts} Bauteile in ${st.libs} Bibliotheken  ·  ${st.lcsc} mit LCSC-Nummer  ·  ${st.mouser} mit Mouser-Nummer${st.mouser === 0 ? ' (noch keine Mouser-Abfrage)' : ''}`);
       add('Lager', st.low === 0
-        ? `alle Bauteile sind bei mindestens einem Lieferanten mit ${minText} Stück oder mehr verfügbar${detail}`
-        : `${st.low} Bauteile sind bei keinem Lieferanten mit ${minText} Stück verfügbar${detail}`,
+        ? `alle Bauteile sind bei mindestens einem Lieferanten oder im eigenen Lager mit ${minText} Stück oder mehr verfügbar${detail}`
+        : `${st.low} Bauteile sind weder bei einem Lieferanten noch im eigenen Lager mit ${minText} Stück verfügbar${detail}`,
         st.low === 0 ? (st.lowL + st.lowM > 0 ? '' : 'ok') : 'warn');
-      if (st.noPrice > 0) add('Preise', `${st.noPrice} Bauteile mit LCSC-Nummer ohne Preis – „Preise prüfen“ ausführen`, 'warn');
+      if (st.noPrice > 0) add('Preise', `${st.noPrice} Bauteile mit LCSC-Nummer ohne Preis – „Preise & Lager prüfen“ ausführen`, 'warn');
       if (App.scan && App.scan.errors.length) add('Lesefehler', App.scan.errors.join('; '), 'warn');
       stats.push(['Bauteile', nf0.format(st.parts), `in ${st.libs} Bibliotheken`, '']);
-      stats.push(['Knapp am Lager', nf0.format(st.low), `unter ${minText} Stück bei allen Lieferanten`, st.low ? 'warn' : 'ok']);
+      stats.push(['Knapp am Lager', nf0.format(st.low), `unter ${minText} Stück bei allen Lieferanten und im eigenen Lager`, st.low ? 'warn' : 'ok']);
     }
     const lr = ov.last_report;
     add('Letzter Preisbericht', lr ? `${fmtDate(lr.mtime)}   (${lr.name})` : 'noch keiner');

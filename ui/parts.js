@@ -194,11 +194,9 @@ const Parts = {
       const hasL = !!prop(p, 'LCSC'), hasM = !!prop(p, 'Mouser');
       if (hasL) { s.lcsc++; if (p._stock >= 0 && p._stock < min) { s.lowL++; l = true; } if (isNaN(p._price)) s.noPrice++; }
       if (hasM) { s.mouser++; if (p._mstock >= 0 && p._mstock < min) { s.lowM++; m = true; } }
-      // effektiv knapp: kein Lieferant hat mindestens die Grenze auf Lager
-      let best = -1;
-      if (hasL && p._stock >= 0) best = Math.max(best, p._stock);
-      if (hasM && p._mstock >= 0) best = Math.max(best, p._mstock);
-      if (best >= 0 && best < min) s.low++;
+      // effektiv knapp: weder ein Lieferant noch das eigene Lager hat mindestens die Grenze
+      // (ohne Lieferantendaten zählt ein Bauteil nicht als knapp)
+      if (stockLow([hasL ? p._stock : -1, hasM ? p._mstock : -1], Lager.get(p), min)) s.low++;
       if (l && m) s.lowBoth++;
     });
     return s;
@@ -469,8 +467,8 @@ const Parts = {
     else if (mpn) openPath('https://www.mouser.de/c/?q=' + encodeURIComponent(mpn));
     else msg.info('Dieses Bauteil hat weder eine Mouser- noch eine Herstellernummer.');
   },
-  // Status von Hand setzen (derzeit nicht im Menü; Quelle „Benutzer“, wird von „Preise prüfen“ nicht überschrieben);
-  // leer = zurück auf automatisch (Feld leeren, beim nächsten „Preise prüfen“ von Mouser/LCSC)
+  // Status von Hand setzen (derzeit nicht im Menü; Quelle „Benutzer“, wird von „Preise & Lager prüfen“ nicht überschrieben);
+  // leer = zurück auf automatisch (Feld leeren, beim nächsten „Preise & Lager prüfen“ von Mouser/LCSC)
   async setStatus(p, st) {
     if (!p) return;
     const d = new Date();

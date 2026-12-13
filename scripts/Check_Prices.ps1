@@ -7,8 +7,9 @@
   - dokumentiert den in der Bibliothek hinterlegten Preis (Feld "Price (EUR, <Menge> pcs)")
   - holt live von LCSC den aktuellen Preis (gleiche Regel wie in der Bibliothek:
     Preisstaffel, die 500 Stueck abdeckt, USD / 1.0963) und den Lagerbestand
-  - zeigt Preisunterschiede an; rot markiert wird ein Bauteil nur, wenn kein Lieferant (LCSC bzw.
-    Mouser) mindestens -LagerMin Stueck auf Lager hat
+  - zeigt Preisunterschiede an; rot markiert wird ein Bauteil nur, wenn weder ein Lieferant (LCSC bzw.
+    Mouser) noch das eigene Lager (%APPDATA%\KiCadEngineeringDesktop\stock.json) mindestens -LagerMin
+    Stueck hat. -LagerMin kommt aus den Einstellungen des Programms (Kritischer Lagerbestand)
   - speichert den Bericht als HTML in %APPDATA%\KiCadEngineeringDesktop\log\
   - traegt danach die neuen Werte in die Symbole ein: Feld "Price (EUR, <Menge> pcs)" und
     Feld "Stock (LCSC)" (Lagerbestand mit Datum, wird bei Bedarf angelegt).
@@ -21,14 +22,14 @@
   - Stand der Bibliothek (Zeitpunkt LCSC/Mouser, Preisstaffel) steht in %APPDATA%\KiCadEngineeringDesktop\log\last_query.txt
     Laeuft KiCad, wird vorher nachgefragt. Nur pruefen ohne Eintragen: -NichtEintragen
 
-  Aufruf:  KiCad Engineering Desktop -> Werkzeuge -> Preise pruefen
+  Aufruf:  KiCad Engineering Desktop -> Werkzeuge -> Preise & Lager pruefen
            Optionen: -Menge 1000  -LagerMin 2000  -KeinBrowser  -NichtEintragen  -Ja  -Mouser
 #>
 param(
     [string]$LibraryRoot = "",
     [double]$UsdEur = 0,           # nur Notfall: LCSC liefert Euro direkt; 0 = bei Bedarf EZB-Kurs holen
     [int]$Menge = 500,             # Preisstaffel, die diese Menge abdeckt
-    [int]$LagerMin = 1000,         # hat kein Lieferant mindestens so viele Stueck, wird das Bauteil rot angezeigt
+    [int]$LagerMin = 1000,         # haben weder Lieferanten noch das eigene Lager so viele Stueck, wird das Bauteil rot angezeigt
     [switch]$KeinBrowser,
     [switch]$NichtEintragen,       # nur Bericht, nichts in die Bibliothek schreiben
     [switch]$Ja,                   # ohne Rueckfrage eintragen, auch wenn KiCad geoeffnet ist
@@ -87,10 +88,24 @@ try {
                 Bibliothek = $f.BaseName; Symbol = $heads[$k].Groups[1].Value; MPN = [string]$p["MPN"]
                 Hersteller = [string]$p["Manufacturer"]; LCSC = $p["LCSC"]; PreisBib = $lib
                 PreisLive = $null; Diff = $null; DiffProz = $null; Lager = $null; Staffel = ""; Status = ""
-                MouserNr = ""; MouserEur = $null; MouserLager = $null; MouserUrl = ""; MouserStatus = ""
+                MouserNr = ""; MouserEur = $null; MouserLager = $null; MouserUrl = ""; MouserStatus = ""; Eigen = $null
                 LcBib = [string]$p["Lifecycle"]; LcQuelle = [string]$p["Lifecycle Source"]; LcLcsc = ""; LcMouser = ""; LcNeu = ""; LcVon = ""
             })
         }
+    }
+    # eigenes Lager (stock.json neben settings.txt, Schluessel = LCSC-Nummer bzw. "Bibliothek:Symbol")
+    $ownFile = Join-Path $env:APPDATA "KiCadEngineeringDesktop\stock.json"
+    if (Test-Path -LiteralPath $ownFile) {
+        try {
+            $own = Get-Content -LiteralPath $ownFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($p in $parts) {
+                $v = $null
+                foreach ($k in @([string]$p.LCSC, ($p.Bibliothek + ":" + $p.Symbol))) {
+                    if ($k -and $own.PSObject.Properties[$k]) { $v = $own.PSObject.Properties[$k].Value; break }
+                }
+                if ($null -ne $v -and "$v" -match '^\d+$') { $p.Eigen = [double]$v }
+            }
+        } catch { Write-Host ("Eigenes Lager konnte nicht gelesen werden: " + $_.Exception.Message) -ForegroundColor Yellow }
     }
     $codes = @($parts | ForEach-Object { $_.LCSC } | Select-Object -Unique)
     $nLibs = @($parts | ForEach-Object { $_.Bibliothek } | Select-Object -Unique).Count
@@ -273,7 +288,7 @@ try {
                     if ($em -match 'Invalid|Unauthori|401|403|key|Schl') {
                         # Key falsch oder gesperrt: Mouser auslassen, LCSC normal weiter
                         Write-Host ("Mouser hat die Abfrage abgelehnt: {0}" -f $em) -ForegroundColor Red
-                        Write-Host "   Bitte den API-Key unter Werkzeuge -> Preise pruefen -> Mouser-API-Key pruefen. Mouser wird fuer diesen Lauf ausgelassen." -ForegroundColor Red
+                        Write-Host "   Bitte den API-Key unter Werkzeuge -> Preise & Lager pruefen -> Mouser-API-Key pruefen. Mouser wird fuer diesen Lauf ausgelassen." -ForegroundColor Red
                         $mAbort = $true; $queue.Clear(); break
                     }
                     if ($q.Count -gt 1) { foreach ($x in $q) { $queue.Add(@($x)) } }
@@ -340,12 +355,13 @@ try {
     function FmtDiff($v, [int]$dec) { if ($null -eq $v) { return "-" }; $s = ([double]$v).ToString("N$dec", $De); if ($v -gt 0) { "+" + $s } else { $s } }
 
     # ---- 4. Ausgabe in der Konsole ---------------------------------------------------
-    # knapp ist ein Bauteil nur, wenn kein Lieferant mindestens $LagerMin Stueck auf Lager hat
-    # (gleiche Regel wie auf der Seite Bauteile im Programm)
+    # knapp ist ein Bauteil nur, wenn weder ein Lieferant noch das eigene Lager mindestens $LagerMin Stueck hat
+    # (gleiche Regel wie in der Uebersicht des Programms; ohne Lieferantendaten gilt es nicht als knapp)
     function BestStock($p) {
         $best = -1
         if ($null -ne $p.Lager) { $best = [math]::Max($best, [double]$p.Lager) }
         if ($useMouser -and $p.MouserStatus -ne "nicht bei Mouser" -and $null -ne $p.MouserLager) { $best = [math]::Max($best, [double]$p.MouserLager) }
+        if ($best -ge 0 -and $null -ne $p.Eigen) { $best = [math]::Max($best, [double]$p.Eigen) }
         return $best
     }
     function IsLow($p) { $b = BestStock $p; return ($b -ge 0 -and $b -lt $LagerMin) }
@@ -367,10 +383,11 @@ try {
     $err = @($parts | Where-Object { $_.Status -like "Fehler*" })
     Write-Host ""
     Write-Host ("Preisaenderungen: {0}   (gelb = teurer, tuerkis = billiger)" -f $chg.Count) -ForegroundColor $(if ($chg.Count) { "Yellow" } else { "Green" })
-    Write-Host ("Bei keinem Lieferanten mindestens {0} Stueck auf Lager: {1}" -f $LagerMin, $low.Count) -ForegroundColor $(if ($low.Count) { "Red" } else { "Green" })
+    Write-Host ("Weder bei einem Lieferanten noch im eigenen Lager mindestens {0} Stueck: {1}" -f $LagerMin, $low.Count) -ForegroundColor $(if ($low.Count) { "Red" } else { "Green" })
     foreach ($p in $low) {
         $ml = if ($useMouser) { if ($p.MouserStatus -eq "nicht bei Mouser") { "  Mouser -" } else { "  Mouser " + (Fmt $p.MouserLager 0) } } else { "" }
-        Write-Host ("   {0}\{1}  {2}  LCSC {3}{4}" -f $p.Bibliothek, $p.Symbol, $p.LCSC, (Fmt $p.Lager 0), $ml) -ForegroundColor Red
+        $ol = if ($null -ne $p.Eigen) { "  eigenes Lager " + (Fmt $p.Eigen 0) } else { "" }
+        Write-Host ("   {0}\{1}  {2}  LCSC {3}{4}{5}" -f $p.Bibliothek, $p.Symbol, $p.LCSC, (Fmt $p.Lager 0), $ml, $ol) -ForegroundColor Red
     }
     if ($err.Count) { Write-Host ("Fehler beim Abruf: {0}" -f $err.Count) -ForegroundColor Red }
 
@@ -392,12 +409,13 @@ try {
     }
     $tr = foreach ($p in $parts) {
         $cls = @()
-        # Zeile rot nur, wenn kein Lieferant mindestens $LagerMin Stueck hat; einzelne knappe Lagerzahlen nur roter Text
+        # Zeile rot nur, wenn weder ein Lieferant noch das eigene Lager mindestens $LagerMin Stueck hat;
+        # einzelne knappe Lagerzahlen der Lieferanten nur roter Text
         if (IsLow $p) { $cls += "low" }
         if ($p.Status -like "Fehler*") { $cls += "err" }
         $title = if ($p.Status -like "Fehler*") { " title='" + (ConvertTo-HtmlText $p.Status) + "'" } else { "" }
         "<tr class='$($cls -join ' ')'$title><td>$(ConvertTo-HtmlText $p.Bibliothek)</td><td>$(ConvertTo-HtmlText $p.Symbol)</td><td>$(ConvertTo-HtmlText $p.MPN)</td><td><a href='https://www.lcsc.com/product-detail/$($p.LCSC).html' target='_blank'>$($p.LCSC)</a></td>" +
-        "<td class='n'>$(Fmt $p.PreisLive 4)</td><td class='n$(if ($null -ne $p.Lager -and $p.Lager -lt $LagerMin) { ' lowc' })'>$(Fmt $p.Lager 0)</td>" + $(if ($useMouser) { MouserCells $p } else { "" }) + "</tr>"
+        "<td class='n'>$(Fmt $p.PreisLive 4)</td><td class='n$(if ($null -ne $p.Lager -and $p.Lager -lt $LagerMin) { ' lowc' })'>$(Fmt $p.Lager 0)</td>" + $(if ($useMouser) { MouserCells $p } else { "" }) + "<td class='n'>$(Fmt $p.Eigen 0)</td></tr>"
     }
     $html = @"
 <!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>Preisbericht $stamp</title>
@@ -421,10 +439,10 @@ body.rzing,body.rzing *{cursor:col-resize!important;user-select:none}
 .cm label:hover{background:#eef3fb} .cm hr{border:0;border-top:1px solid #e4e4e4;margin:5px 2px} .cm button{width:100%;text-align:left;border:0;background:none} .cm button:hover{background:#eef3fb}
 </style></head><body>
 <h1>Preis- und Lagerabgleich mit LCSC$(if ($useMouser) { " und Mouser" })</h1>
-<div class="sub">$(Get-Date -Format "dd.MM.yyyy HH:mm") &middot; Preisstaffel f&uuml;r $Menge St&uuml;ck &middot; Preise in EUR &middot; rot: bei keinem Lieferanten mindestens $LagerMin St&uuml;ck auf Lager</div>
-<div class="sum"><span>$($parts.Count) Bauelemente</span><span style="color:#a40000">Lager knapp (kein Lieferant &ge; ${LagerMin}): $($low.Count)</span><span>Fehler: $($err.Count)</span></div>
+<div class="sub">$(Get-Date -Format "dd.MM.yyyy HH:mm") &middot; Preisstaffel f&uuml;r $Menge St&uuml;ck &middot; Preise in EUR &middot; rot: weder bei einem Lieferanten noch im eigenen Lager mindestens $LagerMin St&uuml;ck</div>
+<div class="sum"><span>$($parts.Count) Bauelemente</span><span style="color:#a40000">Lager knapp (weder Lieferant noch eigenes Lager &ge; ${LagerMin}): $($low.Count)</span><span>Fehler: $($err.Count)</span></div>
 <div class="bar"><input id="q" placeholder="Filter (Bibliothek, Symbol, LCSC ...)" oninput="f()"><label><input type="checkbox" id="c" onchange="f()"> nur niedriger Lagerbestand / Fehler</label><button id="cols" title="Spalten ein- und ausblenden (auch per Rechtsklick auf die Spaltenk&ouml;pfe)">Spalten</button></div>
-<table id="t"><thead><tr><th>Bibliothek</th><th>Symbol</th><th>MPN</th><th>LCSC</th><th>LCSC EUR</th><th>LCSC Lager</th>$(if ($useMouser) { "<th>Mouser-Nr.</th><th>Mouser EUR</th><th>Mouser Lager</th>" })</tr></thead><tbody>
+<table id="t"><thead><tr><th>Bibliothek</th><th>Symbol</th><th>MPN</th><th>LCSC</th><th>LCSC EUR</th><th>LCSC Lager</th>$(if ($useMouser) { "<th>Mouser-Nr.</th><th>Mouser EUR</th><th>Mouser Lager</th>" })<th>Eigenes Lager</th></tr></thead><tbody>
 $($tr -join "`n")
 </tbody></table>
 <script>
