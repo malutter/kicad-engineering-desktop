@@ -17,6 +17,10 @@
     (Suche ueber die Herstellernummer MPN). Der API-Key kommt aus der Umgebungsvariablen
     KED_MOUSER_KEY (setzt KiCad Engineering Desktop) oder aus -MouserKey. Eingetragen werden die
     Felder "Mouser" (Mouser-Bestellnummer), "Price Mouser (EUR, <Menge> pcs)" und "Stock (Mouser)".
+  - weitere Bezugsquellen (2./3. Quelle, Felder "Manufacturer 2", "MPN 2", "LCSC 2", "Mouser 2" bzw. 3):
+    werden ebenso abgefragt; eingetragen werden "Price 2 (EUR, <Menge> pcs)", "Stock 2 (LCSC)",
+    "Mouser 2", "Price Mouser 2 (EUR, <Menge> pcs)" und "Stock 2 (Mouser)". Haben sie genug Lager,
+    gilt das Bauteil nicht als knapp.
   - Die Preisfelder tragen die Preisstaffel im Namen. Wird mit einer anderen Menge geprueft, werden
     die Felder umbenannt (z. B. "Price (EUR, 500 pcs)" -> "Price (EUR, 1000 pcs)").
   - Stand der Bibliothek (Zeitpunkt LCSC/Mouser, Preisstaffel) steht in %APPDATA%\KiCadEngineeringDesktop\log\last_query.txt
@@ -80,6 +84,17 @@ try {
                 if ($blk -notmatch '\(power') { $ohneLcsc.Add($f.BaseName + ":" + $heads[$k].Groups[1].Value) }
                 continue
             }
+            # weitere Bezugsquellen (2nd/3rd Source): Felder "LCSC 2", "MPN 2", "Manufacturer 2" (bzw. 3)
+            $alt = @()
+            foreach ($an in 2, 3) {
+                $aL = ([string]$p["LCSC $an"]).Trim().ToUpperInvariant()
+                $aM = ([string]$p["MPN $an"]).Trim()
+                if ($aL -notmatch '^C\d+$') { $aL = "" }
+                if ($aL -or $aM) {
+                    $alt += [pscustomobject]@{ N = $an; LCSC = $aL; MPN = $aM; Hersteller = [string]$p["Manufacturer $an"]
+                        Eur = $null; Lager = $null; Fehler = ""; MouserNr = ""; MouserEur = $null; MouserLager = $null; MouserStatus = "" }
+                }
+            }
             $lib = $null
             $priceKey = @($p.Keys | Where-Object { $_ -match '^Price \(EUR, \d+ pcs\)$' })[0]
             $pm = [regex]::Match([string]$(if ($priceKey) { $p[$priceKey] } else { "" }), '[\d]+[.,]?\d*')
@@ -90,6 +105,7 @@ try {
                 PreisLive = $null; Diff = $null; DiffProz = $null; Lager = $null; Staffel = ""; Status = ""
                 MouserNr = ""; MouserEur = $null; MouserLager = $null; MouserUrl = ""; MouserStatus = ""; Eigen = $null
                 LcBib = [string]$p["Lifecycle"]; LcQuelle = [string]$p["Lifecycle Source"]; LcLcsc = ""; LcMouser = ""; LcNeu = ""; LcVon = ""
+                Alt = $alt
             })
         }
     }
@@ -107,10 +123,12 @@ try {
             }
         } catch { Write-Host ("Eigenes Lager konnte nicht gelesen werden: " + $_.Exception.Message) -ForegroundColor Yellow }
     }
-    $codes = @($parts | ForEach-Object { $_.LCSC } | Select-Object -Unique)
+    $alts = @($parts | ForEach-Object { $_.Alt })
+    $codes = @(@($parts | ForEach-Object { $_.LCSC }) + @($alts | Where-Object { $_.LCSC } | ForEach-Object { $_.LCSC }) | Select-Object -Unique)
     $nLibs = @($parts | ForEach-Object { $_.Bibliothek } | Select-Object -Unique).Count
     Write-Host ("{0} Bauelemente mit LCSC-Nummer in {1} Bibliotheken, {2} verschiedene LCSC-Nummern" -f $parts.Count, $nLibs, $codes.Count)
     foreach ($g in ($parts | Group-Object Bibliothek | Sort-Object Name)) { Write-Host ("   {0,-18} {1,4}" -f $g.Name, $g.Count) -ForegroundColor DarkGray }
+    if ($alts.Count) { Write-Host ("{0} weitere Bezugsquellen (2./3. Quelle) bei {1} Bauelementen" -f $alts.Count, @($parts | Where-Object { @($_.Alt).Count }).Count) }
     if ($ohneLcsc.Count -gt 0) {
         Write-Host ("{0} Symbole ohne LCSC-Nummer (werden nicht geprueft):" -f $ohneLcsc.Count) -ForegroundColor Yellow
         foreach ($s in $ohneLcsc) { Write-Host ("   " + $s) -ForegroundColor Yellow }
@@ -260,7 +278,7 @@ try {
     if ($useMouser) {
         Write-Host ""
         Write-Host "Mouser abfragen (Search API, Suche ueber die Herstellernummer) ..."
-        $mpns = @($parts | Where-Object { $_.MPN } | ForEach-Object { $_.MPN.Trim() } | Sort-Object -Unique)
+        $mpns = @(@($parts | Where-Object { $_.MPN } | ForEach-Object { $_.MPN.Trim() }) + @($alts | Where-Object { $_.MPN } | ForEach-Object { $_.MPN }) | Sort-Object -Unique)
         $batches = New-Object System.Collections.Generic.List[object]
         for ($i = 0; $i -lt $mpns.Count; $i += 10) { $batches.Add(@($mpns[$i..([math]::Min($i + 9, $mpns.Count - 1))])) }
         $bn = 0
@@ -331,11 +349,43 @@ try {
             }
             if (-not $p.MouserStatus) { $p.MouserStatus = if ($null -eq $p.MouserEur) { "kein Preis" } else { "ok" } }
         }
+        # weitere Bezugsquellen: gleiche Zuordnung ueber ihre eigene Herstellernummer
+        foreach ($a in $alts) {
+            if (-not $a.MPN) { $a.MouserStatus = "keine MPN"; continue }
+            $cands = $mouserHits[(Norm $a.MPN)]
+            if (-not $cands -or $cands.Count -eq 0) { $a.MouserStatus = "nicht bei Mouser"; continue }
+            $mf = (($a.Hersteller -split '[\s(/,]')[0]).ToUpperInvariant()
+            $best = $null; $bestScore = -1
+            foreach ($c in $cands) {
+                $score = [double](Get-MouserStock $c)
+                if ($mf.Length -ge 3 -and ([string]$c.Manufacturer).ToUpperInvariant().Contains($mf)) { $score += 1e12 }
+                if (@($c.PriceBreaks).Count -gt 0) { $score += 1e6 }
+                if ($score -gt $bestScore) { $best = $c; $bestScore = $score }
+            }
+            $a.MouserNr = [string]$best.MouserPartNumber
+            $a.MouserLager = Get-MouserStock $best
+            $pb = @($best.PriceBreaks | Sort-Object { [int]$_.Quantity })
+            if ($pb.Count) {
+                $tier = $pb[0]
+                foreach ($x in $pb) { if ([int]$x.Quantity -le $Menge) { $tier = $x } }
+                $v = ParsePrice ([string]$tier.Price)
+                if ($null -ne $v) {
+                    if ([string]$tier.Currency -eq "USD") { $v = $v / (Get-UsdEur) }
+                    $a.MouserEur = [math]::Round($v, 4)
+                }
+            }
+            $a.MouserStatus = if ($null -eq $a.MouserEur) { "kein Preis" } else { "ok" }
+        }
         $mOk = @($parts | Where-Object { $_.MouserStatus -eq "ok" }).Count
         Write-Host ("Mouser: {0} von {1} Bauelementen gefunden ({2} Abfragen)" -f $mOk, $parts.Count, $mouserCalls) -ForegroundColor $(if ($mOk) { "Green" } else { "Yellow" })
     }
 
     # ---- 3. Vergleichen ------------------------------------------------------------
+    foreach ($a in $alts) {
+        if (-not $a.LCSC) { continue }
+        $l = $live[$a.LCSC]
+        $a.Eur = $l.Eur; $a.Lager = $l.Lager; $a.Fehler = [string]$l.Fehler
+    }
     foreach ($p in $parts) {
         $l = $live[$p.LCSC]
         # Bauteilstatus: der schlechtere Wert von Mouser und LCSC
@@ -357,10 +407,22 @@ try {
     # ---- 4. Ausgabe in der Konsole ---------------------------------------------------
     # knapp ist ein Bauteil nur, wenn weder ein Lieferant noch das eigene Lager mindestens $LagerMin Stueck hat
     # (gleiche Regel wie in der Uebersicht des Programms; ohne Lieferantendaten gilt es nicht als knapp)
+    # groesster Lagerbestand der weiteren Bezugsquellen ($null = keine bzw. ohne Daten)
+    function AltStock($p) {
+        $b = $null
+        foreach ($a in @($p.Alt)) {
+            if ($null -ne $a.Lager -and -not $a.Fehler) { $b = [math]::Max([double]$(if ($null -eq $b) { -1 } else { $b }), [double]$a.Lager) }
+            if ($useMouser -and $a.MouserStatus -ne "nicht bei Mouser" -and $null -ne $a.MouserLager) { $b = [math]::Max([double]$(if ($null -eq $b) { -1 } else { $b }), [double]$a.MouserLager) }
+        }
+        return $b
+    }
     function BestStock($p) {
         $best = -1
         if ($null -ne $p.Lager) { $best = [math]::Max($best, [double]$p.Lager) }
         if ($useMouser -and $p.MouserStatus -ne "nicht bei Mouser" -and $null -ne $p.MouserLager) { $best = [math]::Max($best, [double]$p.MouserLager) }
+        # weitere Bezugsquellen zaehlen mit: hat eine davon genug, ist das Bauteil nicht knapp
+        $ab = AltStock $p
+        if ($null -ne $ab) { $best = [math]::Max($best, $ab) }
         if ($best -ge 0 -and $null -ne $p.Eigen) { $best = [math]::Max($best, [double]$p.Eigen) }
         return $best
     }
@@ -390,6 +452,18 @@ try {
         Write-Host ("   {0}\{1}  {2}  LCSC {3}{4}{5}" -f $p.Bibliothek, $p.Symbol, $p.LCSC, (Fmt $p.Lager 0), $ml, $ol) -ForegroundColor Red
     }
     if ($err.Count) { Write-Host ("Fehler beim Abruf: {0}" -f $err.Count) -ForegroundColor Red }
+    if ($alts.Count) {
+        Write-Host ""
+        Write-Host ("Weitere Bezugsquellen: {0}" -f $alts.Count)
+        foreach ($p in ($parts | Where-Object { @($_.Alt).Count })) {
+            foreach ($a in @($p.Alt)) {
+                $t = "   {0}\{1}  {2}. Quelle  {3} {4}" -f $p.Bibliothek, $p.Symbol, $a.N, $a.Hersteller, $a.MPN
+                if ($a.LCSC) { $t += $(if ($a.Fehler) { "  LCSC {0} FEHLER: {1}" -f $a.LCSC, $a.Fehler } else { "  LCSC {0} {1} EUR, Lager {2}" -f $a.LCSC, (Fmt $a.Eur 4), (Fmt $a.Lager 0) }) }
+                if ($useMouser -and $a.MPN) { $t += $(if ($a.MouserStatus -eq "nicht bei Mouser") { "  Mouser -" } else { "  Mouser {0} EUR, Lager {1}" -f (Fmt $a.MouserEur 4), (Fmt $a.MouserLager 0) }) }
+                Write-Host $t -ForegroundColor $(if ($a.Fehler) { "Red" } else { "DarkGray" })
+            }
+        }
+    }
 
     # ---- 5. Bericht speichern (HTML) ---------------------------------------------------
     $outDir = $logDir
@@ -415,7 +489,7 @@ try {
         if ($p.Status -like "Fehler*") { $cls += "err" }
         $title = if ($p.Status -like "Fehler*") { " title='" + (ConvertTo-HtmlText $p.Status) + "'" } else { "" }
         "<tr class='$($cls -join ' ')'$title><td>$(ConvertTo-HtmlText $p.Bibliothek)</td><td>$(ConvertTo-HtmlText $p.Symbol)</td><td>$(ConvertTo-HtmlText $p.MPN)</td><td><a href='https://www.lcsc.com/product-detail/$($p.LCSC).html' target='_blank'>$($p.LCSC)</a></td>" +
-        "<td class='n'>$(Fmt $p.PreisLive 4)</td><td class='n$(if ($null -ne $p.Lager -and $p.Lager -lt $LagerMin) { ' lowc' })'>$(Fmt $p.Lager 0)</td>" + $(if ($useMouser) { MouserCells $p } else { "" }) + "<td class='n'>$(Fmt $p.Eigen 0)</td></tr>"
+        "<td class='n'>$(Fmt $p.PreisLive 4)</td><td class='n$(if ($null -ne $p.Lager -and $p.Lager -lt $LagerMin) { ' lowc' })'>$(Fmt $p.Lager 0)</td>" + $(if ($useMouser) { MouserCells $p } else { "" }) + $(if ($alts.Count) { "<td class='n'>$(Fmt (AltStock $p) 0)</td>" } else { "" }) + "<td class='n'>$(Fmt $p.Eigen 0)</td></tr>"
     }
     $html = @"
 <!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>Preisbericht $stamp</title>
@@ -442,7 +516,7 @@ body.rzing,body.rzing *{cursor:col-resize!important;user-select:none}
 <div class="sub">$(Get-Date -Format "dd.MM.yyyy HH:mm") &middot; Preisstaffel f&uuml;r $Menge St&uuml;ck &middot; Preise in EUR &middot; rot: weder bei einem Lieferanten noch im eigenen Lager mindestens $LagerMin St&uuml;ck</div>
 <div class="sum"><span>$($parts.Count) Bauelemente</span><span style="color:#a40000">Lager knapp (weder Lieferant noch eigenes Lager &ge; ${LagerMin}): $($low.Count)</span><span>Fehler: $($err.Count)</span></div>
 <div class="bar"><input id="q" placeholder="Filter (Bibliothek, Symbol, LCSC ...)" oninput="f()"><label><input type="checkbox" id="c" onchange="f()"> nur niedriger Lagerbestand / Fehler</label><button id="cols" title="Spalten ein- und ausblenden (auch per Rechtsklick auf die Spaltenk&ouml;pfe)">Spalten</button></div>
-<table id="t"><thead><tr><th>Bibliothek</th><th>Symbol</th><th>MPN</th><th>LCSC</th><th>LCSC EUR</th><th>LCSC Lager</th>$(if ($useMouser) { "<th>Mouser-Nr.</th><th>Mouser EUR</th><th>Mouser Lager</th>" })<th>Eigenes Lager</th></tr></thead><tbody>
+<table id="t"><thead><tr><th>Bibliothek</th><th>Symbol</th><th>MPN</th><th>LCSC</th><th>LCSC EUR</th><th>LCSC Lager</th>$(if ($useMouser) { "<th>Mouser-Nr.</th><th>Mouser EUR</th><th>Mouser Lager</th>" })$(if ($alts.Count) { "<th>Weitere Quellen Lager</th>" })<th>Eigenes Lager</th></tr></thead><tbody>
 $($tr -join "`n")
 </tbody></table>
 <script>
@@ -592,6 +666,37 @@ if(num)return (x-y)*d;return x.localeCompare(y,'de',{numeric:true})*d;});rs.forE
                             }
                             if ($null -ne $q.MouserLager) {
                                 $blk = Set-SymField $blk "Stock (Mouser)" ("{0} ({1})" -f $q.MouserLager, $today) (@($mPriceName, "Mouser") + $lcscAnchor)
+                            }
+                        }
+                    }
+                    # weitere Bezugsquellen: Preis und Lager je Quelle ("Price 2 (EUR, ...)", "Stock 2 (LCSC)", ...)
+                    if ($q) {
+                        foreach ($a in @($q.Alt)) {
+                            $an = $a.N
+                            $aPrice = "Price $an (EUR, $Menge pcs)"
+                            $aMPrice = "Price Mouser $an (EUR, $Menge pcs)"
+                            $blk = ([regex]('\(property "Price ' + $an + ' \(EUR, \d+ pcs\)"')).Replace($blk, ('(property "' + $aPrice + '"'), 1)
+                            $blk = ([regex]('\(property "Price Mouser ' + $an + ' \(EUR, \d+ pcs\)"')).Replace($blk, ('(property "' + $aMPrice + '"'), 1)
+                            $aAnchor = @("Mouser $an", "LCSC $an", "MPN $an", "Manufacturer $an")
+                            if ($a.LCSC -and $null -ne $a.Eur -and $null -ne $a.Lager -and -not $a.Fehler) {
+                                $blk = Set-SymField $blk $aPrice ($a.Eur.ToString("0.0000", $Inv) + " " + [char]0x20AC) $aAnchor
+                                $blk = Set-SymField $blk "Stock $an (LCSC)" ("{0} ({1})" -f $a.Lager, $today) (@($aPrice) + $aAnchor)
+                            }
+                            if ($useMouser) {
+                                if ($a.MouserStatus -eq "nicht bei Mouser") {
+                                    if ($blk.Contains('(property "Stock ' + $an + ' (Mouser)"')) {
+                                        $blk = Set-SymField $blk "Stock $an (Mouser)" ("nicht gelistet ({0})" -f $today) @()
+                                        $blk = Set-SymField $blk $aMPrice "" @()
+                                    }
+                                } elseif ($a.MouserNr) {
+                                    $blk = Set-SymField $blk "Mouser $an" $a.MouserNr $aAnchor
+                                    if ($null -ne $a.MouserEur) {
+                                        $blk = Set-SymField $blk $aMPrice ($a.MouserEur.ToString("0.0000", $Inv) + " " + [char]0x20AC) (@("Mouser $an") + $aAnchor)
+                                    }
+                                    if ($null -ne $a.MouserLager) {
+                                        $blk = Set-SymField $blk "Stock $an (Mouser)" ("{0} ({1})" -f $a.MouserLager, $today) (@($aMPrice, "Mouser $an") + $aAnchor)
+                                    }
+                                }
                             }
                         }
                     }

@@ -70,7 +70,7 @@ translation.
 |---|---|
 | Overview | Key figures (parts, low stock – below the critical stock level at all distributors and in own stock –, last price report); **General**: library folder (green when KiCad's `KICAD_LIBRARY` points to it, otherwise a hint to run *Set up KiCad*), project folder, number of parts, stock, prices; buttons *Start KiCad*, *Open library folder*, *Open project folder*. **Projects**: folder tree and file list with a toolbar of equally sized square symbol buttons (the tooltip says what each one does): New project, New revision, Open project/schematic/layout (if the layout is missing it is created with layer count, thickness, surface finish, solder mask and outline), Show in Explorer, Check, Manufacturing package, Board image (3D view, always labelled *Top* / *Bottom*); toolbar for up one level, refresh, new folder, rename (F2), duplicate (Ctrl+D), delete (Recycle Bin, Del), copy path (Ctrl+Shift+C), back up as ZIP. Right-click in the tree or file list → *Collapse all folders* closes all folders down to the project level, so the tree shows the list of project folders. The program warns before renaming or deleting KiCad files, project and revision folders. Right-click on a project: Export BOM, Gerber files, pick & place, manufacturing package, check project and more. |
 | Tools | tools on the left, options and the colored log on the right; running tools can be cancelled, and a dialog reports the result at the end. See [Tools](#tools) |
-| Parts | toolbar with equally sized symbol buttons (datasheet, LCSC page, Mouser page, expand/collapse all, categories on/off, columns, details); hovering a button for a moment shows a tooltip next to the mouse pointer that says what it does. All parts of all libraries with status, value, manufacturer, MPN, LCSC and Mouser price and stock, own stock, package, description; search across all fields, sort by column header, show/hide and resize columns, *Categories on/off* (grouped by library or flat list); stock below the threshold is red. Detail pane (Space): symbol and footprint preview, data, stock history from the price reports, *Where used* in the projects, alternatives at LCSC/Mouser. Right-click: datasheet, details, alternatives, LCSC/Mouser page, copy numbers and more. |
+| Parts | toolbar with equally sized symbol buttons (datasheet, LCSC page, Mouser page, expand/collapse all, categories on/off, columns, details); hovering a button for a moment shows a tooltip next to the mouse pointer that says what it does. All parts of all libraries with status, value, manufacturer, MPN, LCSC and Mouser price and stock, own stock, package, description; search across all fields, sort by column header, show/hide and resize columns, *Categories on/off* (grouped by library or flat list); stock below the threshold is red. Parts with a 2nd or 3rd source (see [Additional sources](#additional-sources-2nd--3rd-source)) carry a small *+1* / *+2* badge and can be expanded with the arrow in front of the symbol name (or the Right/Left arrow keys); the sub-rows show manufacturer, MPN, LCSC number, LCSC and Mouser price and stock of that source in the same columns. Detail pane (Space): symbol and footprint preview (the height of each preview can be changed by dragging the grip below it, double-click = default; the height is remembered), data incl. additional sources, *Additional sources* with *Edit …*, stock history from the price reports as a chart per distributor with axes (x = date of the price report, y = stock in pieces) – hovering any point shows its date, stock and the change since the previous report, a click pins the value –, *Where used* in the projects, alternatives at LCSC/Mouser. Right-click: datasheet, details, alternatives, LCSC/Mouser page (also of the additional sources), *Add 2nd / 3rd source …*, copy numbers and more. |
 | Reports | only the price reports from `%APPDATA%\KiCadEngineeringDesktop\log` (log files are not listed) and an info line with the changes since the previous price report (number of parts more expensive, cheaper, stock changed significantly) and, in small print, the dates of the two compared reports |
 | Documentation | this README (`README.md` in the program folder, copied there by the setup and by `build.cmd`; if it is missing, the copy embedded in the .exe is shown) with a table of contents |
 | Settings | folders (long paths wrap only between folder names), appearance, prices and stock (*Critical stock level* – parts below it are shown red; a new value only takes effect with the *Apply* button to the right of it, directly above *Mouser API key …*, which stays greyed out until a different value is entered. *Apply* refreshes all views and re-colors all saved price reports to the new value, keeping their dates –, *Query Mouser data during “Check prices & stock”*, Mouser API key), automatic price check, version (this version, latest version on GitHub, check at start; below: *Check for updates* and, if a newer version exists, *Install update …*) |
@@ -177,11 +177,27 @@ Options: 1 price break, 2 suppliers (Mouser on/off), 3 output (*Report only* –
 *Do not open the report in the browser*). The stock threshold is no longer set here; it is the *Critical stock level*
 on the *Settings* page.
 
+**Additional sources:** 2nd and 3rd sources of a part are queried as well (LCSC via `LCSC 2`, Mouser via `MPN 2`,
+and likewise for 3). Their prices and stock are written to `Price 2 (EUR, <quantity> pcs)`, `Stock 2 (LCSC)`, `Mouser 2`,
+`Price Mouser 2 (EUR, <quantity> pcs)` and `Stock 2 (Mouser)`. A part is not counted as low in stock if one of its
+additional sources has enough; the report then has a column *Weitere Quellen Lager* (best stock of the additional
+sources), and the console lists every additional source with price and stock.
+
 **Mouser (optional):** with a free Mouser API key (Search API), price and stock are also queried at Mouser,
 searched by manufacturer part number (`MPN`). The fields `Mouser` (order number), `Price Mouser (EUR, <quantity> pcs)`
 and `Stock (Mouser)` are filled in. Enter the key under *Tools → Check prices & stock → API key …* or on the *Settings*
 page; it is stored only locally, encrypted with Windows DPAPI, in `settings.txt`. The API allows 30 requests per
 minute and 1,000 per day; the script queries up to 10 part numbers per request.
+
+### Additional sources (2nd / 3rd source)
+
+A part can have up to two additional sources, e.g. a compatible part from another manufacturer. They are entered on
+the *Parts* page via right-click → *Add 2nd / 3rd source …* (or *Additional sources → Edit …* in the detail pane):
+manufacturer, manufacturer part number (MPN), LCSC number and Mouser number for each source. If only the LCSC number
+is given, manufacturer and MPN are fetched from LCSC when saving. The values are stored as fields in the symbol
+(`Manufacturer 2`, `MPN 2`, `LCSC 2`, `Mouser 2`, and the same with 3), so they are also visible in KiCad. Clearing all
+fields of a source removes it from the symbol; if an LCSC or Mouser number changes, the old price and stock of that
+source are removed until the next *Check prices & stock*.
 
 ### Set up KiCad (`Setup_KiCad.ps1`)
 

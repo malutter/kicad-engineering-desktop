@@ -605,6 +605,25 @@ const I18N_EN = {
   '(Vorlage: {0}).': '(template: {0}).', 'Tipp: „Bibliothek laden“ holt das Datenblatt, „Bibliothek prüfen“ zeigt, ob noch etwas fehlt.': 'Tip: “Load library” fetches the datasheet, “Check library” shows whether anything is still missing.',
   'Im Bauteile-Reiter zeigen': 'Show in Parts tab',
 
+  // ------------------------------------------------------------ weitere Bezugsquellen, Vorschauhöhe, Lagerverlauf
+  '2. Quelle': '2nd source', '3. Quelle': '3rd source', '2. Quelle von {0}': '2nd source of {0}', '3. Quelle von {0}': '3rd source of {0}',
+  '1 weitere Quelle – auf-/zuklappen': '1 more source – expand/collapse', '{0} weitere Quellen – auf-/zuklappen': '{0} more sources – expand/collapse',
+  'Weitere Quellen': 'More sources', 'Bearbeiten …': 'Edit …', 'Keine 2. oder 3. Quelle eingetragen.': 'No 2nd or 3rd source entered.', 'Lager {0}': 'Stock {0}',
+  '{0}: LCSC-Seite öffnen ({1})': '{0}: open LCSC page ({1})', '{0}: Mouser-Seite öffnen ({1})': '{0}: open Mouser page ({1})', '{0}: bei Mouser suchen ({1})': '{0}: search at Mouser ({1})',
+  'Weitere Quellen bearbeiten …': 'Edit more sources …', '2. / 3. Quelle eintragen …': 'Add 2nd / 3rd source …',
+  'Weitere Bezugsquellen': 'Additional sources', '{0} · Hauptquelle: {1}': '{0} · primary source: {1}', 'Herstellernummer (MPN)': 'Manufacturer part number (MPN)',
+  'z. B. C25744': 'e.g. C25744',
+  'Preise und Lager der weiteren Quellen trägt „Preise & Lager prüfen“ ein (LCSC über die LCSC-Nummer, Mouser über die Herstellernummer). Ist nur die LCSC-Nummer bekannt, werden Hersteller und MPN beim Speichern von LCSC geholt.': 'Prices and stock of the additional sources are filled in by “Check prices & stock” (LCSC via the LCSC number, Mouser via the manufacturer part number). If only the LCSC number is known, manufacturer and MPN are fetched from LCSC when saving.',
+  '{0}: Die LCSC-Nummer hat die Form C12345.': '{0}: The LCSC number has the form C12345.',
+  'Die weiteren Quellen konnten nicht gespeichert werden:': 'The additional sources could not be saved:',
+  '{0}: {1} weitere Quelle gespeichert': '{0}: {1} additional source saved', '{0}: {1} weitere Quellen gespeichert': '{0}: {1} additional sources saved', '{0}: keine weiteren Quellen': '{0}: no additional sources',
+  'Höhe ändern (ziehen, Doppelklick = Standard)': 'Change height (drag, double-click = default)',
+  'Datum des Preisberichts': 'Date of price report', 'Lager (Stück)': 'Stock (pcs)', '{0} seit dem Bericht davor': '{0} since the previous report',
+  'festgehalten – erneut klicken zum Lösen': 'pinned – click again to release',
+  'Punkt überfahren: Datum und Lagerbestand · Klick: Wert festhalten': 'Hover a point: date and stock · Click: pin value',
+  '{0} Berichte, {1} bis {2} · Punkt überfahren oder anklicken für Datum und Bestand': '{0} reports, {1} to {2} · hover or click a point for date and stock',
+  'Weitere Quellen Lager': 'Additional sources stock',
+
   // ------------------------------------------------------------ Meldungen aus dem Rust-Teil
   'Verschlüsselung fehlgeschlagen': 'Encryption failed', 'kicad-cli wurde nicht gefunden (KiCad installieren).': 'kicad-cli was not found (install KiCad).',
   'Footprint-Bibliothek nicht gefunden: {0}': 'Footprint library not found: {0}', 'Git wurde nicht gefunden ({0}). Bitte Git für Windows installieren.': 'Git was not found ({0}). Please install Git for Windows.',

@@ -771,6 +771,57 @@ fn set_prop(block: &mut String, key: &str, value: &str) {
     block.insert_str(pos, &prop);
 }
 
+// Feld entfernen (samt Unterausdrücken und der eigenen Zeile). Endet key auf ", ", gilt er als Anfang
+// des Feldnamens (z. B. "Price 2 (EUR, " für jede Preisstaffel). Liefert true, wenn etwas entfernt wurde.
+fn remove_prop(block: &mut String, key: &str) -> bool {
+    let prefix = key.ends_with(", ");
+    let pat = if prefix { format!("(property \"{}", esc(key)) } else { format!("(property \"{}\" \"", esc(key)) };
+    let i = match block.find(&pat) {
+        Some(i) => i,
+        None => return false,
+    };
+    let b = block.as_bytes();
+    let mut depth = 0i32;
+    let mut in_str = false;
+    let mut k = i;
+    let mut end = None;
+    while k < b.len() {
+        let c = b[k];
+        if in_str {
+            if c == b'\\' {
+                k += 1;
+            } else if c == b'"' {
+                in_str = false;
+            }
+        } else if c == b'"' {
+            in_str = true;
+        } else if c == b'(' {
+            depth += 1;
+        } else if c == b')' {
+            depth -= 1;
+            if depth == 0 {
+                end = Some(k + 1);
+                break;
+            }
+        }
+        k += 1;
+    }
+    let Some(mut e) = end else { return false };
+    // ganze Zeile entfernen: Einrückung davor, Zeilenende danach
+    let mut s = i;
+    while s > 0 && (b[s - 1] == b'\t' || b[s - 1] == b' ') {
+        s -= 1;
+    }
+    if e < b.len() && b[e] == b'\r' {
+        e += 1;
+    }
+    if e < b.len() && b[e] == b'\n' {
+        e += 1;
+    }
+    block.replace_range(s..e, "");
+    true
+}
+
 pub fn create_symbol(lib: &Path, library: &str, template: &str, name: &str, props: &[(String, String)]) -> Result<(), String> {
     let name = name.trim();
     if name.is_empty() || name.chars().any(|c| "\":/\\".contains(c)) {
@@ -798,7 +849,7 @@ pub fn create_symbol(lib: &Path, library: &str, template: &str, name: &str, prop
 }
 
 // Felder vorhandener Symbole setzen (z. B. Bauteilstatus); items = (Bibliothek, Symbol), je Datei einmal schreiben
-pub fn set_symbol_props(lib: &Path, items: &[(String, String)], props: &[(String, String)]) -> Result<usize, String> {
+pub fn set_symbol_props(lib: &Path, items: &[(String, String)], props: &[(String, String)], remove: &[String]) -> Result<usize, String> {
     let mut by_lib: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (l, sname) in items {
         by_lib.entry(l.clone()).or_default().push(sname.clone());
@@ -815,6 +866,9 @@ pub fn set_symbol_props(lib: &Path, items: &[(String, String)], props: &[(String
                 continue;
             }
             let mut block = t[*s..=*e].to_string();
+            for k in remove {
+                while remove_prop(&mut block, k) {}
+            }
             for (k, v) in props {
                 set_prop(&mut block, k, v);
             }

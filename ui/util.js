@@ -334,6 +334,32 @@ async function attachSplitter(handle, { host, cssVar, setting, side = 'left', mi
   });
 }
 
+// Höhe eines Rahmens mit einem Griff am unteren Rand ändern (Doppelklick = Standardhöhe aus dem CSS).
+// done(h) bekommt die neue Höhe in Pixeln bzw. 0 für „Standard“.
+function attachHeightGrip(handle, box, done, { min = 90, max = 900 } = {}) {
+  if (!handle || !box) return;
+  handle.title = 'Höhe ändern (ziehen, Doppelklick = Standard)';
+  handle.addEventListener('dblclick', () => { box.style.height = ''; done(0); });
+  handle.addEventListener('mousedown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const y0 = e.clientY, h0 = box.getBoundingClientRect().height;
+    document.body.classList.add('row-resizing');
+    handle.classList.add('on');
+    let hgt = h0;
+    const mv = ev => { hgt = Math.round(Math.min(max, Math.max(min, h0 + ev.clientY - y0))); box.style.height = hgt + 'px'; };
+    const up = () => {
+      document.removeEventListener('mousemove', mv);
+      document.removeEventListener('mouseup', up);
+      document.body.classList.remove('row-resizing');
+      handle.classList.remove('on');
+      if (Math.abs(hgt - h0) >= 1) done(hgt);
+    };
+    document.addEventListener('mousemove', mv);
+    document.addEventListener('mouseup', up);
+  });
+}
+
 // ---------------------------------------------------------------- Zwischenablage
 async function copyText(t) {
   try { await navigator.clipboard.writeText(t); return true; }

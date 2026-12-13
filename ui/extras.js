@@ -35,6 +35,96 @@ function sparkline(points, key, opts = {}) {
     + `<circle cx="${sx(last.t).toFixed(1)}" cy="${sy(last[key]).toFixed(1)}" r="3" fill="currentColor"/></svg>`;
 }
 
+// Lagerverlauf mit Achsen: x = Datum der Preisberichte, y = Stück. Jeder Punkt zeigt beim Überfahren
+// (bzw. angeheftet per Klick) Datum und Lagerbestand. Zeichnet in die Breite des Rahmens und passt sich an.
+function compactNum(v) {
+  const a = Math.abs(v);
+  const f = (x, d) => x.toLocaleString('de-DE', { maximumFractionDigits: d });
+  if (a >= 1e6) return f(v / 1e6, a >= 1e7 ? 0 : 1) + 'M';
+  if (a >= 1e4) return f(v / 1e3, 0) + 'k';
+  return f(v, 0);
+}
+function niceStep(raw) {
+  if (!(raw > 0)) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(raw)));
+  const m = raw / p;
+  return Math.max(1, (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p);
+}
+function stockChart(box, points, key) {
+  const pts = points.filter(p => !isNaN(p[key]) && p[key] >= 0);
+  if (!pts.length) { box.innerHTML = '<div class="muted small">keine Daten</div>'; return; }
+  box.classList.add('stock-chart');
+  const day = t => { const d = new Date(t); return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${String(d.getFullYear()).slice(2)}`; };
+  let pinned = -1, ro = null;
+  const draw = () => {
+    if (!box.isConnected) { if (ro) ro.disconnect(); return; }
+    const W = Math.max(220, Math.floor(box.clientWidth) || 300), H = 160;
+    const L = 50, R = 12, T = 10, B = 40;
+    const pw = W - L - R, ph = H - T - B;
+    let x0 = Math.min(...pts.map(p => p.t)), x1 = Math.max(...pts.map(p => p.t));
+    if (x1 === x0) { x0 -= 43200000; x1 += 43200000; }
+    let y0 = Math.min(...pts.map(p => p[key])), y1 = Math.max(...pts.map(p => p[key]));
+    if (y1 === y0) { const d = Math.max(1, Math.round(y0 * 0.1)); y0 = Math.max(0, y0 - d); y1 += d; }
+    const step = niceStep((y1 - y0) / 4);
+    y0 = Math.floor(y0 / step) * step; y1 = Math.ceil(y1 / step) * step;
+    const sx = t => L + (t - x0) / (x1 - x0) * pw;
+    const sy = v => T + ph - (v - y0) / (y1 - y0) * ph;
+    let g = '';
+    for (let v = y0; v <= y1 + step / 2; v += step) {
+      const y = sy(v).toFixed(1);
+      g += `<line class="sc-grid" x1="${L}" x2="${L + pw}" y1="${y}" y2="${y}"/><text class="sc-lbl" x="${L - 6}" y="${y}" text-anchor="end" dominant-baseline="middle">${compactNum(v)}</text>`;
+    }
+    // Datumsbeschriftung: gleichmäßig über die Zeit, so viele, wie nebeneinander passen
+    const nx = Math.max(2, Math.min(6, Math.floor(pw / 64)));
+    for (let i = 0; i < nx; i++) {
+      const t = x0 + (x1 - x0) * i / (nx - 1), x = sx(t).toFixed(1);
+      const anchor = i === 0 ? 'start' : i === nx - 1 ? 'end' : 'middle';
+      g += `<line class="sc-tick" x1="${x}" x2="${x}" y1="${T + ph}" y2="${T + ph + 4}"/><text class="sc-lbl" x="${x}" y="${T + ph + 15}" text-anchor="${anchor}">${day(t)}</text>`;
+    }
+    g += `<line class="sc-axis" x1="${L}" x2="${L + pw}" y1="${T + ph}" y2="${T + ph}"/><line class="sc-axis" x1="${L}" x2="${L}" y1="${T}" y2="${T + ph}"/>`;
+    g += `<text class="sc-title" x="${L + pw / 2}" y="${H - 4}" text-anchor="middle">Datum des Preisberichts</text>`;
+    g += `<text class="sc-title" transform="translate(11 ${T + ph / 2}) rotate(-90)" text-anchor="middle">Lager (Stück)</text>`;
+    const d = pts.map((p, i) => (i ? 'L' : 'M') + sx(p.t).toFixed(1) + ' ' + sy(p[key]).toFixed(1)).join(' ');
+    const dots = pts.map((p, i) => `<circle class="sc-dot" data-i="${i}" cx="${sx(p.t).toFixed(1)}" cy="${sy(p[key]).toFixed(1)}" r="3.5"/>`).join('');
+    box.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${g}<line class="sc-cross" x1="0" x2="0" y1="${T}" y2="${T + ph}" visibility="hidden"/>`
+      + `<path d="${d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>${dots}`
+      + `<rect class="sc-hit" x="${L - 8}" y="0" width="${pw + 16}" height="${T + ph + 6}" fill="transparent"/></svg><div class="sc-tip" hidden></div>`;
+    const svg = $('svg', box), tip = $('.sc-tip', box), cross = $('.sc-cross', box), hit = $('.sc-hit', box);
+    const show = i => {
+      $$('.sc-dot.on', box).forEach(c => c.classList.remove('on'));
+      if (i < 0) { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); return; }
+      const p = pts[i], x = sx(p.t), y = sy(p[key]);
+      $(`.sc-dot[data-i="${i}"]`, box).classList.add('on');
+      cross.setAttribute('x1', x); cross.setAttribute('x2', x); cross.setAttribute('visibility', 'visible');
+      const prev = i > 0 ? p[key] - pts[i - 1][key] : null;
+      tip.innerHTML = `<div class="muted">${esc(fmtDate(p.t))}</div><b>${nf0.format(p[key])} Stück</b>`
+        + (prev != null ? `<div class="${prev < 0 ? 'down' : prev > 0 ? 'up' : 'muted'}">${prev > 0 ? '+' : ''}${nf0.format(prev)} seit dem Bericht davor</div>` : '')
+        + (pinned === i ? '<div class="muted">festgehalten – erneut klicken zum Lösen</div>' : '');
+      tip.hidden = false;
+      const tw = tip.offsetWidth, th = tip.offsetHeight;
+      tip.style.left = Math.max(0, Math.min(W - tw, x + 12 + tw > W ? x - tw - 12 : x + 12)) + 'px';
+      tip.style.top = Math.max(0, y - th - 8 < 0 ? y + 10 : y - th - 8) + 'px';
+    };
+    const nearest = e => {
+      const r = svg.getBoundingClientRect(), mx = e.clientX - r.left;
+      let best = 0, bd = Infinity;
+      pts.forEach((p, i) => { const dd = Math.abs(sx(p.t) - mx); if (dd < bd) { bd = dd; best = i; } });
+      return best;
+    };
+    hit.addEventListener('mousemove', e => { if (pinned < 0) show(nearest(e)); });
+    hit.addEventListener('mouseleave', () => { if (pinned < 0) show(-1); });
+    hit.addEventListener('click', e => { const i = nearest(e); pinned = pinned === i ? -1 : i; show(i); });
+    if (pinned >= 0 && pinned < pts.length) show(pinned);
+  };
+  draw();
+  box.title = 'Punkt überfahren: Datum und Lagerbestand · Klick: Wert festhalten';
+  if (window.ResizeObserver) {
+    let lw = box.clientWidth;
+    ro = new ResizeObserver(() => { if (Math.abs(box.clientWidth - lw) > 2) { lw = box.clientWidth; draw(); } });
+    ro.observe(box);
+  }
+}
+
 // ================================================================== Preisverlauf aus den gespeicherten Berichten
 const Hist = {
   data: null,
@@ -373,7 +463,7 @@ const ReportColors = {
     if (!t) return null;
     const ths = [...t.querySelectorAll('thead th')].map(x => x.textContent.trim());
     const ix = re => ths.findIndex(x => re.test(x));
-    const iL = ix(/^LCSC Lager/i), iM = ix(/^Mouser Lager/i), iO = ix(/^Eigenes Lager/i), iC = ix(/^LCSC$/i), iB = ix(/^Bibliothek$/), iS = ix(/^Symbol$/);
+    const iL = ix(/^LCSC Lager/i), iM = ix(/^Mouser Lager/i), iA = ix(/^Weitere Quellen Lager/i), iO = ix(/^Eigenes Lager/i), iC = ix(/^LCSC$/i), iB = ix(/^Bibliothek$/), iS = ix(/^Symbol$/);
     if (iL < 0 && iM < 0) return null;
     let dirty = false, low = 0;
     const toggle = (el, cls, on) => { if (el && el.classList.contains(cls) !== on) { el.classList.toggle(cls, on); dirty = true; } };
@@ -391,7 +481,7 @@ const ReportColors = {
       }
       if (iL >= 0) toggle(td[iL], 'lowc', l >= 0 && l < min);
       if (iM >= 0) toggle(td[iM], 'lowc', m >= 0 && m < min);
-      const isLow = stockLow([l, m], own, min);
+      const isLow = stockLow([l, m, num(iA)], own, min);
       if (isLow) low++;
       toggle(tr, 'low', isLow);
     });

@@ -534,8 +534,8 @@ async fn create_symbol(lib: String, library: String, template: String, name: Str
 }
 
 #[tauri::command]
-async fn set_symbol_props(lib: String, items: Vec<(String, String)>, props: Vec<(String, String)>) -> Result<usize, String> {
-    extra::set_symbol_props(Path::new(&lib), &items, &props)
+async fn set_symbol_props(lib: String, items: Vec<(String, String)>, props: Vec<(String, String)>, remove: Option<Vec<String>>) -> Result<usize, String> {
+    extra::set_symbol_props(Path::new(&lib), &items, &props, &remove.unwrap_or_default())
 }
 
 #[tauri::command]
