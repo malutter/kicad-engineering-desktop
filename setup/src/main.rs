@@ -3,7 +3,11 @@
 // siehe build_setup.cmd).
 //   ohne Argumente           Installation (Fenster)
 //   --uninstall              Deinstallation (Fenster); so ruft Windows die uninstall.exe im Programmordner auf
-//   --do-install / --do-uninstall   ohne Fenster, für den Teil mit Administratorrechten (Installation für alle Benutzer)
+//   --do-install / --do-uninstall / --do-update   ohne Fenster, für den Teil mit Administratorrechten (alle Benutzer)
+//   --update --dir <Ordner> [--pid <PID>] [--lang de|en]
+//                            stilles Update aus dem laufenden Programm: ohne Fenster warten, bis das Programm beendet
+//                            ist, im selben Ordner aktualisieren (Einstellungen, Lager, Bibliothek bleiben) und das
+//                            Programm wieder starten
 //
 // Nur für mich:      %LOCALAPPDATA%\Programs\KiCadEngineeringDesktop, Startmenü/Desktop des Benutzers, HKCU
 // Für alle Benutzer: %ProgramFiles%\KiCadEngineeringDesktop, gemeinsames Startmenü/Desktop, HKLM (Administratorrechte)
@@ -188,6 +192,32 @@ fn shortcuts(all: bool, exe: Option<&Path>, desktop: bool, startmenu: bool) -> R
     powershell(&script).map(|_| ())
 }
 
+// Vorhandene Verknüpfungen auf das Programm (Desktop, Startmenü, an die Taskleiste angeheftet) neu speichern,
+// damit Windows das Symbol der neuen .exe übernimmt; legt keine neuen Verknüpfungen an.
+fn refresh_shortcuts(exe: &Path) {
+    let script = format!(
+        "$t={t}; $w=New-Object -ComObject WScript.Shell; \
+         $dirs=@(); foreach ($k in 'Desktop','CommonDesktopDirectory','Programs','CommonPrograms','StartMenu','CommonStartMenu') {{ $d=[Environment]::GetFolderPath($k); if ($d) {{ $dirs+=$d }} }}; \
+         $dirs+=(Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar'); \
+         $dirs+=(Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\StartMenu'); \
+         foreach ($d in $dirs) {{ if (-not (Test-Path -LiteralPath $d)) {{ continue }}; \
+           foreach ($f in Get-ChildItem -LiteralPath $d -Filter *.lnk -Recurse -Depth 1 -ErrorAction SilentlyContinue) {{ \
+             try {{ $l=$w.CreateShortcut($f.FullName); if ($l.TargetPath -and ($l.TargetPath -ieq $t)) {{ $l.IconLocation=$t+',0'; $l.Save(); (Get-Item -LiteralPath $f.FullName).LastWriteTime=Get-Date }} }} catch {{}} }} }}",
+        t = ps_quote(&s(exe)),
+    );
+    let _ = powershell(&script);
+}
+
+// Symbol-Cache von Windows auffrischen, damit Explorer, Startmenü und Taskleiste das neue Programmsymbol zeigen
+fn refresh_icons() {
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHChangeNotify(event: i32, flags: u32, a: *const std::ffi::c_void, b: *const std::ffi::c_void);
+    }
+    let _ = hidden("ie4uinit.exe").arg("-show").output();
+    unsafe { SHChangeNotify(0x0800_0000, 0, std::ptr::null(), std::ptr::null()) }; // SHCNE_ASSOCCHANGED
+}
+
 // ------------------------------------------------------------------ Registry (Eintrag unter „Apps“)
 fn reg_set(key: &str, name: &str, kind: &str, val: &str) -> Result<(), String> {
     let o = hidden("reg.exe")
@@ -242,8 +272,105 @@ fn do_install(dir: &Path, all: bool, desktop: bool, startmenu: bool) -> Result<(
         fs::copy(&me, &un).map_err(|e| format!("{} {}: {}", tr("Datei kann nicht geschrieben werden:", "Cannot write file:"), un.display(), e))?;
     }
     shortcuts(all, Some(&exe), desktop, startmenu)?;
+    refresh_shortcuts(&exe);
     register(dir, all)?;
+    refresh_icons();
     Ok(())
+}
+
+// Update im selben Ordner: nur Programmdateien ersetzen, vorhandene Verknüpfungen behalten (nur Symbol auffrischen).
+// Arbeits- und Benutzerdaten (scripts, webview, temp, versions, %APPDATA%) bleiben unberührt.
+fn do_update(dir: &Path, all: bool) -> Result<(), String> {
+    let exe = dir.join(EXE_NAME);
+    // die alte .exe kann noch kurz gesperrt sein (Prozess gerade beendet): mehrere Versuche
+    let mut last = String::new();
+    let mut ok = false;
+    for _ in 0..20 {
+        match fs::write(&exe, APP_EXE) {
+            Ok(()) => {
+                ok = true;
+                break;
+            }
+            Err(e) => last = e.to_string(),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    if !ok {
+        return Err(format!("{} {}: {}", tr("Datei kann nicht geschrieben werden:", "Cannot write file:"), exe.display(), last));
+    }
+    let rd = dir.join("README.md");
+    fs::write(&rd, README).map_err(|e| format!("{} {}: {}", tr("Datei kann nicht geschrieben werden:", "Cannot write file:"), rd.display(), e))?;
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let un = dir.join(UNINSTALL_NAME);
+    if !same_path(&me, &un) {
+        let _ = fs::copy(&me, &un);
+    }
+    refresh_shortcuts(&exe);
+    register(dir, all)?;
+    refresh_icons();
+    Ok(())
+}
+
+// Meldung ohne Setup-Fenster (stilles Update)
+fn message_box(text: &str, error: bool) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn MessageBoxW(h: *mut std::ffi::c_void, text: *const u16, caption: *const u16, kind: u32) -> i32;
+    }
+    let w = |x: &str| x.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (t, c) = (w(text), w(DISPLAY_NAME));
+    unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), if error { 0x10 } else { 0x40 } | 0x0001_0000) }; // MB_ICONERROR/INFO, MB_SETFOREGROUND
+}
+
+// Stilles Update aus dem laufenden Programm (Argument --update): kein Setup-Fenster. Wartet, bis das Programm
+// beendet ist, aktualisiert es im selben Ordner und startet es wieder. Nur bei einem Fehler erscheint eine Meldung.
+fn silent_update(args: &[String]) -> i32 {
+    let arg = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
+    GERMAN.store(arg("--lang").map(|l| l == "de").unwrap_or(false), Ordering::Relaxed);
+    let _ = std::env::set_current_dir(std::env::temp_dir());
+    let me = std::env::current_exe().unwrap_or_default();
+    // Zielordner: vom Programm übergeben, sonst die vorhandene Installation
+    let mut dir = arg("--dir").map(PathBuf::from).filter(|d| d.join(EXE_NAME).is_file());
+    if dir.is_none() {
+        dir = existing().map(|e| PathBuf::from(e.dir));
+    }
+    let Some(dir) = dir else {
+        message_box(&tr("Das Update konnte nicht installiert werden: Es wurde keine Installation von KiCad Engineering Desktop gefunden.", "The update could not be installed: no installation of KiCad Engineering Desktop was found."), true);
+        return 1;
+    };
+    // warten, bis das Programm beendet ist (es schließt sich nach dem Start des Updates selbst), notfalls beenden
+    for _ in 0..60 {
+        if !app_running() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    if app_running() {
+        let _ = hidden("taskkill.exe").args(["/F", "/T", "/IM", EXE_NAME]).output();
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+    }
+    let all = is_all_users_dir(&dir);
+    let r = if all && !is_admin() { run_elevated(&["--do-update".into(), s(&dir), "1".into()]) } else { do_update(&dir, all) };
+    if r.is_ok() {
+        refresh_icons();
+    }
+    let exe = dir.join(EXE_NAME);
+    let code = match &r {
+        Ok(()) => 0,
+        Err(e) => {
+            message_box(&format!("{}\n\n{}", tr("Das Update konnte nicht installiert werden:", "The update could not be installed:"), e), true);
+            1
+        }
+    };
+    // (neue oder bisherige) Version wieder starten, als normaler Benutzer
+    if exe.is_file() {
+        let _ = Command::new("explorer.exe").arg(&exe).spawn();
+    }
+    // heruntergeladenes Setup aus dem Temp-Ordner entfernen
+    if me.parent().map(|p| same_path(p, &std::env::temp_dir()) || s(p).to_lowercase().ends_with("\\temp")).unwrap_or(false) {
+        delete_later(&[me]);
+    }
+    code
 }
 
 // Programmordner löschen; uninstall.exe läuft aus dem Temp-Ordner (siehe main), der Ordner ist also frei
@@ -415,6 +542,7 @@ async fn install(dir: String, all: bool, desktop: bool, startmenu: bool, launch:
     if all && !is_admin() {
         let b = |x: bool| if x { "1".to_string() } else { "0".to_string() };
         run_elevated(&["--do-install".into(), s(&dir), "1".into(), b(desktop), b(startmenu)])?;
+        refresh_icons(); // Symbol-Cache auch für diesen (nicht erhöhten) Benutzer
     } else {
         do_install(&dir, all, desktop, startmenu)?;
     }
@@ -563,6 +691,7 @@ fn headless(args: &[String]) -> Option<i32> {
             do_install(Path::new(&args[2]), arg_flag(&args[3]), arg_flag(&args[4]), arg_flag(&args[5]))
         }
         Some("--do-uninstall") if args.len() >= 4 => do_uninstall(Path::new(&args[2]), arg_flag(&args[3])),
+        Some("--do-update") if args.len() >= 4 => do_update(Path::new(&args[2]), arg_flag(&args[3])),
         _ => return None,
     };
     Some(match r {
@@ -580,6 +709,9 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if let Some(code) = headless(&args) {
         std::process::exit(code);
+    }
+    if args.iter().any(|a| a == "--update") {
+        std::process::exit(silent_update(&args));
     }
     let me = std::env::current_exe().unwrap_or_default();
     // Arbeitsordner nie im Programmordner (sonst lässt er sich beim Deinstallieren nicht löschen)

@@ -40,7 +40,7 @@ const App = {
       if (e.key === 'F5') { e.preventDefault(); this.refreshCurrent(); }
       if (e.ctrlKey && /^[1-7]$/.test(e.key)) { e.preventDefault(); const pg = MODE_PAGES[this.mode][+e.key - 1]; if (pg) this.go(pg); }
       if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); this.setMode(this.mode === 'lib' ? 'eng' : 'lib'); }
-      if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); closeMenus(); Palette.open(); }
+      if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); closeMenus(); Palette.open(); }
     });
     // Links: Webadressen extern öffnen, Anker in der Dokumentation anspringen
     document.addEventListener('click', e => {

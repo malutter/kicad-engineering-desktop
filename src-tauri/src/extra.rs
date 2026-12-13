@@ -655,7 +655,9 @@ $a = @($r.assets | Where-Object { $_.name -like '*Setup*.exe' })[0]
     })
 }
 
-pub fn install_release(url: &str, name: &str, repo: &str) -> Result<(), String> {
+// Setup des Releases laden und als stilles Update starten (--update): es wartet, bis dieses Programm beendet
+// ist, ersetzt die Programmdateien im Installationsordner und startet das Programm wieder – ohne Setup-Fenster.
+pub fn install_release(url: &str, name: &str, repo: &str, lang: &str) -> Result<(), String> {
     let (owner, rname) = parse_repo(repo)?;
     let prefix = format!("https://github.com/{}/{}/releases/download/", owner, rname).to_lowercase();
     if !url.to_lowercase().starts_with(&prefix)
@@ -676,7 +678,16 @@ $ProgressPreference = 'SilentlyContinue'
 Invoke-WebRequest -Uri $env:KED_URL -OutFile $env:KED_FILE -UserAgent 'KiCadEngineeringDesktop' -UseBasicParsing -TimeoutSec 300
 "#;
     env::run_ps_capture(script, &[("KED_URL", url.to_string()), ("KED_FILE", file.to_string_lossy().to_string())])?;
-    std::process::Command::new(&file).spawn().map(|_| ()).map_err(|e| e.to_string())
+    let mut c = std::process::Command::new(&file);
+    c.arg("--update")
+        .arg("--dir")
+        .arg(env::install_dir())
+        .arg("--pid")
+        .arg(std::process::id().to_string())
+        .arg("--lang")
+        .arg(if lang == "de" { "de" } else { "en" })
+        .current_dir(&dir);
+    c.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 // ================================================================== LCSC
@@ -743,6 +754,10 @@ fn esc(s: &str) -> String {
 }
 
 pub(crate) fn set_prop(block: &mut String, key: &str, value: &str) {
+    if key == PART_STATUS {
+        set_status_prop(block, value);
+        return;
+    }
     let pat = format!("(property \"{}\" \"", esc(key));
     if let Some(i) = block.find(&pat) {
         let st = i + pat.len();
@@ -768,6 +783,122 @@ pub(crate) fn set_prop(block: &mut String, key: &str, value: &str) {
         esc(value)
     );
     let pos = block.find("\n\t\t(symbol \"").map(|i| i + 1).or_else(|| block.rfind("\n\t)").map(|i| i + 1)).unwrap_or(block.len());
+    block.insert_str(pos, &prop);
+}
+
+// ------------------------------------------------------------------ sichtbares Feld „Part Status“
+// Wirksamer Bauteilstatus auf Englisch (Mass Production, NRND, EOL, Blocked, Unknown), im Schaltplan sichtbar und
+// farbig: grün, gelb, rot, dunkelrot, grau. Neu angelegt wird es unter dem Feld „Value“; eine von Hand verschobene
+// Position (at …) und die Ausrichtung bleiben beim Aktualisieren erhalten.
+pub(crate) const PART_STATUS: &str = "Part Status";
+
+fn status_color(v: &str) -> &'static str {
+    match v {
+        "Mass Production" => "0 150 70 1",
+        "NRND" => "214 140 0 1",
+        "EOL" => "214 40 40 1",
+        "Blocked" => "150 0 30 1",
+        _ => "128 128 128 1",
+    }
+}
+
+// Bereich [Start, Ende) des Ausdrucks, der bei i mit „(“ beginnt
+fn sexpr_end(b: &[u8], i: usize) -> Option<usize> {
+    let mut depth = 0i32;
+    let mut in_str = false;
+    let mut k = i;
+    while k < b.len() {
+        let c = b[k];
+        if in_str {
+            if c == b'\\' {
+                k += 1;
+            } else if c == b'"' {
+                in_str = false;
+            }
+        } else if c == b'"' {
+            in_str = true;
+        } else if c == b'(' {
+            depth += 1;
+        } else if c == b')' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(k + 1);
+            }
+        }
+        k += 1;
+    }
+    None
+}
+
+// Text eines Feldes (ganzer Ausdruck) oder None
+fn prop_expr(block: &str, key: &str) -> Option<(usize, usize)> {
+    let i = block.find(&format!("(property \"{}\" \"", esc(key)))?;
+    let e = sexpr_end(block.as_bytes(), i)?;
+    Some((i, e))
+}
+
+// (at x y r) und (justify …) aus einem Feldausdruck
+fn at_of(expr: &str) -> Option<(f64, f64)> {
+    let i = expr.find("(at ")?;
+    let e = expr[i..].find(')')? + i;
+    let v: Vec<f64> = expr[i + 4..e].split_whitespace().filter_map(|x| x.parse().ok()).collect();
+    if v.len() >= 2 {
+        Some((v[0], v[1]))
+    } else {
+        None
+    }
+}
+fn justify_of(expr: &str) -> Option<String> {
+    let i = expr.find("(justify ")?;
+    let e = expr[i..].find(')')? + i;
+    Some(expr[i..=e].to_string())
+}
+
+fn set_status_prop(block: &mut String, value: &str) {
+    let fmt = |x: f64| {
+        let s = format!("{:.4}", x);
+        let s = s.trim_end_matches('0').trim_end_matches('.').to_string();
+        if s == "-0" { "0".to_string() } else { s }
+    };
+    // Position: vorhandenes Feld behalten, sonst 2,54 mm unter „Value“ (in Symbolkoordinaten zeigt y nach oben)
+    let (mut x, mut y, mut just) = (0.0, -5.08, None::<String>);
+    let mut at_pos: Option<usize> = None;
+    if let Some((i, e)) = prop_expr(block, PART_STATUS) {
+        let old = block[i..e].to_string();
+        if let Some((ox, oy)) = at_of(&old) {
+            x = ox;
+            y = oy;
+        }
+        just = justify_of(&old);
+        while remove_prop(block, PART_STATUS) {}
+        // Einfügestelle: Anfang der Zeile, an der das alte Feld stand
+        let line_start = block[..i.min(block.len())].rfind('\n').map(|k| k + 1).unwrap_or(0);
+        at_pos = Some(line_start.min(block.len()));
+    } else if let Some((i, e)) = prop_expr(block, "Value") {
+        let v = &block[i..e];
+        if let Some((vx, vy)) = at_of(v) {
+            x = vx;
+            y = vy - 2.54;
+        }
+        just = justify_of(v);
+    }
+    let effects = match &just {
+        Some(j) => format!("\t\t\t\t{}\n", j),
+        None => String::new(),
+    };
+    let prop = format!(
+        "\t\t(property \"{}\" \"{}\"\n\t\t\t(at {} {} 0)\n\t\t\t(effects\n\t\t\t\t(font\n\t\t\t\t\t(size 1.27 1.27)\n\t\t\t\t\t(color {})\n\t\t\t\t)\n{}\t\t\t)\n\t\t)\n",
+        PART_STATUS,
+        esc(value),
+        fmt(x),
+        fmt(y),
+        status_color(value),
+        effects
+    );
+    let pos = at_pos
+        .or_else(|| block.find("\n\t\t(symbol \"").map(|i| i + 1))
+        .or_else(|| block.rfind("\n\t)").map(|i| i + 1))
+        .unwrap_or(block.len());
     block.insert_str(pos, &prop);
 }
 

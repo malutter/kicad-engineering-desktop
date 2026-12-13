@@ -235,7 +235,7 @@ function searchAlternatives(p, where) {
   else openPath('https://www.lcsc.com/search?q=' + q);
 }
 
-// ================================================================== Schnellsuche (Strg+K)
+// ================================================================== Schnellsuche (Strg+F)
 const Palette = {
   open() {
     if ($('.palette')) return;
@@ -395,7 +395,7 @@ const SettingsPage = {
       srow('Auf GitHub:', upd),
       srow('Updates:', chk('beim Start auf GitHub nach einer neueren Version suchen', auto, v => Settings.set('TauriUpdateCheck', v ? '1' : '0'))),
       btnRow = srow('', [checkBtn, updBtn]),
-      h('<div class="hint-text upd-hint">„Nach Updates suchen“ fragt das neueste Release auf GitHub ab. Ist eine neuere Version da, lädt „Update installieren …“ das Setup und startet es; es schließt das Programm, aktualisiert es im selben Ordner und startet es danach wieder.</div>'),
+      h('<div class="hint-text upd-hint">„Nach Updates suchen“ fragt das neueste Release auf GitHub ab. Ist eine neuere Version da, fragt „Update installieren …“ einmal nach; nach dem Bestätigen schließt sich das Programm, wird ohne weitere Fenster im selben Ordner aktualisiert und startet danach wieder. Bibliothek, Einstellungen und Lager bleiben erhalten.</div>'),
     ]);
     verCard.classList.add('folders');
     btnRow.classList.add('upd-row');
@@ -528,15 +528,34 @@ async function restartApp() {
   try { await invoke('restart_app'); } catch (e) { msg.warn('Die neue Version konnte nicht gestartet werden:\n' + e); }
 }
 
-// Update: Setup des neuesten Releases von GitHub laden und starten; das Setup schließt das Programm,
-// aktualisiert im selben Ordner und startet die neue Version, wenn es geschlossen wird
-async function installUpdate(r) {
+// Update: ein einziges Fenster zum Bestätigen oder Abbrechen. Danach wird das Setup des neuesten Releases von
+// GitHub geladen und still gestartet (ohne Setup-Fenster); das Programm schließt sich, das Setup ersetzt die
+// Programmdateien im selben Ordner und startet das Programm wieder. Bibliothek, Einstellungen, Lager und Berichte
+// bleiben unverändert.
+async function installUpdate(r, confirmed) {
   if (Tools.running) { msg.info('Es läuft gerade: ' + Tools.runTitle + '. Bitte warten, bis es fertig ist.'); return; }
   if (!r.asset) { openPath(r.url); return; }
-  if (!await msg.ask(`Version ${r.remote_version} installieren?\n\nDas Setup wird von GitHub geladen und gestartet. Es schließt das Programm und aktualisiert es im selben Ordner.`, { yes: 'Installieren' })) return;
-  status('Setup wird geladen …');
-  try { await invoke('install_release', { url: r.asset, name: r.name, repo: await Updates.repo() }); status('Setup gestartet'); }
-  catch (e) { msg.warn('Das Setup konnte nicht geladen werden:\n' + e); }
+  if (!confirmed && !await confirmUpdate(r)) return;
+  const busyEl = h(`<div class="backdrop"><div class="dialog upd-busy" role="dialog"><div class="d-body"><div class="d-icon info">${icon('refresh')}</div>
+    <div><div class="d-title">Update wird geladen …</div><div class="d-text">Das Update wird geladen. Danach schließt sich das Programm, wird aktualisiert und startet von selbst wieder.</div></div></div></div></div>`);
+  $('#modalLayer').appendChild(busyEl);
+  status('Update wird geladen …');
+  try {
+    await invoke('install_release', { url: r.asset, name: r.name, repo: await Updates.repo(), lang: I18N.lang });
+  } catch (e) {
+    busyEl.remove();
+    msg.warn('Das Update konnte nicht geladen werden:\n' + e);
+    return;
+  }
+  status('Update wird installiert …');
+  setTimeout(() => invoke('quit_app'), 400);
+}
+function confirmUpdate(r) {
+  return dialog({
+    kind: 'question', title: 'Update installieren?', wide: true,
+    html: `<div>Neue Version auf GitHub: <b>${esc(r.remote_version)}</b></div><div>Installierte Version: <b>${esc(App.version)}</b></div><div class="muted" style="margin-top:8px">Das Programm wird geschlossen, aktualisiert und danach automatisch wieder geöffnet. Bibliothek, Einstellungen, Lager und Berichte bleiben erhalten.</div>`,
+    buttons: [{ label: 'Installieren', value: true, primary: true }, { label: 'Abbrechen', value: false }],
+  });
 }
 
 // Programm schließen, build.cmd in einem eigenen Fenster bauen lassen und die neue Version starten
@@ -667,12 +686,7 @@ const Updates = {
     try {
       const r = await this.info(manual);
       if (r.newer) {
-        const go = await dialog({
-          kind: 'info', title: 'Neue Version verfügbar', wide: true,
-          html: `Auf GitHub liegt Version <b>${esc(r.remote_version)}</b> (diese: ${esc(App.version)}).<div class="muted" style="margin-top:8px">„Update installieren“ lädt das Setup und startet es; es aktualisiert das Programm im selben Ordner. Auch später möglich unter Einstellungen → Version.</div>`,
-          buttons: [{ label: 'Update installieren …', value: 'go', primary: true }, { label: 'Später', value: 'later' }],
-        });
-        if (go === 'go') installUpdate(r);
+        if (await confirmUpdate(r)) installUpdate(r, true);
       } else if (manual) {
         msg.info(`Kein Update: Version ${App.version} ist aktuell.`);
       }
@@ -721,7 +735,7 @@ function evaluateCheck(j, opts) {
   let st = Array.isArray(j.status) ? j.status.map(x => ({ ref: x.ref, status: lcNorm(x.status) })) : null;
   if (!st) {
     st = [];
-    (j.bom || []).forEach(b => { const p = byL[b.lcsc]; const s = p && lcNorm(prop(p, 'Lifecycle')); if (s && s !== 'Mass Production') String(b.ref).split(/,\s*/).forEach(r => st.push({ ref: r, status: s })); });
+    (j.bom || []).forEach(b => { const p = byL[b.lcsc]; const s = p && lcOf(p); if (s && s !== 'Mass Production') String(b.ref).split(/,\s*/).forEach(r => st.push({ ref: r, status: s })); });
   }
   st = st.filter(x => x.status && x.status !== 'Mass Production');
   if (st.length) {

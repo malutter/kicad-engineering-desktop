@@ -339,3 +339,52 @@ if ($env:KED_MPN -and $env:KED_KEY) {
         &[("KED_LCSC", lc), ("KED_MPN", mpn.trim().to_string()), ("KED_MAN", manufacturer.trim().to_string()), ("KED_KEY", key)],
     )
 }
+
+// Mouser-Nummer (oder Herstellernummer) bei Mouser nachschlagen, für den Mouser-Knopf im Editor.
+// Rückgabe JSON: { number, maker, model, description, datasheet, status, raw, stock }
+pub fn mouser_lookup(number: &str) -> Result<String, String> {
+    let key = env::get_secret("MouserApiKey").unwrap_or_default();
+    if key.trim().is_empty() {
+        return Err("Kein Mouser-API-Key hinterlegt (Werkzeuge → Preise & Lager prüfen → API-Key …).".into());
+    }
+    let nr = number.trim();
+    if nr.is_empty() {
+        return Err("Bitte zuerst eine Mouser-Nummer eintragen.".into());
+    }
+    let script = r#"
+$ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+function ConvertTo-Lifecycle([string]$s) {
+    $t = $s.Trim().ToLowerInvariant()
+    if (-not $t) { return "" }
+    if ($t -match 'not recommended|nrnd|nicht empfohlen') { return "NRND" }
+    if ($t -match 'obsolete|end of life|^eol|last time buy|discontinu|abgekuendigt|eingestellt') { return "EOL" }
+    if ($t -match 'new product|new at mouser|active|mass production|production|aktiv') { return "Mass Production" }
+    return ""
+}
+try {
+    $body = @{ SearchByPartRequest = @{ mouserPartNumber = $env:KED_NR; partSearchOptions = "Exact" } } | ConvertTo-Json -Depth 4
+    $url = "https://api.mouser.com/api/v1/search/partnumber?apiKey=" + [Uri]::EscapeDataString($env:KED_KEY)
+    $res = Invoke-RestMethod -Method Post -Uri $url -Body ([Text.Encoding]::UTF8.GetBytes($body)) -ContentType "application/json; charset=utf-8" -Headers @{ Accept = "application/json" } -TimeoutSec 40
+    if ($res.Errors -and @($res.Errors).Count -gt 0) { throw ("Mouser: " + ((@($res.Errors) | ForEach-Object { $_.Message }) -join '; ')) }
+    $norm = { param($s) ([string]$s -replace '[\s-]', '').ToUpperInvariant() }
+    $parts = @($res.SearchResults.Parts)
+    if (-not $parts.Count) { throw ("Mouser kennt die Nummer " + $env:KED_NR + " nicht.") }
+    $best = @($parts | Where-Object { (& $norm $_.MouserPartNumber) -eq (& $norm $env:KED_NR) })[0]
+    if (-not $best) { $best = @($parts | Where-Object { (& $norm $_.ManufacturerPartNumber) -eq (& $norm $env:KED_NR) })[0] }
+    if (-not $best) { $best = $parts[0] }
+    $s = [string]$best.AvailabilityInStock
+    $d = ($s -replace '[^\d]', '')
+    $st = if ([string]$best.IsDiscontinued -eq "true") { "EOL" } else { $lc = ConvertTo-Lifecycle ([string]$best.LifecycleStatus); if ($lc) { $lc } else { "Mass Production" } }
+    $out = [ordered]@{
+        number = [string]$best.MouserPartNumber; maker = [string]$best.Manufacturer; model = [string]$best.ManufacturerPartNumber
+        description = [string]$best.Description; datasheet = [string]$best.DataSheetUrl; status = $st
+        raw = (@([string]$best.LifecycleStatus, $(if ([string]$best.IsDiscontinued -eq 'true') { 'discontinued' })) | Where-Object { $_ }) -join ', '
+        stock = $(if ($d) { [int64]$d } else { 0 })
+    }
+    [Console]::Out.Write(($out | ConvertTo-Json -Compress))
+} catch { [Console]::Error.Write(([string]$_.Exception.Message).Replace($env:KED_KEY, '***')); exit 1 }
+"#;
+    env::run_ps_capture(script, &[("KED_NR", nr.to_string()), ("KED_KEY", key)])
+}

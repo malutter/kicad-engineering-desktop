@@ -59,14 +59,93 @@ function partSearch(p) {
     prop(p, 'Package'), partDesc(p), prop(p, 'ki_keywords'), prop(p, 'Footprint'),
     ...ALT_N.flatMap(n => ALT_KEYS.map(k => prop(p, k + ' ' + n)))].join(' ').toLowerCase();
 }
-// Fiducials und Testpunkte sind keine Bauteile zum Bestücken: nicht in Stücklisten, Bauteiltabelle und Lager,
+// Fiducials, Testpunkte und Programmierports (AVR ISP, ARM SWD) sind keine Bauteile zum Bestücken: nicht in Stücklisten, Bauteiltabelle und Lager,
 // nur in den Bestückungsdaten (Position und Winkel). Ihr Status ist immer Mass Production.
 function isNonPart(p) {
   const ref = prop(p, 'Reference').replace(/[\d?*]+$/, '').toUpperCase();
   if (ref === 'FID' || ref === 'TP') return true;
-  return /fiducial|test[ _-]?point|testpunkt|passermarke/i.test([p.symbol, prop(p, 'Value'), prop(p, 'Footprint')].join(' '));
+  return /fiducial|test[ _-]?point|testpunkt|passermarke|^prog_|[ :_]prog_|avr[ _-]?isp|arm[ _-]?swd|\bswd\b|\bisp\b|programmierport|programming[ _-]?port/i.test([p.symbol, prop(p, 'Value'), prop(p, 'Footprint')].join(' '));
 }
-function lcOf(p) { return (p._np != null ? p._np : isNonPart(p)) ? 'Mass Production' : lcNorm(prop(p, 'Lifecycle')); }
+// Status je Quelle: Hauptquelle im Feld „Lifecycle“ (von Hand gesetzt, wenn „Lifecycle Source“ mit „Benutzer“ beginnt),
+// 2./3. Quelle in „Lifecycle 2“ / „Lifecycle 3“ (aus „Preise & Lager prüfen“ bzw. der Abfrage). Der zuletzt aus dem
+// Internet ermittelte Status der Hauptquelle steht zusätzlich in „Lifecycle Auto“ (für „Zurück auf automatisch“).
+function lcUser(p) { return prop(p, 'Lifecycle Source').startsWith('Benutzer'); }
+function lcMain(p) { return (p._np != null ? p._np : isNonPart(p)) ? 'Mass Production' : lcNorm(prop(p, 'Lifecycle')); }
+// wirksamer Status: von Hand gesetzt gilt immer; sonst der beste Status aus Hauptquelle und weiteren Quellen.
+// n = Quelle, für die der Status gilt (1 = Hauptquelle, 2/3 = weitere Quelle)
+function lcInfo(p) {
+  if (p._np != null ? p._np : isNonPart(p)) return { st: 'Mass Production', n: 1, src: '', fixed: true };
+  const main = { st: lcNorm(prop(p, 'Lifecycle')), n: 1, src: prop(p, 'Lifecycle Source') };
+  if (lcUser(p)) return main;
+  let best = main;
+  for (const n of ALT_N) {
+    if (!ALT_KEYS.some(k => prop(p, k + ' ' + n))) continue;
+    const st = lcNorm(prop(p, 'Lifecycle ' + n));
+    if (st && (!best.st || LIFECYCLE[st].rank < LIFECYCLE[best.st].rank)) best = { st, n, src: prop(p, `Lifecycle ${n} Source`) };
+  }
+  return best;
+}
+function lcOf(p) { return lcInfo(p).st; }
+// Herkunft des wirksamen Status (für Tooltips und Details)
+function lcSrc(p) {
+  const i = lcInfo(p);
+  return i.n > 1 ? `${altLabel(i.n)}${i.src ? ' – ' + i.src : ''}` : i.src;
+}
+// Bauteil, für das ein von einer weiteren Quelle übernommener Status gilt
+function lcAltPart(p, n) {
+  const a = altSources(p).find(x => x.n === n);
+  return a ? [a.man, a.mpn].filter(Boolean).join(' ') || a.lcsc || a.mouser : '';
+}
+// Zeile „Status gilt für“ in den Details, wenn der Status von einer weiteren Quelle übernommen wurde
+function lcStatusFor(p) {
+  const i = lcInfo(p);
+  if (i.n < 2) return '';
+  const main = lcNorm(prop(p, 'Lifecycle'));
+  return `<div class="k">Status gilt für</div><div class="v selectable"><b>${esc(altLabel(i.n))}: ${esc(lcAltPart(p, i.n))}</b><div class="muted small">Hauptquelle ${esc([prop(p, 'Manufacturer'), prop(p, 'MPN')].filter(Boolean).join(' ') || prop(p, 'LCSC'))}: ${esc(main ? LIFECYCLE[main].label : 'unbekannt')}</div></div>`;
+}
+// Felder zum Setzen des Status von Hand (st) bzw. zurück auf automatisch (st = ''). Beim Setzen von Hand bleibt der
+// zuletzt automatisch ermittelte Status in „Lifecycle Auto“ erhalten; „automatisch“ stellt ihn wieder her.
+// Liefert null, wenn für „automatisch“ kein bekannter Status vorliegt (dann muss abgefragt werden).
+function lcProps(p, st) {
+  if (st) {
+    const props = [];
+    if (!lcUser(p) && prop(p, 'Lifecycle')) props.push(['Lifecycle Auto', prop(p, 'Lifecycle')], ['Lifecycle Auto Source', prop(p, 'Lifecycle Source')]);
+    props.push(['Lifecycle', st], ['Lifecycle Source', `Benutzer (${today()})`]);
+    return props;
+  }
+  if (!lcUser(p)) return [];
+  const auto = lcNorm(prop(p, 'Lifecycle Auto'));
+  return auto ? [['Lifecycle', auto], ['Lifecycle Source', prop(p, 'Lifecycle Auto Source')]] : null;
+}
+// englischer Wert des sichtbaren Symbolfeldes „Part Status“
+const PART_STATUS_EN = { 'Mass Production': 'Mass Production', NRND: 'NRND', EOL: 'EOL', Gesperrt: 'Blocked', '': 'Unknown' };
+function partStatusValue(p) { return PART_STATUS_EN[lcOf(p) || ''] || 'Unknown'; }
+// Feld „Part Status“ in allen Symbolen auf den wirksamen Status bringen (nur geänderte werden geschrieben)
+const PartStatusField = {
+  busy: false,
+  async sync(parts) {
+    if (this.busy || !App.lib || (typeof Tools !== 'undefined' && Tools.running)) return;
+    const groups = new Map();
+    parts.forEach(p => {
+      const v = partStatusValue(p);
+      if (prop(p, 'Part Status') === v) return;
+      if (!groups.has(v)) groups.set(v, []);
+      groups.get(v).push(p);
+    });
+    if (!groups.size) return;
+    this.busy = true;
+    let n = 0;
+    try {
+      for (const [v, ps] of groups) {
+        await invoke('set_symbol_props', { lib: App.lib, items: ps.map(p => [p.library, p.symbol]), props: [['Part Status', v]] });
+        ps.forEach(p => { p.props['Part Status'] = v; });
+        n += ps.length;
+      }
+      status(`Feld „Part Status“ bei ${n} Bauteilen aktualisiert`);
+    } catch (e) { status('Feld „Part Status“ konnte nicht geschrieben werden: ' + e); }
+    finally { this.busy = false; }
+  },
+};
 function lcIcon(st, src) {
   const d = LIFECYCLE[st];
   if (!d) return `<span class="lc lc-none" title="Status unbekannt">${icon('dot')}</span>`;
@@ -74,7 +153,7 @@ function lcIcon(st, src) {
 }
 
 const PART_COLS = [
-  { key: 'st', head: 'Status', menu: 'Status (Ampel)', w: 34, num: true, html: p => lcIcon(lcOf(p), prop(p, 'Lifecycle Source')), headHtml: () => icon('dot', 'lc-head'),
+  { key: 'st', head: 'Status', menu: 'Status (Ampel)', w: 34, num: true, html: p => lcIcon(lcOf(p), lcSrc(p)), headHtml: () => icon('dot', 'lc-head'),
     get: p => { const d = LIFECYCLE[lcOf(p)]; return d ? d.rank : -1; }, text: p => lcOf(p) || 'unbekannt' },
   { key: 'lib', head: 'Bibliothek', w: 110, get: p => p.library, cls: 'lib', onlyFlat: true },
   { key: 'sym', head: 'Symbol', w: 210, get: p => p.symbol, cls: 'sym' },
@@ -195,6 +274,7 @@ const Parts = {
     if (this.cur) this.cur = this.all.find(p => p.library === this.cur.library && p.symbol === this.cur.symbol) || null;
     this.updatePriceState();
     this.render();
+    PartStatusField.sync(this.all);
   },
 
   lagerMin() { return (Tools.v && Tools.v.lagerMin != null) ? Tools.v.lagerMin : 1000; },
@@ -224,7 +304,7 @@ const Parts = {
     const min = this.lagerMin();
     const s = { parts: 0, libs: App.scan.libs.length, lcsc: 0, mouser: 0, low: 0, lowL: 0, lowM: 0, lowBoth: 0, noPrice: 0, min };
     this.all.forEach(p => {
-      if (p._np) return;                   // Fiducials und Testpunkte zählen nicht als Bauteil
+      if (p._np) return;                   // Fiducials, Testpunkte und Programmierports zählen nicht als Bauteil
       s.parts++;
       let l = false, m = false;
       const hasL = !!prop(p, 'LCSC'), hasM = !!prop(p, 'Mouser');
@@ -378,7 +458,7 @@ const Parts = {
     $$('#ptTable tr.alt').forEach(tr => {
       const p = this.rows[+tr.dataset.p];
       tr.onmousedown = () => this.select(p);
-      tr.ondblclick = () => LibDesk.edit(p);
+      tr.ondblclick = () => this.showDetails(p);
       tr.oncontextmenu = e => { e.preventDefault(); this.select(p); this.menu(e.clientX, e.clientY); };
     });
     $$('#ptTable tr.item').forEach(tr => {
@@ -472,8 +552,8 @@ const Parts = {
       <div class="pd-prev"><div class="pd-img" id="pdSym"><span class="muted small">Symbol wird gezeichnet …</span></div><div class="pd-grip" data-k="sym"></div>
         <div class="pd-img" id="pdFp">${fp ? '<span class="muted small">Footprint wird gezeichnet …</span>' : '<span class="muted small">kein Footprint</span>'}</div><div class="pd-grip" data-k="fp"></div></div>
       <div class="pd-sec">Daten</div>
-      <div class="d-info pd-info"><div class="k">Status</div><div class="v pd-lc">${lcIcon(lcOf(p), prop(p, 'Lifecycle Source'))}<span>${esc(lcOf(p) ? LIFECYCLE[lcOf(p)].label + ' – ' + LIFECYCLE[lcOf(p)].text : 'unbekannt')}</span>${prop(p, 'Lifecycle Source') ? `<span class="muted small">${esc(prop(p, 'Lifecycle Source'))}</span>` : ''}</div>${field('Wert', prop(p, 'Value'))}${field('Hersteller', prop(p, 'Manufacturer'))}${field('MPN', prop(p, 'MPN'))}${field('LCSC', prop(p, 'LCSC'))}${field('Mouser', prop(p, 'Mouser'))}${field('Gehäuse', prop(p, 'Package'))}${field('Footprint', fp)}${field('Beschreibung', partDesc(p))}${p._alt.length ? `<div class="k">Weitere Quellen</div><div class="v selectable">${p._alt.map(a => `<div><span>${esc(altLabel(a.n))}</span>: ${esc([a.man, a.mpn].filter(Boolean).join(' ') || a.lcsc || a.mouser)}</div>`).join('')}</div>` : ''}</div>
-      <div class="pd-sec">Weitere Quellen<button class="btn small" id="pdAltEdit" title="Weitere Quellen werden im Library Desktop gepflegt">${icon('library')}Im Library Desktop bearbeiten</button></div>
+      <div class="d-info pd-info"><div class="k">Status</div><div class="v pd-lc">${lcIcon(lcOf(p), lcSrc(p))}<span>${esc(lcOf(p) ? LIFECYCLE[lcOf(p)].label + ' – ' + LIFECYCLE[lcOf(p)].text : 'unbekannt')}</span>${lcSrc(p) ? `<span class="muted small">${esc(lcSrc(p))}</span>` : ''}</div>${lcStatusFor(p)}${field('Wert', prop(p, 'Value'))}${field('Hersteller', prop(p, 'Manufacturer'))}${field('MPN', prop(p, 'MPN'))}${field('LCSC', prop(p, 'LCSC'))}${field('Mouser', prop(p, 'Mouser'))}${field('Gehäuse', prop(p, 'Package'))}${field('Footprint', fp)}${field('Beschreibung', partDesc(p))}${p._alt.length ? `<div class="k">Weitere Quellen</div><div class="v selectable">${p._alt.map(a => `<div><span>${esc(altLabel(a.n))}</span>: ${esc([a.man, a.mpn].filter(Boolean).join(' ') || a.lcsc || a.mouser)}</div>`).join('')}</div>` : ''}</div>
+      <div class="pd-sec">Weitere Quellen</div>
       ${p._alt.length ? p._alt.map(a => `<div class="d-info pd-info pd-alt-src"><div class="k">${esc(altLabel(a.n))}</div><div class="v"><b>${esc([a.man, a.mpn].filter(Boolean).join(' ') || '–')}</b></div>
         ${a.lcsc ? `<div class="k">LCSC</div><div class="v selectable">${esc(a.lcsc)}${!isNaN(a.price) ? ' · ' + nf4.format(a.price) + ' €' : ''}${a.stock >= 0 ? ` · <span>Lager ${nf0.format(a.stock)}</span>` : ''}</div>` : ''}
         ${a.mouser ? `<div class="k">Mouser</div><div class="v selectable">${esc(a.mouser)}${!isNaN(a.mprice) ? ' · ' + nf4.format(a.mprice) + ' €' : ''}${a.mstock >= 0 ? ` · <span>Lager ${nf0.format(a.mstock)}</span>` : ''}</div>` : ''}</div>`).join('')
@@ -487,7 +567,6 @@ const Parts = {
       <div class="row pd-alt"><button class="btn" id="pdAltL">${icon('external')}Bei LCSC suchen</button><button class="btn" id="pdAltM">${icon('external')}Bei Mouser suchen</button></div>
       <div class="muted small">Suche nach „${esc(altQuery(p))}“</div>`;
     $('#pdAltL', el).onclick = () => searchAlternatives(p, 'lcsc');
-    $('#pdAltEdit', el).onclick = () => LibDesk.edit(p);
     // Vorschau Symbol/Footprint: Höhe mit der Maus am unteren Rand ziehen (Doppelklick = Standard)
     [['sym', '#pdSym'], ['fp', '#pdFp']].forEach(([k, id]) => {
       const box = $(id, el);
@@ -558,7 +637,7 @@ const Parts = {
       const tr = $('#ptTable tr.item.sel');
       const r = tr ? tr.getBoundingClientRect() : { left: 100, bottom: 100 };
       this.menu(r.left + 40, r.bottom);
-    } else if (e.ctrlKey && e.key.toLowerCase() === 'f') { e.preventDefault(); $('#ptSearch').focus(); }
+    }
   },
 
   // ------------------------------------------------------------ Aktionen
@@ -598,12 +677,12 @@ const Parts = {
   // leer = zurück auf automatisch (Feld leeren, beim nächsten „Preise & Lager prüfen“ von Mouser/LCSC)
   async setStatus(p, st) {
     if (!p) return;
-    const d = new Date();
-    const src = st ? `Benutzer (${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()})` : '';
+    const props = lcProps(p, st) || [['Lifecycle', ''], ['Lifecycle Source', '']];
+    if (!props.length) return;
     try {
-      await invoke('set_symbol_props', { lib: App.lib, items: [[p.library, p.symbol]], props: [['Lifecycle', st], ['Lifecycle Source', src]] });
+      await invoke('set_symbol_props', { lib: App.lib, items: [[p.library, p.symbol]], props });
     } catch (e) { msg.warn('Der Status konnte nicht gespeichert werden:\n' + e); return; }
-    p.props.Lifecycle = st; p.props['Lifecycle Source'] = src;
+    props.forEach(([k, v]) => { p.props[k] = v; });
     p._search = partSearch(p);
     this.render();
     if (this.detail) this.renderDetail(p);
@@ -621,7 +700,6 @@ const Parts = {
     contextMenu(x, y, [
       { label: 'Datenblatt öffnen', icon: 'datasheet', bold: true, key: 'Eingabe', disabled: !fExists && !this.datasheetUrl(p), action: () => this.openDatasheet(p) },
       { label: 'Details anzeigen', icon: 'info', key: 'Leertaste', action: () => this.showDetails(p) },
-      { label: 'Im Library Desktop bearbeiten', icon: 'library', action: () => LibDesk.edit(p) },
       '-',
       { header: 'Alternativen suchen' },
       { label: 'Bei LCSC   (' + altQuery(p) + ')', icon: 'search', action: () => searchAlternatives(p, 'lcsc') },

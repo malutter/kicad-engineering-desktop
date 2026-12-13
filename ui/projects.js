@@ -66,6 +66,8 @@ const Projects = {
           <button class="btn icon-btn" id="prCheck" title="Projekt prüfen: Ampel vor dem Bestellen (ERC, DRC, LCSC, Preise, Lager, Gerber, Kosten)"><span data-icon="check"></span></button>
           <button class="btn icon-btn" id="prPkg" title="Fertigungspaket: Gerber, Bestückung, BOM, PDF und STEP in einem Ordner mit Revision und als ZIP"><span data-icon="archive"></span></button>
           <button class="btn icon-btn" id="prBoard" title="Platinenbild: 3D-Bild der Leiterplatte (oben/unten)"><span data-icon="photo"></span></button>
+          <div class="sep"></div>
+          <button class="btn icon-btn" id="prClean" title="Projekt bereinigen: Fertigungsdaten, Stücklisten, Metadaten und temporäre Dateien auswählen und in den Papierkorb legen"><span data-icon="eraser"></span></button>
         </div>
         <div class="proj-migrate" id="prMigrate" hidden></div>
         <div class="proj-path" id="prPath"></div>
@@ -106,6 +108,7 @@ const Projects = {
     on('prCheck', () => this.toTool('Pruefen'));
     on('prPkg', () => this.toTool('Paket'));
     on('prBoard', () => this.board());
+    on('prClean', () => this.cleanProject());
     on('prRev', () => this.revision());
     on('abUp', () => this.goUp());
     on('abRefresh', () => this.reload());
@@ -566,6 +569,7 @@ const Projects = {
     set('prCheck', s.sch);
     set('prPkg', s.pcb);
     set('prBoard', s.pcb);
+    set('prClean', s.pro || s.sch || s.pcb);
     set('prRev', !!s.rev);
     set('abUp', !!this.curDir && !!this.root && !P.same(this.curDir, this.root));
     set('abRefresh', !!this.root);

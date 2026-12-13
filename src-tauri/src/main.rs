@@ -513,15 +513,20 @@ async fn latest_release(repo: Option<String>) -> Result<String, String> {
     extra::latest_release(repo.as_deref().unwrap_or(""))
 }
 
-// Setup des Releases in den Temp-Ordner des Benutzers laden und starten
+// Setup des Releases in den Temp-Ordner des Benutzers laden und als stilles Update starten
 #[tauri::command]
-async fn install_release(url: String, name: String, repo: Option<String>) -> Result<(), String> {
-    extra::install_release(&url, &name, repo.as_deref().unwrap_or(""))
+async fn install_release(url: String, name: String, repo: Option<String>, lang: Option<String>) -> Result<(), String> {
+    extra::install_release(&url, &name, repo.as_deref().unwrap_or(""), lang.as_deref().unwrap_or("en"))
 }
 
 #[tauri::command]
 async fn git_remote_version(lib: String) -> Result<extra::RemoteInfo, String> {
     extra::git_remote_version(Path::new(&lib))
+}
+
+#[tauri::command]
+async fn mouser_lookup(number: String) -> Result<String, String> {
+    libedit::mouser_lookup(&number)
 }
 
 #[tauri::command]
@@ -750,6 +755,7 @@ fn tool_running(app: AppHandle) -> bool {
 fn quit_app(app: AppHandle, state: State<AppState>) {
     state.force_close.store(true, Ordering::SeqCst);
     runner::stop(&app);
+    exit_watchdog(4000);
     app.exit(0);
 }
 
@@ -822,19 +828,25 @@ fn use_program_temp() {
 
 // ------------------------------------------------------------------ nur eine Instanz
 // Benannter Mutex je Windows-Sitzung. Läuft das Programm schon, wird dessen Fenster nach vorn geholt und diese
-// Instanz beendet. Mit --restart (Neustart nach einem Update) wird stattdessen bis zu 20 s gewartet, bis die
-// alte Instanz beendet ist.
+// Instanz beendet. Hat die laufende Instanz kein sichtbares Fenster mehr (beim Beenden hängen geblieben), wird
+// kurz gewartet und sie dann beendet, damit das Programm trotzdem startet. Mit --restart (Neustart nach einem
+// Update) wird bis zu 20 s gewartet, bis die alte Instanz beendet ist.
 mod single {
     use std::ffi::c_void;
+    use std::os::windows::process::CommandExt;
     #[link(name = "kernel32")]
     extern "system" {
         fn CreateMutexW(attr: *const c_void, owner: i32, name: *const u16) -> *mut c_void;
         fn GetLastError() -> u32;
         fn WaitForSingleObject(h: *mut c_void, ms: u32) -> u32;
+        fn GetCurrentProcessId() -> u32;
     }
     #[link(name = "user32")]
     extern "system" {
-        fn FindWindowW(class: *const u16, title: *const u16) -> *mut c_void;
+        fn EnumWindows(cb: extern "system" fn(*mut c_void, isize) -> i32, lp: isize) -> i32;
+        fn GetWindowThreadProcessId(h: *mut c_void, pid: *mut u32) -> u32;
+        fn IsWindowVisible(h: *mut c_void) -> i32;
+        fn GetWindowTextLengthW(h: *mut c_void) -> i32;
         fn ShowWindow(h: *mut c_void, cmd: i32) -> i32;
         fn SetForegroundWindow(h: *mut c_void) -> i32;
         fn IsIconic(h: *mut c_void) -> i32;
@@ -842,31 +854,105 @@ mod single {
     fn w(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
+    const NO_WINDOW: u32 = 0x0800_0000;
+
+    // Prozess-IDs der anderen Instanzen (gleicher Dateiname wie diese .exe)
+    fn other_pids() -> Vec<u32> {
+        let me = unsafe { GetCurrentProcessId() };
+        let name = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+            .unwrap_or_else(|| "KiCadEngineeringDesktop.exe".into());
+        let out = std::process::Command::new("tasklist.exe")
+            .args(["/FI", &format!("IMAGENAME eq {}", name), "/FO", "CSV", "/NH"])
+            .creation_flags(NO_WINDOW)
+            .output();
+        let Ok(o) = out else { return vec![] };
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .filter_map(|l| l.split("\",\"").nth(1).and_then(|x| x.trim_matches('"').parse::<u32>().ok()))
+            .filter(|p| *p != me)
+            .collect()
+    }
+
+    struct Find {
+        pids: Vec<u32>,
+        hwnd: *mut c_void,
+    }
+    extern "system" fn enum_cb(h: *mut c_void, lp: isize) -> i32 {
+        let f = unsafe { &mut *(lp as *mut Find) };
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(h, &mut pid) };
+        if f.pids.contains(&pid) && unsafe { IsWindowVisible(h) } != 0 && unsafe { GetWindowTextLengthW(h) } > 0 {
+            f.hwnd = h;
+            return 0;
+        }
+        1
+    }
+    // sichtbares Hauptfenster einer anderen Instanz
+    fn visible_window(pids: &[u32]) -> Option<*mut c_void> {
+        if pids.is_empty() {
+            return None;
+        }
+        let mut f = Find { pids: pids.to_vec(), hwnd: std::ptr::null_mut() };
+        unsafe { EnumWindows(enum_cb, &mut f as *mut Find as isize) };
+        if f.hwnd.is_null() {
+            None
+        } else {
+            Some(f.hwnd)
+        }
+    }
+    fn focus(h: *mut c_void) {
+        unsafe {
+            if IsIconic(h) != 0 {
+                ShowWindow(h, 9); // SW_RESTORE
+            }
+            SetForegroundWindow(h);
+        }
+    }
+    fn kill(pids: &[u32]) {
+        for p in pids {
+            let _ = std::process::Command::new("taskkill.exe")
+                .args(["/F", "/T", "/PID", &p.to_string()])
+                .creation_flags(NO_WINDOW)
+                .output();
+        }
+    }
+
     // true: diese Instanz darf laufen (Mutex gehört ihr bis zum Prozessende)
-    pub fn acquire(wait: bool) -> bool {
+    pub fn acquire(restart: bool) -> bool {
         let name = w(r"Local\KiCadEngineeringDesktop");
         unsafe {
             let h = CreateMutexW(std::ptr::null(), 1, name.as_ptr());
-            if h.is_null() {
-                return true; // im Zweifel starten
+            if h.is_null() || GetLastError() != 183 {
+                return true; // keine andere Instanz (oder im Zweifel starten)
             }
-            if GetLastError() != 183 {
+            // WAIT_OBJECT_0 (0) oder WAIT_ABANDONED (0x80): alte Instanz beendet, Mutex gehört jetzt dieser
+            let got = |ms: u32| matches!(WaitForSingleObject(h, ms), 0 | 0x80);
+            if restart && got(20_000) {
                 return true;
             }
-            // WAIT_OBJECT_0 (0) oder WAIT_ABANDONED (0x80): alte Instanz beendet
-            wait && matches!(WaitForSingleObject(h, 20_000), 0 | 0x80)
-        }
-    }
-    pub fn focus_other() {
-        let t = w("KiCad Engineering Desktop");
-        unsafe {
-            let h = FindWindowW(std::ptr::null(), t.as_ptr());
-            if !h.is_null() {
-                if IsIconic(h) != 0 {
-                    ShowWindow(h, 9); // SW_RESTORE
+            // bis zu 5 s: sichtbares Fenster der anderen Instanz nach vorn holen (sie startet evtl. gerade noch)
+            // oder warten, bis sie sich beendet hat
+            for _ in 0..20 {
+                if let Some(win) = visible_window(&other_pids()) {
+                    if !restart {
+                        focus(win);
+                        return false;
+                    }
                 }
-                SetForegroundWindow(h);
+                if got(250) {
+                    return true;
+                }
             }
+            // hängen gebliebene Instanz ohne Fenster: beenden und danach starten
+            let pids = other_pids();
+            if let Some(win) = visible_window(&pids) {
+                focus(win);
+                return false;
+            }
+            kill(&pids);
+            got(5_000) || other_pids().is_empty()
         }
     }
 }
@@ -886,7 +972,6 @@ fn restart_app(app: AppHandle, state: State<AppState>) -> Result<(), String> {
 fn main() {
     let restart = std::env::args().any(|a| a == "--restart");
     if !single::acquire(restart) {
-        single::focus_other();
         return;
     }
     use_program_temp();
@@ -906,6 +991,12 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            // Hauptfenster zu: Prozess sicher beenden, auch wenn beim Aufräumen etwas hängt (sonst bliebe die
+            // .exe im Hintergrund und ein neuer Start täte nichts)
+            if let WindowEvent::Destroyed = event {
+                runner::stop(window.app_handle());
+                exit_watchdog(4000);
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 save_window(window);
                 let app = window.app_handle();
@@ -977,6 +1068,7 @@ fn main() {
             latest_release,
             install_release,
             lcsc_lookup,
+            mouser_lookup,
             create_symbol,
             set_symbol_props,
             delete_symbols,
@@ -995,6 +1087,24 @@ fn main() {
             fit_window,
             quit_app
         ])
-        .run(tauri::generate_context!())
-        .expect("KiCad Engineering Desktop konnte nicht gestartet werden");
+        .build(tauri::generate_context!())
+        .expect("KiCad Engineering Desktop konnte nicht gestartet werden")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                runner::stop(app);
+                exit_watchdog(2000);
+            }
+        });
+}
+
+// Prozess nach spätestens ms Millisekunden hart beenden (Schutz gegen ein hängendes Beenden)
+fn exit_watchdog(ms: u64) {
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        std::process::exit(0);
+    });
 }

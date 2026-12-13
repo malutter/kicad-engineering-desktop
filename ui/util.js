@@ -455,7 +455,8 @@ function attachColDrag(table, onMove) {
 class GridTable {
   constructor(o) {
     Object.assign(this, { group: x => x.library, unit: n => `${n} Bauteile`, empty: 'Keine Bauteile gefunden' }, o);
-    this.colW = {}; this.hidden = new Set(o.hide || []); this.order = []; this.grouped = true;
+    // flat: Tabelle ohne Kategorien (nur Spalten-Knopf)
+    this.colW = {}; this.hidden = new Set(o.hide || []); this.order = []; this.grouped = !o.flat;
     this.collapsed = new Set(); this.sortCol = null; this.sortDir = 1; this.groups = [];
   }
   async load() {
@@ -464,7 +465,7 @@ class GridTable {
       if (s.w) this.colW = s.w;
       if (s.hidden) this.hidden = new Set(s.hidden);
       if (Array.isArray(s.order)) this.order = s.order;
-      if (s.grouped != null) this.grouped = !!s.grouped;
+      if (s.grouped != null && !this.flat) this.grouped = !!s.grouped;
     } catch { /* Standard */ }
   }
   save() { Settings.set(this.setting, JSON.stringify({ w: this.colW, hidden: [...this.hidden], order: this.order, grouped: this.grouped })); }
@@ -477,6 +478,7 @@ class GridTable {
   // Knöpfe wie in der Bauteiltabelle: Kategorien auf-/zuklappen, Kategorien an/aus, Spalten
   barHtml() {
     const id = this.id;
+    if (this.flat) return `<button class="btn icon-btn" id="${id}Cols" title="Spalten ein- und ausblenden (auch per Rechtsklick auf die Spaltenköpfe)"><span data-icon="columns"></span></button>`;
     return `<button class="btn icon-btn" id="${id}Toggle" title="Alle Kategorien auf-/zuklappen"><span data-icon="collapse"></span></button>
       <button class="btn icon-btn" id="${id}Group"><span data-icon="group"></span></button>
       <button class="btn icon-btn" id="${id}Cols" title="Spalten ein- und ausblenden (auch per Rechtsklick auf die Spaltenköpfe)"><span data-icon="columns"></span></button>`;
@@ -484,12 +486,12 @@ class GridTable {
   tableHtml(cls, bodyId) { return `<table class="grid parts-table ${cls}" id="${this.id}Table"><colgroup></colgroup><thead></thead><tbody id="${bodyId}"></tbody></table>`; }
   bind() {
     const id = this.id;
-    $('#' + id + 'Toggle').onclick = () => {
+    if (!this.flat) $('#' + id + 'Toggle').onclick = () => {
       const anyOpen = this.groups.some(g => !this.collapsed.has(g));
       this.collapsed = new Set(anyOpen ? this.groups : []);
       this.onChange();
     };
-    $('#' + id + 'Group').onclick = () => { this.grouped = !this.grouped; this.save(); this.onChange(); };
+    if (!this.flat) $('#' + id + 'Group').onclick = () => { this.grouped = !this.grouped; this.save(); this.onChange(); };
     $('#' + id + 'Cols').onclick = () => { const r = $('#' + id + 'Cols').getBoundingClientRect(); this.colMenu(r.left, r.bottom + 4); };
     $(`#${id}Table thead`).addEventListener('contextmenu', e => { e.preventDefault(); this.colMenu(e.clientX, e.clientY); });
   }

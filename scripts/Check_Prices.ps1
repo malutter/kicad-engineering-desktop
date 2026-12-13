@@ -80,7 +80,7 @@ try {
                 if (-not $p.ContainsKey($m.Groups[1].Value)) { $p[$m.Groups[1].Value] = $m.Groups[2].Value }
             }
             # Fiducials und Testpunkte sind keine Bauteile zum Bestuecken: keine Preis-, Lager- oder Statusabfrage
-            if (([string]$p["Reference"]) -match '^(FID|TP)[\d?]*$' -or (($heads[$k].Groups[1].Value + " " + [string]$p["Value"] + " " + [string]$p["Footprint"]) -match 'fiducial|test[ _-]?point|testpunkt|passermarke')) { continue }
+            if (([string]$p["Reference"]) -match '^(FID|TP)[\d?]*$' -or (($heads[$k].Groups[1].Value + " " + [string]$p["Value"] + " " + [string]$p["Footprint"]) -match 'fiducial|test[ _-]?point|testpunkt|passermarke|^prog_|[ :_]prog_|avr[ _-]?isp|arm[ _-]?swd|\bswd\b|\bisp\b|programmierport|programming[ _-]?port')) { continue }
             if ($p["LCSC"] -notmatch '^C\d+$') {
                 # Symbole ohne LCSC-Nummer merken (Power-, Ground- und Flag-Symbole haben bewusst keine)
                 if ($blk -notmatch '\(power') { $ohneLcsc.Add($f.BaseName + ":" + $heads[$k].Groups[1].Value) }
@@ -94,7 +94,8 @@ try {
                 if ($aL -notmatch '^C\d+$') { $aL = "" }
                 if ($aL -or $aM) {
                     $alt += [pscustomobject]@{ N = $an; LCSC = $aL; MPN = $aM; Hersteller = [string]$p["Manufacturer $an"]
-                        Eur = $null; Lager = $null; Fehler = ""; MouserNr = ""; MouserEur = $null; MouserLager = $null; MouserStatus = "" }
+                        Eur = $null; Lager = $null; Fehler = ""; MouserNr = ""; MouserEur = $null; MouserLager = $null; MouserStatus = ""
+                        LcBib = [string]$p["Lifecycle $an"]; LcLcsc = ""; LcMouser = ""; LcNeu = ""; LcVon = "" }
                 }
             }
             $lib = $null
@@ -106,7 +107,7 @@ try {
                 Hersteller = [string]$p["Manufacturer"]; LCSC = $p["LCSC"]; PreisBib = $lib
                 PreisLive = $null; Diff = $null; DiffProz = $null; Lager = $null; Staffel = ""; Status = ""
                 MouserNr = ""; MouserEur = $null; MouserLager = $null; MouserUrl = ""; MouserStatus = ""; Eigen = $null
-                LcBib = [string]$p["Lifecycle"]; LcQuelle = [string]$p["Lifecycle Source"]; LcLcsc = ""; LcMouser = ""; LcNeu = ""; LcVon = ""
+                LcBib = [string]$p["Lifecycle"]; LcQuelle = [string]$p["Lifecycle Source"]; LcAuto = [string]$p["Lifecycle Auto"]; LcLcsc = ""; LcMouser = ""; LcNeu = ""; LcVon = ""
                 Alt = $alt
             })
         }
@@ -366,6 +367,7 @@ try {
             }
             $a.MouserNr = [string]$best.MouserPartNumber
             $a.MouserLager = Get-MouserStock $best
+            $a.LcMouser = Get-MouserLifecycle $best
             $pb = @($best.PriceBreaks | Sort-Object { [int]$_.Quantity })
             if ($pb.Count) {
                 $tier = $pb[0]
@@ -384,9 +386,15 @@ try {
 
     # ---- 3. Vergleichen ------------------------------------------------------------
     foreach ($a in $alts) {
-        if (-not $a.LCSC) { continue }
-        $l = $live[$a.LCSC]
-        $a.Eur = $l.Eur; $a.Lager = $l.Lager; $a.Fehler = [string]$l.Fehler
+        if ($a.LCSC) {
+            $l = $live[$a.LCSC]
+            $a.Eur = $l.Eur; $a.Lager = $l.Lager; $a.Fehler = [string]$l.Fehler
+            if (-not $l.Fehler) { $a.LcLcsc = [string]$l.Lc }
+        }
+        # Status der weiteren Quelle: der schlechtere Wert von Mouser und LCSC
+        foreach ($src in @(@("Mouser", $a.LcMouser), @("LCSC", $a.LcLcsc))) {
+            if ($src[1] -and $LcRank[$src[1]] -gt $LcRank[$a.LcNeu]) { $a.LcNeu = $src[1]; $a.LcVon = $src[0] }
+        }
     }
     foreach ($p in $parts) {
         $l = $live[$p.LCSC]
@@ -703,12 +711,28 @@ if(num)return (x-y)*d;return x.localeCompare(y,'de',{numeric:true})*d;});rs.forE
                         }
                     }
                     # Bauteilstatus (von Hand gesetzte Werte bleiben)
+                    $lcAnchor = @("Stock (Mouser)", "Stock (LCSC)", $mPriceName, $priceName, "Mouser", "LCSC")
                     if ($q -and $q.LcNeu -and $q.LcQuelle -notlike "Benutzer*") {
-                        $lcAnchor = @("Stock (Mouser)", "Stock (LCSC)", $mPriceName, $priceName, "Mouser", "LCSC")
                         if ($q.LcBib -ne $q.LcNeu -or -not $q.LcQuelle) {
                             $blk = Set-SymField $blk "Lifecycle" $q.LcNeu $lcAnchor
                             $blk = Set-SymField $blk "Lifecycle Source" ("{0} ({1})" -f $q.LcVon, $today) (@("Lifecycle") + $lcAnchor)
                             if ($q.LcBib -ne $q.LcNeu) { $lcChanges.Add($q) }
+                        }
+                    }
+                    # zuletzt automatisch ermittelter Status (auch bei von Hand gesetztem Status), fuer "Zurueck auf automatisch"
+                    if ($q -and $q.LcNeu -and ($q.LcAuto -ne $q.LcNeu -or -not $blk.Contains('(property "Lifecycle Auto Source"'))) {
+                        $blk = Set-SymField $blk "Lifecycle Auto" $q.LcNeu (@("Lifecycle Source", "Lifecycle") + $lcAnchor)
+                        $blk = Set-SymField $blk "Lifecycle Auto Source" ("{0} ({1})" -f $q.LcVon, $today) (@("Lifecycle Auto", "Lifecycle Source", "Lifecycle") + $lcAnchor)
+                    }
+                    # Status der weiteren Quellen ("Lifecycle 2", "Lifecycle 2 Source", ...)
+                    if ($q) {
+                        foreach ($a in @($q.Alt)) {
+                            if (-not $a.LcNeu) { continue }
+                            $an = $a.N
+                            if ($a.LcBib -eq $a.LcNeu -and $blk.Contains('(property "Lifecycle ' + $an + ' Source"')) { continue }
+                            $aAnchor = @("Stock $an (Mouser)", "Stock $an (LCSC)", "Mouser $an", "LCSC $an", "MPN $an", "Manufacturer $an")
+                            $blk = Set-SymField $blk "Lifecycle $an" $a.LcNeu $aAnchor
+                            $blk = Set-SymField $blk "Lifecycle $an Source" ("{0} ({1})" -f $a.LcVon, $today) (@("Lifecycle $an") + $aAnchor)
                         }
                     }
                     if ($blk -ne $orig) { $changed++ }

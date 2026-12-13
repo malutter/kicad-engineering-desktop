@@ -194,7 +194,7 @@ const Tools = {
       badge,
       this.row('Dateien:', this.multiPick('bomFiles', BOM_FILES, 'TauriBomFiles', x => `${x.label}  (…${x.file})`)),
       this.row('Anzahl Platinen:', this.input('platinen', { type: 'number', min: 1 })),
-      this.info('Für wie viele Platinen bestellt wird: Die Stückzahl jeder Position ist „Menge pro Platine × Anzahl Platinen“. Damit rechnen die Bestellmengen in der LCSC- und Mouser-Datei, die Kosten und die Lagerprüfung. Fiducials und Testpunkte stehen in keiner Stückliste.'),
+      this.info('Für wie viele Platinen bestellt wird: Die Stückzahl jeder Position ist „Menge pro Platine × Anzahl Platinen“. Damit rechnen die Bestellmengen in der LCSC- und Mouser-Datei, die Kosten und die Lagerprüfung. Fiducials, Testpunkte und Programmierports stehen in keiner Stückliste.'),
       this.check('bomOwn', 'Eigenes Lager von der Bestellmenge abziehen', v => Settings.set('TauriBomOwn', v ? '1' : '0')),
       this.check('bomOpen', 'Ausgabeordner danach öffnen'),
       this.runBtn('BOM exportieren', () => this.doBom()));

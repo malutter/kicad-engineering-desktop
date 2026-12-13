@@ -290,7 +290,8 @@ input[type=number].field { width: 130px; }
 .crumb { cursor: pointer; padding: 1px 5px; border-radius: 5px; color: var(--text); }
 .crumb:hover { background: var(--hover); }
 .crumb-sep { color: var(--faint); }
-.proj-split { display: grid; grid-template-columns: var(--tree-w, 290px) 0 minmax(0, 1fr); flex: 1; min-height: 0; border-top: 1px solid var(--border); }
+/* die Dateiliste behält immer mindestens 500 px, damit „Ordner: …“ rechts in der Leiste lesbar bleibt */
+.proj-split { display: grid; grid-template-columns: min(var(--tree-w, 290px), max(160px, calc(100% - 500px))) 0 minmax(0, 1fr); flex: 1; min-height: 0; border-top: 1px solid var(--border); }
 .tree { overflow: auto; padding: 8px 6px; border-right: 1px solid var(--border); background: var(--surface-2); border-bottom-left-radius: var(--radius); outline: none; }
 .tree-node { display: flex; align-items: center; gap: 4px; height: 28px; padding-right: 8px; border-radius: 6px; cursor: default; white-space: nowrap; }
 .tree-node:hover { background: var(--hover); }
@@ -309,7 +310,7 @@ input[type=number].field { width: 130px; }
 .actionbar .icon-btn { width: 32px; height: 32px; }
 .actionbar .icon-btn .ico { width: 17px; height: 17px; }
 .actionbar .grp-sep { width: 1px; height: 20px; background: var(--border); margin: 0 6px; }
-.actionbar .hint { margin-left: auto; color: var(--faint); font-size: 11.5px; padding: 0 6px 0 10px; flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.actionbar .hint { margin-left: auto; color: var(--faint); font-size: 11.5px; padding: 0 6px 0 10px; flex: 0 1 auto; min-width: min(9em, 100%); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .table-wrap { overflow: auto; flex: 1; min-height: 0; outline: none; }
 table.grid { width: 100%; border-collapse: separate; border-spacing: 0; }
 table.grid th {
@@ -804,7 +805,7 @@ body.row-resizing, body.row-resizing * { cursor: row-resize !important; user-sel
 .ms-small { font-size: 11px; color: var(--muted); }
 .ms-name { font-weight: 650; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nav-item[hidden] { display: none; }
-@media (max-width: 900px) {
+@media (max-width: 1050px) {
   .mode-switch { justify-content: center; padding: 6px 0; }
   .ms-text { display: none; }
 }
@@ -906,8 +907,6 @@ body.row-resizing, body.row-resizing * { cursor: row-resize !important; user-sel
 
 .lh-table { table-layout: fixed; }
 .ls-table td.ls-act, .lh-table td.lh-act { max-width: none; overflow: visible; white-space: nowrap; }
-.lh-table th:first-child { width: 34%; }
-.lh-table th:last-child { width: 110px; }
 .lc-table td.td-st, .st-table td.td-st { vertical-align: middle; }
 .sev { vertical-align: middle; }
 
@@ -985,3 +984,15 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 .ed-pv-l .muted { font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
 .ed-pv .pd-img { flex: 1; height: auto; min-height: 0; position: relative; }
 @media (max-width: 1100px) { .ed-pv .pd-img { height: auto; } }
+
+/* ---------------------------------------------------------------- 0.2.2: Status je Quelle im Editor */
+.ed-lcs { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+.ed-lcs-r { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-height: 24px; }
+.ed-lcs-r .ed-lcs-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55%; }
+.ed-lcs-r.on b { color: var(--text); }
+.ed-lcs-r:not(.on) { opacity: .8; }
+.ed-lcs-tag { margin-left: auto; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 10px; background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+/* Startseite des Library Desktop: Tabelle der Bibliotheken mit verschiebbaren Spalten */
+.lh-libs .lh-wrap { max-height: none; border: 0; }
+.lh-table td.lh-act { white-space: nowrap; }
+.card-head .spacer { flex: 1; }

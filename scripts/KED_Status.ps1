@@ -13,14 +13,14 @@
 
 $script:KedStatusRank = @{ "Mass Production" = 0; "NRND" = 1; "EOL" = 2; "Gesperrt" = 3 }
 
-# Fiducials (Passermarken) und Testpunkte sind keine Bauteile zum Bestuecken: sie stehen in keiner
+# Fiducials (Passermarken), Testpunkte und Programmierports (AVR ISP, ARM SWD) sind keine Bauteile zum Bestuecken: sie stehen in keiner
 # Stueckliste/BOM (nur in den Bestueckungsdaten, dort zaehlen Position und Winkel), haben immer den
 # Status "Mass Production" und werden bei Preisen und Lager nicht beruecksichtigt.
-# Erkannt an der Referenz (FID…, TP…) oder an Wert, Footprint bzw. Symbol (Fiducial, TestPoint).
+# Erkannt an der Referenz (FID…, TP…) oder an Wert, Footprint bzw. Symbol (Fiducial, TestPoint, PROG_…, AVR ISP, ARM SWD).
 function Test-KedNonPart([string]$Ref, [string]$Value = "", [string]$Footprint = "", [string]$LibId = "") {
     $r = @(([string]$Ref) -split '[,\s]+' | Where-Object { $_ })
     if ($r.Count -and $r[0] -match '^(FID|TP)\d*$') { return $true }
-    return (($Value + " " + $Footprint + " " + $LibId) -match '(?i)fiducial|test[ _-]?point|testpunkt|passermarke')
+    return (($Value + " " + $Footprint + " " + $LibId) -match '(?i)fiducial|test[ _-]?point|testpunkt|passermarke|^prog_|[ :_]prog_|avr[ _-]?isp|arm[ _-]?swd|\bswd\b|\bisp\b|programmierport|programming[ _-]?port')
 }
 
 function ConvertTo-KedLifecycle([string]$s) {
@@ -51,12 +51,14 @@ function Get-LibStatusMap([string]$LibraryRoot) {
     if (-not (Test-Path -LiteralPath $symDir)) { return $map }
     foreach ($f in Get-ChildItem -LiteralPath $symDir -Filter "*.kicad_sym") {
         $txt = [IO.File]::ReadAllText($f.FullName, [Text.Encoding]::UTF8)
-        if (-not $txt.Contains('(property "Lifecycle"')) { continue }
+        if (-not $txt.Contains('(property "Lifecycle"') -and -not $txt.Contains('(property "Part Status"')) { continue }
         $heads = [regex]::Matches($txt, '(?m)^\t\(symbol "([^"]+)"')
         for ($k = 0; $k -lt $heads.Count; $k++) {
             $end = if ($k + 1 -lt $heads.Count) { $heads[$k + 1].Index } else { $txt.Length }
             $blk = $txt.Substring($heads[$k].Index, $end - $heads[$k].Index)
-            $m = [regex]::Match($blk, '\(property "Lifecycle" "([^"]*)"')
+            # "Part Status" = wirksamer Status (auch von einer besseren 2./3. Quelle), sonst "Lifecycle"
+            $m = [regex]::Match($blk, '\(property "Part Status" "([^"]*)"')
+            if (-not $m.Success -or -not (ConvertTo-KedLifecycle $m.Groups[1].Value)) { $m = [regex]::Match($blk, '\(property "Lifecycle" "([^"]*)"') }
             if (-not $m.Success) { continue }
             $src = [regex]::Match($blk, '\(property "Lifecycle Source" "([^"]*)"').Groups[1].Value
             $map[$f.BaseName + ":" + $heads[$k].Groups[1].Value] = [pscustomobject]@{ Status = (ConvertTo-KedLifecycle $m.Groups[1].Value); Quelle = $src }
@@ -90,7 +92,8 @@ function Get-PartStatusIssues([string]$LibraryRoot, [string]$Schematic) {
             $st = ""; $src = ""
             if ($lib.ContainsKey($libId)) { $st = $lib[$libId].Status; $src = $lib[$libId].Quelle }
             else {
-                $pm = [regex]::Match($b, '\(property "Lifecycle" "([^"]*)"')
+                $pm = [regex]::Match($b, '\(property "Part Status" "([^"]*)"')
+                if (-not $pm.Success -or -not (ConvertTo-KedLifecycle $pm.Groups[1].Value)) { $pm = [regex]::Match($b, '\(property "Lifecycle" "([^"]*)"') }
                 if ($pm.Success) { $st = ConvertTo-KedLifecycle $pm.Groups[1].Value; $src = "Schaltplan" }
             }
             if (-not $st -or $st -eq "Mass Production") { continue }
