@@ -117,7 +117,6 @@ function stockChart(box, points, key) {
     if (pinned >= 0 && pinned < pts.length) show(pinned);
   };
   draw();
-  box.title = 'Punkt überfahren: Datum und Lagerbestand · Klick: Wert festhalten';
   if (window.ResizeObserver) {
     let lw = box.clientWidth;
     ro = new ResizeObserver(() => { if (Math.abs(box.clientWidth - lw) > 2) { lw = box.clientWidth; draw(); } });
@@ -193,7 +192,7 @@ const Lager = {
     try { this.data = this.path ? JSON.parse(await invoke('read_text', { path: this.path })) || {} : {}; } catch { this.data = {}; }
   },
   key(p) { return prop(p, 'LCSC').trim() || partKey(p); },
-  get(p) { const v = this.data[this.key(p)]; return v == null ? -1 : +v; },
+  get(p) { if (p._np) return -1; const v = this.data[this.key(p)]; return v == null ? -1 : +v; },
   async set(p, n) {
     const k = this.key(p);
     if (n == null || n < 0) delete this.data[k]; else this.data[k] = Math.round(n);
@@ -263,7 +262,7 @@ const Palette = {
         let n = 0;
         for (const p of Parts.all) {
           if (n >= 30) break;
-          if (hit(p._search)) { n++; res.push({ ic: 'chip', t: p.symbol, sub: [p.library, prop(p, 'Value'), prop(p, 'MPN'), prop(p, 'LCSC')].filter(Boolean).join(' · '), run: () => Parts.reveal(p) }); }
+          if (!p._np && hit(p._search)) { n++; res.push({ ic: 'chip', t: p.symbol, sub: [p.library, prop(p, 'Value'), prop(p, 'MPN'), prop(p, 'LCSC')].filter(Boolean).join(' · '), run: () => Parts.reveal(p) }); }
         }
         (App.reports || []).forEach(r => { if (hit(r.name)) res.push({ ic: 'chart', t: r.name, sub: 'Bericht · ' + fmtDate(r.mtime), run: () => openPath(r.path) }); });
       }
@@ -695,9 +694,10 @@ function evaluateCheck(j, opts) {
     rows.push([lvl(0, j.drc.parity), 'Abgleich Schaltplan ↔ Layout', j.drc.parity ? j.drc.parity + ' Abweichungen' : 'stimmt überein']);
   } else rows.push(['grey', 'Leiterplatte (DRC)', j.pcb ? 'nicht geprüft' : 'noch keine Leiterplatte']);
   const byL = {};
-  Parts.all.forEach(p => { const l = prop(p, 'LCSC').trim(); if (l) byL[l] = p; });
+  Parts.all.forEach(p => { const l = prop(p, 'LCSC').trim(); if (l && !p._np) byL[l] = p; });
   const n = opts.platinen;
   let noL = 0, noPrice = 0, short = [], total = 0, ownUsed = 0;
+  const missL = [], missP = [];
   const lines = (j.bom || []).map(b => {
     const p = byL[b.lcsc];
     const need = b.qty * n;
@@ -706,8 +706,8 @@ function evaluateCheck(j, opts) {
     if (own) ownUsed++;
     const price = p ? p._price : NaN;
     const stock = p ? Math.max(p._stock, p._mstock) : -1;
-    if (!b.lcsc) noL++;
-    else if (isNaN(price)) noPrice++;
+    if (!b.lcsc) { noL++; missL.push(b); }
+    else if (isNaN(price)) { noPrice++; missP.push(b); }
     if (order > 0 && stock >= 0 && stock < order) short.push(`${b.ref} (${b.lcsc}): braucht ${order}, Lager ${nf0.format(stock)}`);
     const sum = isNaN(price) ? NaN : price * order;
     if (!isNaN(sum)) total += sum;
@@ -738,7 +738,80 @@ function evaluateCheck(j, opts) {
       ${pcb ? `<div class="cr"><span>Leiterplatten</span><b>${euro(pcb)}</b></div>` : ''}${asm ? `<div class="cr"><span>Bestückung / Sonstiges</span><b>${euro(asm)}</b></div>` : ''}
       <div class="cr sum"><span>Gesamt</span><b>${euro(all)}</b></div><div class="cr"><span>pro Platine</span><b>${euro(all / n)}</b></div>
       ${noPrice ? `<div class="muted small">${noPrice} Positionen ohne Preis sind nicht enthalten.</div>` : ''}</div>`;
-  return { worst, rows, lines, short, total, all, html };
+  return { worst, rows, lines, short, total, all, html, missL, missP, st, n, pcb, asm, noPrice };
+}
+
+// Prüfbericht als eigenständige HTML-Datei: was ist noch fehlerhaft, mit allen Einzelheiten
+function checkReportHtml(j, r, info) {
+  const t = s => I18N.tr(s);
+  const e = s => esc(t(s));
+  const col = { red: '#c62828', yellow: '#b26a00', green: '#17803d', grey: '#8a919e' };
+  const dotH = l => `<span class="d" style="background:${col[l] || col.grey}"></span>`;
+  const head = r.worst === 'green' ? 'Bereit für die Fertigung' : r.worst === 'yellow' ? 'Fertigung möglich – Hinweise beachten' : 'Noch nicht fertigungsbereit';
+  const sevT = s => s === 'error' ? 'Fehler' : s ? 'Warnung' : 'Hinweis';
+  const pos = it => it.x != null ? ` <span class="m">@ (${String(it.x).replace('.', ',')} mm, ${String(it.y).replace('.', ',')} mm)</span>` : '';
+  const findings = (list, withSheet) => `<table><thead><tr><th style="width:90px">${e('Schwere')}</th><th>${e('Beschreibung')}</th><th>${e('Betroffene Elemente')}</th>${withSheet ? `<th style="width:140px">${e('Blatt')}</th>` : ''}</tr></thead><tbody>`
+    + list.map(v => `<tr class="${v.sev === 'error' ? 'err' : 'warn'}"><td><b>${e(sevT(v.sev))}</b>${v.type ? `<div class="m">${esc(v.type)}</div>` : ''}</td><td>${esc(v.desc)}</td>`
+      + `<td>${(v.items || []).map(it => `<div>${esc(it.d)}${pos(it)}</div>`).join('') || '–'}</td>${withSheet ? `<td>${esc(v.sheet || '')}</td>` : ''}</tr>`).join('') + '</tbody></table>';
+  const sec = (level, title, body, count) => `<section class="${level}"><h2>${dotH(level)}${e(title)}${count != null ? ` <span class="cnt">${count}</span>` : ''}</h2>${body}</section>`;
+  const open = [];
+  const ercList = (j.erc && j.erc.list) || [], drcList = (j.drc && j.drc.list) || [];
+  if (j.erc && j.erc.ran && ercList.length) open.push(sec(j.erc.errors ? 'red' : 'yellow', 'Schaltplan (ERC)', findings(ercList, true), ercList.length));
+  else if (j.erc && !j.erc.ran) open.push(sec('grey', 'Schaltplan (ERC)', `<p>${e('nicht geprüft')}</p>`));
+  if (j.drc && j.drc.ran) {
+    const groups = [...new Set(drcList.map(v => v.group || 'Designregeln'))];
+    groups.forEach(g => {
+      const l = drcList.filter(v => (v.group || 'Designregeln') === g);
+      const bad = g === 'Nicht verbunden' || l.some(v => v.sev === 'error');
+      open.push(sec(g === 'Abgleich mit dem Schaltplan' ? 'yellow' : bad ? 'red' : 'yellow', 'Leiterplatte (DRC): ' + g, findings(l, false), l.length));
+    });
+  } else if (j.drc) open.push(sec('grey', 'Leiterplatte (DRC)', `<p>${e(j.pcb ? 'nicht geprüft' : 'noch keine Leiterplatte')}</p>`));
+  const bomT = (list, extra) => `<table><thead><tr><th>${e('Referenzen')}</th><th>${e('Wert')}</th><th>${e('Footprint')}</th><th>MPN</th>${extra ? `<th>LCSC</th>` : ''}</tr></thead><tbody>`
+    + list.map(b => `<tr><td>${esc(b.ref)}</td><td>${esc(b.value)}</td><td>${esc(String(b.footprint || '').replace(/^[^:]*:/, ''))}</td><td>${esc(b.mpn || '')}</td>${extra ? `<td>${esc(b.lcsc)}</td>` : ''}</tr>`).join('') + '</tbody></table>';
+  if (r.missL.length) open.push(sec('red', 'Positionen ohne LCSC-Nummer', bomT(r.missL, false), r.missL.length));
+  if (r.missP.length) open.push(sec('yellow', 'Positionen ohne Preis in der Bibliothek', `<p class="m">${e('„Preise & Lager prüfen“ ausführen, damit die Preise eingetragen werden.')}</p>` + bomT(r.missP, true), r.missP.length));
+  if (r.short.length) open.push(sec('red', `Lager reicht nicht für ${r.n} Platine${r.n === 1 ? '' : 'n'}`, '<ul>' + r.short.map(s => `<li>${e(s)}</li>`).join('') + '</ul>', r.short.length));
+  if (r.st.length) {
+    const lvl = r.st.some(x => x.status !== 'NRND') ? 'red' : 'yellow';
+    open.push(sec(lvl, 'Bauteilstatus', `<table><thead><tr><th>${e('Referenz')}</th><th>${e('Status')}</th><th>${e('Bedeutung')}</th></tr></thead><tbody>`
+      + r.st.map(x => `<tr><td>${esc(x.ref)}</td><td><b>${esc(x.status)}</b></td><td>${e(LIFECYCLE[x.status] ? LIFECYCLE[x.status].text : '')}</td></tr>`).join('') + '</tbody></table>', r.st.length));
+  }
+  if (j.gerber && (!j.gerber.exists || j.gerber.outdated)) open.push(sec('yellow', 'Gerber-Daten', `<p>${e(!j.gerber.exists ? 'noch nicht erzeugt' : 'älter als die Leiterplatte – neu erzeugen')}</p>`));
+  const lines = r.lines.map(l => `<tr><td>${esc(l.b.ref)}</td><td>${esc(l.b.value)}</td><td>${esc(l.b.lcsc || '–')}</td><td class="r">${l.need}</td><td class="r">${l.own ? l.own : ''}</td><td class="r">${l.order}</td><td class="r">${isNaN(l.price) ? '–' : nf4.format(l.price) + ' €'}</td><td class="r">${isNaN(l.sum) ? '–' : esc(euro(l.sum))}</td></tr>`).join('');
+  const d = new Date();
+  return `<!DOCTYPE html><html lang="${I18N.lang}"><head><meta charset="utf-8"><title>${e('Prüfbericht')} – ${esc(info.name)}</title><style>
+body{font:14px/1.5 "Segoe UI",system-ui,sans-serif;color:#191c23;background:#f3f4f7;margin:0;padding:28px}
+.wrap{max-width:1100px;margin:0 auto}
+header{background:#fff;border:1px solid #e1e4eb;border-radius:12px;padding:20px 24px;margin-bottom:16px}
+h1{font-size:22px;margin:0 0 4px}.m{color:#687080;font-size:12.5px}
+.big{display:flex;align-items:center;gap:12px;font-size:18px;font-weight:650;margin-top:14px}
+.big .d{width:16px;height:16px}
+.d{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:9px;vertical-align:0}
+.sum{display:grid;grid-template-columns:auto 1fr;gap:6px 18px;margin-top:14px}
+.sum div:nth-child(odd){font-weight:600}
+section{background:#fff;border:1px solid #e1e4eb;border-left:4px solid #8a919e;border-radius:12px;padding:16px 20px;margin-bottom:14px}
+section.red{border-left-color:#c62828}section.yellow{border-left-color:#e0a106}section.green{border-left-color:#17803d}
+h2{font-size:16px;margin:0 0 10px}.cnt{font-size:12px;font-weight:600;background:#eef0f5;border-radius:10px;padding:2px 8px;margin-left:6px;color:#4b5563}
+table{border-collapse:collapse;width:100%;font-size:13px}th{text-align:left;color:#687080;font-weight:600;border-bottom:1px solid #e1e4eb;padding:6px 8px}
+td{border-bottom:1px solid #f0f1f5;padding:6px 8px;vertical-align:top}td.r,th.r{text-align:right;white-space:nowrap}
+tr.err td:first-child b{color:#c62828}tr.warn td:first-child b{color:#b26a00}
+.ok{background:#e4f5ea;border:1px solid #b8e0c6;border-radius:12px;padding:16px 20px;margin-bottom:14px;color:#116330;font-weight:600}
+ul{margin:0;padding-left:20px}.cost td{border:0;padding:3px 8px}.cost tr.t td{font-weight:700;border-top:1px solid #e1e4eb}
+details summary{cursor:pointer;font-weight:600;margin-bottom:8px}
+@media print{body{background:#fff;padding:0}section,header{break-inside:avoid}}
+</style></head><body><div class="wrap">
+<header><h1>${e('Prüfbericht')}: ${esc(info.name)}${info.rev ? ` · ${e('Revision')} ${esc(info.rev)}` : ''}</h1>
+<div class="m">${esc(info.dir)} · ${e('erstellt')} ${esc(fmtDate(d.getTime()))} · KiCad Engineering Desktop</div>
+<div class="big">${dotH(r.worst)}${e(head)}</div>
+<div class="sum">${r.rows.map(x => `<div>${dotH(x[0])}${e(x[1])}</div><div>${e(x[2])}</div>`).join('')}</div></header>
+${open.length ? `<h2 style="margin:22px 4px 10px">${e('Was noch zu tun ist')}</h2>` + open.join('') : `<div class="ok">${e('Keine offenen Punkte – alles in Ordnung.')}</div>`}
+<section class="green"><h2>${e(`Kosten für ${r.n} Platine${r.n === 1 ? '' : 'n'}`)}</h2><table class="cost">
+<tr><td>${e('Bauteile (Preise laut Bibliothek)')}</td><td class="r">${esc(euro(r.total))}</td></tr>
+${r.pcb ? `<tr><td>${e('Leiterplatten')}</td><td class="r">${esc(euro(r.pcb))}</td></tr>` : ''}${r.asm ? `<tr><td>${e('Bestückung / Sonstiges')}</td><td class="r">${esc(euro(r.asm))}</td></tr>` : ''}
+<tr class="t"><td>${e('Gesamt')}</td><td class="r">${esc(euro(r.all))}</td></tr><tr><td>${e('pro Platine')}</td><td class="r">${esc(euro(r.all / r.n))}</td></tr></table>
+${r.noPrice ? `<p class="m">${e(`${r.noPrice} Positionen ohne Preis sind nicht enthalten.`)}</p>` : ''}
+<details><summary>${e('Stückliste')} (${r.lines.length})</summary><table><thead><tr><th>${e('Referenzen')}</th><th>${e('Wert')}</th><th>LCSC</th><th class="r">${e('Bedarf')}</th><th class="r">${e('Eigenes Lager')}</th><th class="r">${e('Bestellen')}</th><th class="r">${e('Preis')}</th><th class="r">${e('Summe')}</th></tr></thead><tbody>${lines}</tbody></table></details></section>
+</div></body></html>`;
 }
 
 // ================================================================== Projektaktionen: Revision, Platinenbild

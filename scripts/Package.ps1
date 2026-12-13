@@ -12,6 +12,7 @@ param(
     [int]$Platinen = 1,
     [switch]$KeinDRC,
     [switch]$KeinStep,
+    [switch]$MouserListe,
     [switch]$KeinOrdner
 )
 $ErrorActionPreference = "Stop"
@@ -106,7 +107,7 @@ try {
     if ($code -eq 0 -and (Test-Path $bdir)) { Copy-Item -Recurse -Force -LiteralPath $bdir -Destination (Join-Path $pkg "bestueckung") } else { $fails += "Bestückungsdaten" }
 
     Write-Host "3. Stückliste ..." -ForegroundColor Cyan
-    $code = Invoke-Step "Export_BOM.ps1" ("-Pfad " + (Q $sch) + " -Platinen " + $Platinen + $libArg + " -KeinOrdner")
+    $code = Invoke-Step "Export_BOM.ps1" ("-Pfad " + (Q $sch) + " -Platinen " + $Platinen + $libArg + " -Dateien " + $(if ($MouserListe) { "LCSC,BOM,Mouser" } else { "LCSC,BOM" }) + " -KeinOrdner")
     $bomDir = Join-Path $prodDir "bom"
     if (-not (Test-Path -LiteralPath $bomDir)) { $bomDir = Join-Path $projDir "bom" }   # alte Projektstruktur
     New-Item -ItemType Directory -Force -Path (Join-Path $pkg "bom") | Out-Null

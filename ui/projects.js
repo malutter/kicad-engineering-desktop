@@ -575,7 +575,9 @@ const Projects = {
     set('abDelete', fm ? s.folderOk : s.any);
     set('abCopyPath', fm ? !!this.curDir : s.any);
     set('abZip', fm ? s.folderOk : s.any);
-    $('#prHint', this.card).textContent = fm ? (this.curDir ? 'Ordner: ' + P.name(this.curDir) : '') : (s.n === 1 ? '1 Element markiert' : s.n + ' Elemente markiert');
+    const hint = $('#prHint', this.card);
+    hint.textContent = fm ? (this.curDir ? 'Ordner: ' + P.name(this.curDir) : '') : (s.n === 1 ? '1 Element markiert' : s.n + ' Elemente markiert');
+    hint.title = fm && this.curDir ? this.curDir : '';
     this.lastState = s;
   },
 
@@ -676,6 +678,98 @@ const Projects = {
     if (!ri) return null;
     return P.same(cand, ri.project_dir) || P.same(cand, ri.latest_dir) ? ri : null;
   },
+  // ============================================================== Projekt bereinigen
+  // Räumt eine Revision auf: im Auswahlfenster wird gewählt, was weg soll (Fertigungsdaten, Stücklisten,
+  // Prüfberichte/Metadaten, temporäre KiCad-Dateien, KiCad-Sicherungen, lokale Ansichtseinstellungen).
+  // Schaltplan, Layout, Projektdatei, Bibliothekstabellen und eigene Bibliotheken bleiben immer erhalten.
+  // Alles Gelöschte wandert in den Papierkorb.
+  async cleanProject() {
+    const b = await this.projectBase('ask');
+    if (!b) return;
+    const proDir = P.dir(b), name = P.name(b);
+    const od = await outDirs(proDir);
+    const ls = async d => (await this.exists(d)) ? await invoke('list_dir', { path: d }).catch(() => []) : [];
+    const cats = {
+      fert: { label: 'Fertigungsdaten', desc: 'Gerber, ODB++, IPC-2581, Bestückungsdaten, Fertigungspakete und ihre ZIP-Dateien', items: [] },
+      bom: { label: 'Stücklisten', desc: 'BOM, LCSC-, Mouser- und JLCPCB-Listen (Ordner „bom“)', items: [] },
+      misc: { label: 'Prüfberichte und Metadaten', desc: 'Prüfbericht, alte ERC-/DRC-Ergebnisse, Hinweise zum Bauteilstatus (Ordner „.misc“)', items: [] },
+      cache: { label: 'Temporäre KiCad-Dateien', desc: 'fp-info-cache, Sperrdateien (.lck), automatische Sicherungen (_autosave), .bak-Dateien', items: [] },
+      backup: { label: 'KiCad-Sicherungen', desc: `Ordner „${name}-backups“ mit den ZIP-Sicherungen, die KiCad beim Speichern anlegt`, items: [] },
+      prl: { label: 'Lokale Ansichtseinstellungen', desc: '.kicad_prl: sichtbare Lagen, Zoom, zuletzt gewählte Elemente – KiCad legt die Datei neu an', items: [] },
+    };
+    const metaRx = /(_erc|_drc)\.json$|^pruefung\.json$|_pruefbericht\.html$/i;
+    const sortProd = list => list.forEach(e => {
+      if (e.dir && e.name.toLowerCase() === 'bom') cats.bom.items.push(e);
+      else if (metaRx.test(e.name)) cats.misc.items.push(e);
+      else cats.fert.items.push(e);
+    });
+    if (od.rev) {
+      (await ls(od.cam)).forEach(e => cats.fert.items.push(e));
+      sortProd(await ls(od.prod));
+      (await ls(od.misc)).forEach(e => cats.misc.items.push(e));
+    } else {
+      sortProd(await ls(od.prod));
+      const oldBom = P.join(proDir, 'bom');
+      if (!P.same(oldBom, P.join(od.prod, 'bom')) && await this.exists(oldBom)) cats.bom.items.push({ name: 'bom', path: oldBom, dir: true, size: 0 });
+    }
+    (await ls(proDir)).forEach(e => {
+      const n = e.name.toLowerCase();
+      if (e.dir) { if (n === (name + '-backups').toLowerCase()) cats.backup.items.push(e); return; }
+      if (n === 'fp-info-cache' || n.endsWith('.lck') || n.startsWith('_autosave-') || n.endsWith('.bak') || /-bak$/.test(n) || n.startsWith('_saved_')) cats.cache.items.push(e);
+      else if (n.endsWith('.kicad_prl')) cats.prl.items.push(e);
+    });
+    // Größe und Anzahl Dateien (Ordner rekursiv, begrenzt)
+    const measure = async (e, depth = 0) => {
+      if (!e.dir) return { n: 1, size: e.size || 0 };
+      if (depth > 4) return { n: 0, size: 0 };
+      let n = 0, size = 0;
+      for (const c of await ls(e.path)) { const m = await measure(c, depth + 1); n += m.n; size += m.size; }
+      return { n, size };
+    };
+    for (const c of Object.values(cats)) {
+      c.n = 0; c.size = 0;
+      for (const e of c.items) { const m = await measure(e); c.n += m.n; c.size += m.size; }
+    }
+    const keys = Object.keys(cats).filter(k => cats[k].items.length);
+    const rev = (await Tools.revisionOf({ base: b, dir: proDir })) || '';
+    if (!keys.length) { msg.info(`„${name}“${rev ? ' (Revision ' + rev + ')' : ''} ist bereits aufgeräumt: Es gibt nichts zu bereinigen.`); return; }
+    const def = new Set(['misc', 'cache']);
+    const box = h(`<div class="clean-box">
+      ${keys.map(k => { const c = cats[k]; return `<label class="check cl-item"><input type="checkbox" data-k="${k}"${def.has(k) ? ' checked' : ''}><span><b>${esc(c.label)}</b><span class="muted small">${esc(c.desc)}</span>
+        <span class="cl-files small"><span>${c.n === 1 ? '1 Datei' : nf0.format(c.n) + ' Dateien'}</span> · ${esc(sizeText(c.size))} · <span data-no-i18n>${esc(c.items.slice(0, 4).map(e => e.name).join(', ') + (c.items.length > 4 ? ' …' : ''))}</span></span></span></label>`; }).join('')}
+      <div class="cl-bar"><button class="btn small" data-a="all">${icon('check')}Alles außer den Projektdaten</button><button class="btn small ghost" data-a="none">Nichts</button><span class="muted small cl-sum"></span></div>
+      <div class="info-box">Schaltplan, Layout, Projektdatei, Bibliothekstabellen und projekteigene Bibliotheken bleiben immer erhalten. Alles Gelöschte landet im Papierkorb.</div></div>`);
+    const upd = () => {
+      const sel = $$('input[data-k]', box).filter(i => i.checked).map(i => cats[i.dataset.k]);
+      const n = sel.reduce((s, c) => s + c.n, 0), size = sel.reduce((s, c) => s + c.size, 0);
+      $('.cl-sum', box).textContent = sel.length ? `Ausgewählt: ${n === 1 ? '1 Datei' : nf0.format(n) + ' Dateien'} · ${sizeText(size)}` : 'Nichts ausgewählt';
+    };
+    $$('input[data-k]', box).forEach(i => { i.onchange = upd; });
+    $$('[data-a]', box).forEach(btn => btn.onclick = () => { $$('input[data-k]', box).forEach(i => { i.checked = btn.dataset.a === 'all'; }); upd(); });
+    upd();
+    const ok = await dialog({
+      kind: 'question', title: 'Projekt bereinigen', wide: true, extra: box,
+      text: `${name}${rev ? '  ·  Revision ' + rev : ''}\n${od.rev || proDir}\n\nWas soll aufgeräumt werden?`,
+      buttons: [{ label: 'Bereinigen', value: true, primary: true }, { label: 'Abbrechen', value: false }],
+    });
+    if (!ok) return;
+    const chosen = $$('input[data-k]', box).filter(i => i.checked).map(i => i.dataset.k);
+    if (!chosen.length) { msg.info('Es wurde nichts ausgewählt.'); return; }
+    let paths = chosen.flatMap(k => cats[k].items.map(e => e.path));
+    const running = await invoke('running_kicad').catch(() => []);
+    if (running.length && chosen.includes('cache')) {
+      paths = paths.filter(p => !/\.lck$/i.test(p));
+      toast('KiCad ist geöffnet – Sperrdateien bleiben erhalten', true);
+    }
+    status('Projekt wird bereinigt …');
+    const errors = await invoke('delete_paths', { paths });
+    await this.reload();
+    const done = paths.length - errors.length;
+    if (errors.length) msg.warn(`${done} von ${paths.length} Einträgen entfernt. Nicht möglich (z. B. gerade geöffnet):\n\n` + errors.slice(0, 8).join('\n'));
+    else toast(`${name}: ${chosen.map(k => cats[k].label).join(', ')} bereinigt (im Papierkorb)`);
+    status(`Projekt ${name} bereinigt: ${done} Einträge in den Papierkorb`);
+  },
+
   async revision() {
     const ri = await this.revTarget();
     if (!ri) return;
@@ -821,7 +915,7 @@ const Projects = {
         'cad-data': '• das KiCad-Projekt dieser Revision wird nicht mehr gefunden: Projekt/Schaltplan/Layout öffnen, „Neue Revision“, „Prüfen“, „Fertigungspaket“ und alle Werkzeuge funktionieren für diese Revision nicht mehr\n• die Revision wird unter „Umstellen …“ als alte Struktur angezeigt',
         'cam-data': '• Gerber- und Bohrdaten werden nicht mehr gefunden („Projekt prüfen“ meldet fehlende Gerber-Daten, das Fertigungspaket erzeugt sie neu)\n• beim nächsten Erzeugen legt das Programm wieder einen Ordner „cam-data“ an',
         production: '• Bestückungsdaten, Stücklisten und Fertigungspakete werden nicht mehr gefunden\n• beim nächsten Erzeugen legt das Programm wieder einen Ordner „production“ an',
-        '.misc': '• Prüfergebnisse (pruefung.json, ERC/DRC) werden nicht mehr gefunden\n• beim nächsten „Projekt prüfen“ legt das Programm wieder einen Ordner „.misc“ an',
+        '.misc': '• Prüfberichte (HTML) werden nicht mehr gefunden\n• beim nächsten „Projekt prüfen“ legt das Programm wieder einen Ordner „.misc“ an',
       }[low];
       return msg.ask(`„${oldName}“ gehört zur festen Ordnerstruktur der Revision ${P.name(parent)}. Nach dem Umbenennen in „${newName}“:\n\n${what}\n\nTrotzdem umbenennen?`, { kind: 'warning', defaultNo: true });
     }
@@ -1046,6 +1140,7 @@ const Projects = {
       { label: 'Bestückungsdaten erzeugen …', icon: 'chip', disabled: !s.pcb, action: () => this.toTool('Bestueckung') },
       { label: 'Fertigungspaket …', icon: 'archive', disabled: !s.pcb, action: () => this.toTool('Paket') },
       { label: 'Projekt prüfen …', icon: 'check', disabled: !s.sch, action: () => this.toTool('Pruefen') },
+      { label: 'Projekt bereinigen …', icon: 'eraser', disabled: !s.pro && !s.sch && !s.pcb, action: () => this.cleanProject() },
       { label: 'Platinenbild', icon: 'photo', disabled: !s.pcb, action: () => this.board() },
       { label: 'Neue Revision …', icon: 'tag', disabled: !s.rev, action: () => this.revision() },
       '-',
@@ -1077,6 +1172,7 @@ const Projects = {
       { label: 'Bestückungsdaten erzeugen …', icon: 'chip', disabled: !s.pcb, action: () => this.toTool('Bestueckung') },
       { label: 'Fertigungspaket …', icon: 'archive', disabled: !s.pcb, action: () => this.toTool('Paket') },
       { label: 'Projekt prüfen …', icon: 'check', disabled: !s.sch, action: () => this.toTool('Pruefen') },
+      { label: 'Projekt bereinigen …', icon: 'eraser', disabled: !s.pro && !s.sch && !s.pcb, action: () => this.cleanProject() },
       { label: 'Platinenbild', icon: 'photo', disabled: !s.pcb, action: () => this.board() },
       { label: 'Neue Revision …', icon: 'tag', disabled: !s.rev, action: () => this.revision() },
       '-',

@@ -1,12 +1,16 @@
 ﻿<#
   Stueckliste (BOM) eines KiCad-Schaltplans exportieren
 
-  Erzeugt neben dem Schaltplan im Unterordner "bom":
-    <Projekt>_LCSC.csv     (-Format LCSC) Stueckliste zum Hochladen im LCSC-BOM-Tool (lcsc.com/bom):
-                           Quantity (= Menge pro Platine x Anzahl Platinen), LCSC Part Number,
-                           Manufacture Part Number, Manufacturer, Comment, Designator, Footprint
-    <Projekt>_BOM.csv      Kostenuebersicht mit Hersteller, MPN, LCSC, Lagerbestand,
-                           Einzelpreis, Zeilensumme und Gesamtsumme (fuer Excel, Trennzeichen ;)
+  Erzeugt neben dem Schaltplan im Unterordner "bom" die mit -Dateien gewaehlten Listen:
+    LCSC    <Projekt>_LCSC.csv     Stueckliste zum Hochladen im LCSC-BOM-Tool (lcsc.com/bom):
+                                   Quantity (= Menge pro Platine x Anzahl Platinen), LCSC Part Number,
+                                   Manufacture Part Number, Manufacturer, Comment, Designator, Footprint
+    BOM     <Projekt>_BOM.csv      Kostenuebersicht mit Hersteller, MPN, LCSC, Lagerbestand,
+                                   Einzelpreis, Zeilensumme und Gesamtsumme (fuer Excel, Trennzeichen ;)
+    Mouser  <Projekt>_Mouser.csv   Bestellliste fuer das Mouser-BOM-Tool
+    JLCPCB  <Projekt>_JLCPCB.csv   Bestueckungs-Stueckliste im JLCPCB-Format (PCBA):
+                                   Comment, Designator, Footprint, LCSC Part # (Mengen pro Platine)
+  Fiducials und Testpunkte sind keine Bauteile und stehen in keiner dieser Listen.
 
   - Preise und Lagerbestaende kommen aus der aktuellen Bibliothek (<LIBRARY>\symbols, per LCSC-Nummer),
     also so, wie Check_Prices sie zuletzt eingetragen hat. (Der Feldname "Price (EUR, <Menge> pcs)"
@@ -17,7 +21,7 @@
   Aufruf:  KiCad Engineering Desktop -> Werkzeuge -> BOM exportieren
            (oder Schaltplan/Projekt auf "KiCadEngineeringDesktop.exe" ziehen)
            Optionen: -Platinen 10  (Anzahl Platinen: Bestellmenge je Position = Menge pro Platine x Platinen)
-                     -Format LCSC  (Format der Bestell-Stueckliste; derzeit nur LCSC)
+                     -Dateien "LCSC,BOM,Mouser,JLCPCB"  (welche Listen; Standard LCSC,BOM)
                      -KeinOrdner   (Ausgabeordner am Ende nicht oeffnen)
 #>
 param(
@@ -26,7 +30,8 @@ param(
     [string]$LibraryRoot = "",
     [ValidateSet("LCSC")][string]$Format = "LCSC",
     [string]$EigenesLager = "",    # JSON-Datei mit eigenem Bestand (LCSC-Nummer -> Stueck); wird von der Bestellmenge abgezogen
-    [switch]$MouserListe,          # zusaetzlich <Projekt>_Mouser.csv fuer das Mouser-BOM-Tool
+    [switch]$MouserListe,          # zusaetzlich <Projekt>_Mouser.csv fuer das Mouser-BOM-Tool (wie "Mouser" in -Dateien)
+    [string]$Dateien = "",         # Komma-Liste: LCSC, BOM, Mouser, JLCPCB (leer = LCSC,BOM)
     [switch]$KeinOrdner
 )
 $ErrorActionPreference = "Stop"
@@ -43,8 +48,12 @@ function Find-LibraryRoot([string]$Start) {
     throw "Bibliotheksordner nicht gefunden (Ordner mit 'symbols' und 'footprints'). Bitte -LibraryRoot angeben."
 }
 if (-not $LibraryRoot) { $LibraryRoot = Find-LibraryRoot $PSScriptRoot }
+$want = @{}
+foreach ($d in (($(if ($Dateien) { $Dateien } else { "LCSC,BOM" })) -split '[,;\s]+')) { if ($d) { $want[$d.Trim().ToUpperInvariant()] = $true } }
+if ($MouserListe) { $want["MOUSER"] = $true }
 
 try {
+    if (-not ($want["LCSC"] -or $want["BOM"] -or $want["MOUSER"] -or $want["JLCPCB"])) { throw "keine Datei zum Erzeugen gewaehlt" }
     # ---- 1. Schaltplan bestimmen ---------------------------------------------------------
     if (-not $Pfad -and $KED) { throw "kein Schaltplan angegeben" }
     if (-not $Pfad) {
@@ -112,7 +121,6 @@ try {
         "--field-delimiter", ",", "--string-delimiter", '"', "--ref-delimiter", ", ", "--ref-range-delimiter", "", $Pfad)
     $rows = @(Import-Csv -LiteralPath $tmp -Encoding UTF8)
     Remove-Item -ErrorAction SilentlyContinue $tmp
-    if ($rows.Count -eq 0) { throw "Stueckliste ist leer" }
 
     # ---- 3b. Bauteilstatus (EOL, NRND, Gesperrt) ------------------------------------------
     $stIssues = @(); $stByRef = @{}
@@ -122,6 +130,15 @@ try {
         $stIssues = @(Get-PartStatusIssues $LibraryRoot $Pfad)
         $stByRef = Get-PartStatusByRef $stIssues
     }
+    # Fiducials und Testpunkte gehoeren in keine Stueckliste
+    if (Get-Command Test-KedNonPart -ErrorAction SilentlyContinue) {
+        $np = @($rows | Where-Object { Test-KedNonPart $_.Ref $_.Value $_.Footprint })
+        if ($np.Count) {
+            $rows = @($rows | Where-Object { -not (Test-KedNonPart $_.Ref $_.Value $_.Footprint) })
+            Write-Host ("Nicht in der Stueckliste (Fiducials/Testpunkte): {0}" -f (($np | ForEach-Object { $_.Ref }) -join ", ")) -ForegroundColor DarkGray
+        }
+    }
+    if ($rows.Count -eq 0) { throw "Stueckliste ist leer" }
 
     # ---- 4. Aktuelle Preise und Lagerbestaende aus der Bibliothek -------------------------
     $libInfo = @{}
@@ -207,28 +224,34 @@ try {
         $lines += ""; $lines += (& $q ("ACHTUNG: Auf der Platine befinden sich {0} Bauteile mit Status EOL, NRND oder Gesperrt (Spalte Status, Details in HINWEIS_Bauteilstatus.txt)" -f $stIssues.Count))
     }
     $lines += ""; $lines += (& $q ("Preise: LCSC, Staffel $qtyText Stueck, Stand laut Bibliothek; erzeugt " + (Get-Date -Format "dd.MM.yyyy HH:mm")))
-    $bomFile = Join-Path $outDir ($name + "_BOM.csv")
-    [IO.File]::WriteAllText($bomFile, (($lines -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $true))
+    $bomFile = $null
+    if ($want["BOM"]) {
+        $bomFile = Join-Path $outDir ($name + "_BOM.csv")
+        [IO.File]::WriteAllText($bomFile, (($lines -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $true))
+    }
 
     # ---- 6. Bestell-Stueckliste im gewaehlten Format ---------------------------------------
     # LCSC-BOM-Tool: CSV (Komma), mindestens "Quantity" und LCSC-Nummer bzw. Herstellernummer;
     # die Spalten werden beim Hochladen zugeordnet. Quantity = Bestellmenge fuer alle Platinen.
-    $orderFile = Join-Path $outDir ($name + "_LCSC.csv")
     $cq = { param($v) '"' + ([string]$v).Replace('"', '""') + '"' }
-    $ol = @((@("Quantity", "LCSC Part Number", "Manufacture Part Number", "Manufacturer", "Comment", "Designator", "Footprint") | ForEach-Object { & $cq $_ }) -join ",")
-    $saved = 0
-    foreach ($r in $rows) {
-        $qty = [int](Get-Number $r.Qty)
-        $order = Get-OrderQty $r ($qty * $Platinen)
-        if ($order -le 0) { $saved++; continue }
-        $ol += ((@($order, ([string]$r.LCSC).Trim(), $r.MPN, $r.Manufacturer, $r.Value, $r.Ref, ($r.Footprint -replace '^[^:]*:', '')) | ForEach-Object { & $cq $_ }) -join ",")
+    $orderFile = $null
+    if ($want["LCSC"]) {
+        $orderFile = Join-Path $outDir ($name + "_LCSC.csv")
+        $ol = @((@("Quantity", "LCSC Part Number", "Manufacture Part Number", "Manufacturer", "Comment", "Designator", "Footprint") | ForEach-Object { & $cq $_ }) -join ",")
+        $saved = 0
+        foreach ($r in $rows) {
+            $qty = [int](Get-Number $r.Qty)
+            $order = Get-OrderQty $r ($qty * $Platinen)
+            if ($order -le 0) { $saved++; continue }
+            $ol += ((@($order, ([string]$r.LCSC).Trim(), $r.MPN, $r.Manufacturer, $r.Value, $r.Ref, ($r.Footprint -replace '^[^:]*:', '')) | ForEach-Object { & $cq $_ }) -join ",")
+        }
+        [IO.File]::WriteAllText($orderFile, (($ol -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $false))
+        if ($saved -gt 0) { Write-Host ("{0} Positionen komplett aus dem eigenen Lager, nicht in der Bestellliste" -f $saved) -ForegroundColor Green }
     }
-    [IO.File]::WriteAllText($orderFile, (($ol -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $false))
-    if ($saved -gt 0) { Write-Host ("{0} Positionen komplett aus dem eigenen Lager, nicht in der Bestellliste" -f $saved) -ForegroundColor Green }
 
     # ---- 6b. Mouser-Bestellliste (Mouser-Nummer, sonst Herstellernummer) -----------------------
     $mouserFile = $null
-    if ($MouserListe) {
+    if ($want["MOUSER"]) {
         $mouserFile = Join-Path $outDir ($name + "_Mouser.csv")
         $ml = @((@("Mouser Part Number", "Manufacturer Part Number", "Manufacturer", "Quantity", "Customer Part Number") | ForEach-Object { & $cq $_ }) -join ",")
         $noNr = 0
@@ -246,6 +269,19 @@ try {
         if ($noNr) { Write-Host ("   Mouser-Liste: {0} Positionen ohne Mouser- und Herstellernummer" -f $noNr) -ForegroundColor Yellow }
     }
 
+    # ---- 6c. JLCPCB-Stueckliste fuer die Bestueckung (PCBA) ------------------------------------
+    # Standardformat von JLCPCB: Comment, Designator, Footprint, LCSC Part # (Mengen ergeben sich aus den
+    # Designatoren, pro Platine); passt zur CPL-Datei aus "Bestueckungsdaten erzeugen" (Format JLCPCB)
+    $jlcFile = $null
+    if ($want["JLCPCB"]) {
+        $jlcFile = Join-Path $outDir ($name + "_JLCPCB.csv")
+        $jl = @((@("Comment", "Designator", "Footprint", "LCSC Part #") | ForEach-Object { & $cq $_ }) -join ",")
+        foreach ($r in $rows) {
+            $jl += ((@($r.Value, (([string]$r.Ref) -replace '\s*,\s*', ','), ($r.Footprint -replace '^[^:]*:', ''), ([string]$r.LCSC).Trim()) | ForEach-Object { & $cq $_ }) -join ",")
+        }
+        [IO.File]::WriteAllText($jlcFile, (($jl -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $false))
+    }
+
     # ---- 7. Zusammenfassung ------------------------------------------------------------------
     Write-Host ""
     Write-Host ("{0} Positionen, {1} Bauteile pro Platine" -f $rows.Count, $nParts)
@@ -258,10 +294,12 @@ try {
     if (Get-Command Write-PartStatusNote -ErrorAction SilentlyContinue) { Write-PartStatusNote $stIssues $outDir ("Stueckliste " + $name) }
     Write-Host ""
     Write-Host "Gespeichert:"
-    Write-Host ("   {0}   (fuer das LCSC-BOM-Tool: lcsc.com/bom, Mengen fuer {1} Platine{2})" -f $orderFile, $Platinen, $(if ($Platinen -ne 1) { "n" } else { "" }))
-    Write-Host ("   {0}   (Kostenuebersicht)" -f $bomFile)
+    if ($orderFile) { Write-Host ("   {0}   (fuer das LCSC-BOM-Tool: lcsc.com/bom, Mengen fuer {1} Platine{2})" -f $orderFile, $Platinen, $(if ($Platinen -ne 1) { "n" } else { "" })) }
+    if ($bomFile) { Write-Host ("   {0}   (Kostenuebersicht)" -f $bomFile) }
     if ($mouserFile) { Write-Host ("   {0}   (fuer das Mouser-BOM-Tool: mouser.de/BOMTool)" -f $mouserFile) }
-    if (-not $KeinOrdner) { Start-Process explorer.exe -ArgumentList ('/select,"' + $orderFile + '"') }
+    if ($jlcFile) { Write-Host ("   {0}   (JLCPCB-Bestueckung, Mengen pro Platine)" -f $jlcFile) }
+    $first = @($orderFile, $bomFile, $mouserFile, $jlcFile) | Where-Object { $_ } | Select-Object -First 1
+    if (-not $KeinOrdner -and $first) { Start-Process explorer.exe -ArgumentList ('/select,"' + $first + '"') }
 } catch {
     Write-Host ""
     Write-Host ("FEHLER: {0}" -f $_.Exception.Message) -ForegroundColor Red

@@ -177,9 +177,35 @@ const App = {
   async setMode(mode, page) {
     if (this.mode === 'lib' && mode !== 'lib' && !await LibDesk.confirmLeave()) return;
     LibDesk.dirty = false;
-    this.applyMode(mode);
-    // gemeinsame Seiten (Dokumentation, Einstellungen) bleiben offen
-    this.go(page || (['docs', 'settings'].includes(this.page) ? this.page : MODE_PAGES[this.mode][0]));
+    const target = mode === 'lib' ? 'lib' : 'eng';
+    const swap = () => {
+      this.applyMode(target);
+      // gemeinsame Seiten (Dokumentation, Einstellungen) bleiben offen
+      this.go(page || (['docs', 'settings'].includes(this.page) ? this.page : MODE_PAGES[this.mode][0]));
+    };
+    if (target === this.mode) { swap(); return; }
+    await this.modeFade(target, swap);
+  },
+  // Überblendung beim Wechsel zwischen Engineering und Library Desktop: ein Schleier in der Farbe des
+  // Zielbereichs blendet ein, darunter wird umgeschaltet, dann blendet er mit dem Logo wieder aus
+  async modeFade(target, swap) {
+    const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce || this._fading) { swap(); return; }
+    this._fading = true;
+    const veil = document.createElement('div');
+    veil.className = 'mode-veil mv-' + target;
+    veil.innerHTML = `<div class="mv-logo">${icon(target === 'lib' ? 'library' : 'chip')}</div><div class="mv-name">${esc(MODE_NAMES[target])}</div>`;
+    document.body.appendChild(veil);
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    try {
+      await veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: 'ease-out', fill: 'forwards' }).finished.catch(() => {});
+      swap();
+      await wait(140);
+      await veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 380, easing: 'ease-in-out', fill: 'forwards' }).finished.catch(() => {});
+    } finally {
+      veil.remove();
+      this._fading = false;
+    }
   },
 
   // ------------------------------------------------------------ Darstellung

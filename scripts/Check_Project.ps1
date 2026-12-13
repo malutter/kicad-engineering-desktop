@@ -2,12 +2,15 @@
   Check_Project.ps1  -  Prüfung eines KiCad-Projekts vor der Fertigung
 
   Prüft Schaltplan (ERC), Leiterplatte (DRC inkl. Abgleich mit dem Schaltplan) und liest die Stückliste.
-  Das Ergebnis steht in <Projekt>\<Revision>\.misc\pruefung.json; die App bewertet daraus zusammen mit den
-  Preisen und Lagerbeständen der Bibliothek die Ampel und die Kosten.
+  Das Ergebnis (JSON) geht nach -Ergebnis (Standard: %TEMP%); die App bewertet daraus zusammen mit den
+  Preisen und Lagerbeständen der Bibliothek die Ampel und die Kosten und schreibt den Prüfbericht als
+  HTML-Datei nach <Projekt>\<Revision>\.misc\<Projekt>_Pruefbericht.html. Im Projekt entstehen sonst
+  keine Dateien (ERC- und DRC-Berichte liegen nur vorübergehend in %TEMP%).
 #>
 param(
     [string]$Pfad = "",
-    [string]$LibraryRoot = ""
+    [string]$LibraryRoot = "",
+    [string]$Ergebnis = ""
 )
 $ErrorActionPreference = "Stop"
 $KED = [bool]$env:KED_HOST
@@ -60,6 +63,21 @@ try {
         $camDir = $prodDir; $miscDir = $prodDir
     }
     New-Item -ItemType Directory -Force -Path $miscDir | Out-Null
+    # Dateien früherer Versionen (JSON-Ergebnis, ERC-/DRC-Berichte) entfernen: es bleibt nur der HTML-Bericht
+    foreach ($old in @("pruefung.json", ($name + "_ERC.json"), ($name + "_DRC.json"))) {
+        $op = Join-Path $miscDir $old
+        if (Test-Path -LiteralPath $op) { Remove-Item -LiteralPath $op -Force -ErrorAction SilentlyContinue }
+    }
+    if (-not $Ergebnis) { $Ergebnis = Join-Path $env:TEMP "KED_pruefung.json" }
+    # Verstöße für den Bericht: Schwere, Art, Text, Blatt/Gruppe, betroffene Elemente mit Position
+    function ConvertTo-Findings($list, [string]$group = "", [string]$sheet = "") {
+        $out = @()
+        foreach ($v in @($list | Where-Object { $_ }) | Select-Object -First 400) {
+            $its = @(foreach ($it in @($v.items)) { if ($it) { [ordered]@{ d = [string]$it.description; x = $(if ($it.pos) { [math]::Round([double]$it.pos.x, 2) } else { $null }); y = $(if ($it.pos) { [math]::Round([double]$it.pos.y, 2) } else { $null }) } } })
+            $out += [ordered]@{ sev = [string]$v.severity; type = [string]$v.type; desc = [string]$v.description; group = $group; sheet = $sheet; items = $its }
+        }
+        return ,$out
+    }
 
     function Get-Rev([string]$f) {
         if (-not (Test-Path -LiteralPath $f)) { return "" }
@@ -82,7 +100,7 @@ try {
         $n = 0
         foreach ($v in $list) {
             $n++
-            if ($n -gt 150) { Write-Host ("   … und {0} weitere (siehe {1})" -f ($list.Count - 150), $rep) -ForegroundColor DarkGray; break }
+            if ($n -gt 150) { Write-Host ("   … und {0} weitere (alle im Prüfbericht)" -f ($list.Count - 150)) -ForegroundColor DarkGray; break }
             $sev = [string]$v.severity
             $col = if ($sev -eq "error") { "Red" } else { "Yellow" }
             $sevTxt = if ($sev -eq "error") { "Fehler" } elseif ($sev) { "Warnung" } else { "Hinweis" }
@@ -99,12 +117,14 @@ try {
 
     # ---- 1. ERC ---------------------------------------------------------------------------------
     Write-Host "1. Schaltplan prüfen (ERC) ..." -ForegroundColor Cyan
-    $erc = [ordered]@{ ran = $false; errors = 0; warnings = 0; items = @() }
+    $erc = [ordered]@{ ran = $false; errors = 0; warnings = 0; items = @(); list = @() }
     if ($res.sch) {
-        $rep = Join-Path $miscDir ($name + "_ERC.json")
+        $rep = Join-Path $env:TEMP ("erc_" + [guid]::NewGuid().ToString("N") + ".json")
         [void](Invoke-KiCadCli @("sch", "erc", "--output", $rep, "--format", "json", "--severity-error", "--severity-warning", "--units", "mm", $sch) -AllowFail)
         if (Test-Path $rep) {
             $j = Get-Content $rep -Raw -Encoding UTF8 | ConvertFrom-Json
+            Remove-Item -LiteralPath $rep -Force -ErrorAction SilentlyContinue
+            foreach ($s in @($j.sheets)) { $erc.list += (ConvertTo-Findings $s.violations "" ([string]$s.path)) }
             $all = @(); foreach ($s in @($j.sheets)) { $all += @($s.violations) }
             $erc.ran = $true
             $erc.errors = @($all | Where-Object { $_.severity -eq "error" }).Count
@@ -118,12 +138,14 @@ try {
 
     # ---- 2. DRC ---------------------------------------------------------------------------------
     Write-Host "2. Leiterplatte prüfen (DRC, Abgleich mit dem Schaltplan) ..." -ForegroundColor Cyan
-    $drc = [ordered]@{ ran = $false; errors = 0; warnings = 0; unconnected = 0; parity = 0; items = @() }
+    $drc = [ordered]@{ ran = $false; errors = 0; warnings = 0; unconnected = 0; parity = 0; items = @(); list = @() }
     if ($res.pcb) {
-        $rep = Join-Path $miscDir ($name + "_DRC.json")
+        $rep = Join-Path $env:TEMP ("drc_" + [guid]::NewGuid().ToString("N") + ".json")
         [void](Invoke-KiCadCli @("pcb", "drc", "--output", $rep, "--format", "json", "--schematic-parity", "--severity-error", "--severity-warning", "--units", "mm", $pcb) -AllowFail)
         if (Test-Path $rep) {
             $j = Get-Content $rep -Raw -Encoding UTF8 | ConvertFrom-Json
+            Remove-Item -LiteralPath $rep -Force -ErrorAction SilentlyContinue
+            $drc.list = @((ConvertTo-Findings $j.violations "Designregeln") + (ConvertTo-Findings $j.unconnected_items "Nicht verbunden") + (ConvertTo-Findings $j.schematic_parity "Abgleich mit dem Schaltplan"))
             $v = @($j.violations)
             $drc.ran = $true
             $drc.errors = @($v | Where-Object { $_.severity -eq "error" }).Count
@@ -154,6 +176,9 @@ try {
         $bom = @(Import-Csv -LiteralPath $tmp -Encoding UTF8 | ForEach-Object {
             [ordered]@{ ref = $_.Ref; value = $_.Value; footprint = $_.Footprint; qty = [int]("0" + ($_.Qty -replace '\D', '')); lcsc = ([string]$_.LCSC).Trim(); mpn = $_.MPN; manufacturer = $_.Manufacturer; mouser = $_.Mouser }
         })
+        # Fiducials und Testpunkte sind keine Bauteile (keine Bestellung, keine Preise)
+        $stScript0 = Join-Path $PSScriptRoot "KED_Status.ps1"
+        if (Test-Path -LiteralPath $stScript0) { . $stScript0; $bom = @($bom | Where-Object { -not (Test-KedNonPart $_.ref $_.value $_.footprint) }) }
         Remove-Item -ErrorAction SilentlyContinue $tmp
         Write-Host ("   {0} Positionen" -f $bom.Count)
     }
@@ -183,10 +208,11 @@ try {
     $res.status = $stat
 
     $res.erc = $erc; $res.drc = $drc; $res.bom = $bom; $res.gerber = $ger
-    $out = Join-Path $miscDir "pruefung.json"
-    [IO.File]::WriteAllText($out, ($res | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding $false))
-    Write-Host ""
-    Write-Host ("Ergebnis: {0}" -f $out) -ForegroundColor DarkGray
+    $res.misc = $miscDir
+    $res.generated = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss")
+    $od = Split-Path $Ergebnis -Parent
+    if ($od) { New-Item -ItemType Directory -Force -Path $od | Out-Null }
+    [IO.File]::WriteAllText($Ergebnis, ($res | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
 } catch {
     Write-Host ("FEHLER: {0}" -f $_.Exception.Message) -ForegroundColor Red
     exit 1

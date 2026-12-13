@@ -3,10 +3,13 @@
 
   -Aktion Gerber        Gerber-Dateien aller Kupfer-, Lötstopp-, Pasten-, Bestückungsdruck- und
                         Umrisslagen plus Bohrdaten (Excellon, getrennt PTH/NPTH) und Bohrplan
-      -Format Standard  RS-274X mit X2-Attributen und Netzliste, Endung .gbr, Gerber-Jobdatei
-      -Format JLCPCB    Einstellungen nach JLCPCB-Empfehlung: Protel-Endungen (.GTL, .GBL ...),
-                        ohne X2/Netzliste, Lötstopp vom Bestückungsdruck abgezogen, Bohrdaten in mm
-      Ausgabe:  <Projekt>\<Revision>\cam-data\gerber_<format>\  und  ...\cam-data\<Projekt>_gerber_<format>.zip
+      -Format  Komma-Liste, jedes Format in einem eigenen Ordner unter cam-data:
+         Standard  RS-274X mit X2-Attributen und Netzliste, Endung .gbr, Gerber-Jobdatei  -> gerber_standard\
+         JLCPCB    Einstellungen nach JLCPCB-Empfehlung: Protel-Endungen (.GTL, .GBL ...),
+                   ohne X2/Netzliste, Lötstopp vom Bestückungsdruck abgezogen, Bohrdaten in mm -> gerber_jlcpcb\
+         ODB       ODB++-Archiv (alle Fertigungsdaten in einer Datei)                    -> odb\
+         IPC2581   IPC-2581 Version C (XML mit Lagen, Bohrungen, Bauteilen, Stückliste)   -> ipc2581\
+      Ausgabe:  <Projekt>\<Revision>\cam-data\<ordner>\  und je Format ...\cam-data\<Projekt>_<ordner>.zip
 
   -Aktion Bestueckung   Bestückungsdaten (Pick & Place) aller Bauteile: Referenz, Mittelpunkt X/Y (mm),
                         Drehwinkel, Seite sowie Wert, Footprint, Hersteller, MPN, LCSC, Mouser, Beschreibung
@@ -95,73 +98,96 @@ try {
     $outFiles = @()
 
     if ($Aktion -eq "Gerber") {
-        $jlc = $Format -eq "JLCPCB"
-        $fmtName = if ($jlc) { "jlcpcb" } else { "standard" }
-        Write-Host ("Format:       {0}" -f $(if ($jlc) { "JLCPCB (Protel-Endungen, ohne X2, Bohrdaten in mm)" } else { "Standard RS-274X mit X2-Attributen" }))
+        # Formate: Komma-Liste aus Standard, JLCPCB, ODB, IPC2581; jedes in einem eigenen Ordner unter cam-data
+        $fmts = @()
+        foreach ($x in ($Format -split '[,;\s]+')) {
+            $k = switch -regex ($x.Trim()) { '^(?i)standard$' { "Standard" } '^(?i)jlcpcb$' { "JLCPCB" } '^(?i)odb(\+\+)?$' { "ODB" } '^(?i)ipc-?2581$' { "IPC2581" } default { "" } }
+            if ($k -and $fmts -notcontains $k) { $fmts += $k }
+        }
+        if (-not $fmts.Count) { throw "kein Format gewaehlt (Standard, JLCPCB, ODB, IPC2581)" }
+        $fmtText = @{ Standard = "Gerber Standard (RS-274X mit X2-Attributen)"; JLCPCB = "Gerber JLCPCB (Protel-Endungen, ohne X2, Bohrdaten in mm)"; ODB = "ODB++"; IPC2581 = "IPC-2581 (Version C)" }
+        Write-Host ("Formate:      {0}" -f (($fmts | ForEach-Object { $fmtText[$_] }) -join ", "))
         Write-Host ""
+        $step = 0
 
-        # ---- 1. Designregeln prüfen ----------------------------------------------------------
+        # ---- Designregeln prüfen (einmal für alle Formate) -------------------------------------
         if (-not $KeinDRC) {
-            Write-Host "1. Designregeln prüfen (DRC) ..." -ForegroundColor Cyan
-            New-Item -ItemType Directory -Force -Path $miscDir | Out-Null
-            $rep = Join-Path $miscDir ($name + "_DRC.json")
+            $step++
+            Write-Host ("{0}. Designregeln prüfen (DRC) ..." -f $step) -ForegroundColor Cyan
+            $rep = Join-Path $env:TEMP ("drc_" + [guid]::NewGuid().ToString("N") + ".json")
             [void](Invoke-KiCadCli @("pcb", "drc", "--output", $rep, "--format", "json", "--severity-error", "--units", "mm", $pcb) -AllowFail)
             $nErr = 0; $nUnc = 0
             if (Test-Path $rep) {
                 $j = Get-Content $rep -Raw -Encoding UTF8 | ConvertFrom-Json
+                Remove-Item -LiteralPath $rep -Force -ErrorAction SilentlyContinue
                 $nErr = @($j.violations).Count
                 $nUnc = @($j.unconnected_items).Count
                 foreach ($v in @($j.violations) | Select-Object -First 15) { Write-Host ("   " + $v.description) -ForegroundColor Red }
             }
             if ($nErr -gt 0 -or $nUnc -gt 0) {
-                Write-Host ("FEHLER: DRC meldet {0} Fehler und {1} nicht verbundene Elemente (Bericht: {2})." -f $nErr, $nUnc, $rep) -ForegroundColor Red
-                Write-Host "   Bitte im Layout-Editor beheben oder die DRC-Prüfung im Werkzeug abschalten." -ForegroundColor Yellow
+                Write-Host ("FEHLER: DRC meldet {0} Fehler und {1} nicht verbundene Elemente." -f $nErr, $nUnc) -ForegroundColor Red
+                Write-Host "   Bitte im Layout-Editor beheben (oder „Projekt prüfen“ für Details) oder die DRC-Prüfung im Werkzeug abschalten." -ForegroundColor Yellow
                 exit 1
             }
             Write-Host "   keine Fehler" -ForegroundColor Green
         }
 
-        # ---- 2. Lagen bestimmen ------------------------------------------------------------------
+        # Lagen für die Gerber-Formate
         $txt = [IO.File]::ReadAllText($pcb, [Text.Encoding]::UTF8)
         $inner = @([regex]::Matches($txt, '\(\d+\s+"(In\d+\.Cu)"\s') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
         $layers = @("F.Cu") + $inner + @("B.Cu", "F.Paste", "B.Paste", "F.Silkscreen", "B.Silkscreen", "F.Mask", "B.Mask", "Edge.Cuts")
-        Write-Host ("2. Lagen ({0} Kupferlagen): {1}" -f (2 + $inner.Count), ($layers -join ", ")) -ForegroundColor Cyan
-
         New-Item -ItemType Directory -Force -Path $camDir | Out-Null
-        $gdir = Join-Path $camDir ("gerber_" + $fmtName)
-        if (Test-Path $gdir) { Get-ChildItem $gdir -File | Remove-Item -Force }   # alte Dateien weg, damit nichts Veraltetes mitkommt
-        New-Item -ItemType Directory -Force -Path $gdir | Out-Null
+        $total = 0
 
-        $gargs = @("pcb", "export", "gerbers", "--output", ($gdir + "\"), "--layers", ($layers -join ","))
-        if ($jlc) { $gargs += @("--subtract-soldermask", "--no-x2", "--no-netlist") }
-        else      { $gargs += @("--no-protel-ext") }
-        $gargs += $pcb
-        Write-Host "3. Gerber-Dateien erzeugen ..." -ForegroundColor Cyan
-        [void](Invoke-KiCadCli $gargs)
+        foreach ($fm in $fmts) {
+            $step++
+            Write-Host ""
+            Write-Host ("{0}. {1} ..." -f $step, $fmtText[$fm]) -ForegroundColor Cyan
+            $sub = switch ($fm) { "Standard" { "gerber_standard" } "JLCPCB" { "gerber_jlcpcb" } "ODB" { "odb" } "IPC2581" { "ipc2581" } }
+            $gdir = Join-Path $camDir $sub
+            if (Test-Path $gdir) { Get-ChildItem $gdir -File | Remove-Item -Force }   # alte Dateien weg, damit nichts Veraltetes mitkommt
+            New-Item -ItemType Directory -Force -Path $gdir | Out-Null
 
-        # ---- 3. Bohrdaten ----------------------------------------------------------------------------
-        Write-Host "4. Bohrdaten (Excellon, PTH/NPTH getrennt) und Bohrplan erzeugen ..." -ForegroundColor Cyan
-        $dargs = @("pcb", "export", "drill", "--output", ($gdir + "\"), "--format", "excellon", "--drill-origin", "absolute",
-                   "--excellon-units", "mm", "--excellon-zeros-format", "decimal", "--excellon-oval-format", "alternate",
-                   "--excellon-separate-th", "--generate-map", "--map-format", "gerberx2", $pcb)
-        [void](Invoke-KiCadCli $dargs)
+            if ($fm -eq "Standard" -or $fm -eq "JLCPCB") {
+                $jlc = $fm -eq "JLCPCB"
+                Write-Host ("   Lagen ({0} Kupferlagen): {1}" -f (2 + $inner.Count), ($layers -join ", ")) -ForegroundColor DarkGray
+                $gargs = @("pcb", "export", "gerbers", "--output", ($gdir + "\"), "--layers", ($layers -join ","))
+                if ($jlc) { $gargs += @("--subtract-soldermask", "--no-x2", "--no-netlist") }
+                else      { $gargs += @("--no-protel-ext") }
+                $gargs += $pcb
+                [void](Invoke-KiCadCli $gargs)
+                Write-Host "   Bohrdaten (Excellon, PTH/NPTH getrennt) und Bohrplan ..." -ForegroundColor DarkGray
+                $dargs = @("pcb", "export", "drill", "--output", ($gdir + "\"), "--format", "excellon", "--drill-origin", "absolute",
+                           "--excellon-units", "mm", "--excellon-zeros-format", "decimal", "--excellon-oval-format", "alternate",
+                           "--excellon-separate-th", "--generate-map", "--map-format", "gerberx2", $pcb)
+                [void](Invoke-KiCadCli $dargs)
+            }
+            elseif ($fm -eq "ODB") {
+                [void](Invoke-KiCadCli @("pcb", "export", "odb", "--output", (Join-Path $gdir ($name + "_odb.zip")), "--compression", "zip", "--units", "mm", $pcb))
+            }
+            else {
+                [void](Invoke-KiCadCli @("pcb", "export", "ipc2581", "--output", (Join-Path $gdir ($name + "_IPC2581.xml")), "--version", "C", "--units", "mm",
+                    "--bom-col-mfg-pn", "MPN", "--bom-col-mfg", "Manufacturer", "--bom-col-dist-pn", "LCSC", $pcb))
+            }
 
-        $files = @(Get-ChildItem $gdir -File)
-        foreach ($f in $files) { Write-Host ("   " + $f.Name) -ForegroundColor Gray }
-        if ($files.Count -eq 0) { throw "es wurden keine Dateien erzeugt" }
-        $outFiles += $gdir
+            $files = @(Get-ChildItem $gdir -File)
+            foreach ($f in $files) { Write-Host ("   " + $f.Name) -ForegroundColor Gray }
+            if ($files.Count -eq 0) { throw ("{0}: es wurden keine Dateien erzeugt" -f $fmtText[$fm]) }
+            $total += $files.Count
+            $outFiles += $gdir
 
-        # ---- 4. ZIP --------------------------------------------------------------------------------
-        if (-not $KeinZip) {
-            $zip = Join-Path $camDir ($name + "_gerber_" + $fmtName + ".zip")
-            if (Test-Path $zip) { Remove-Item $zip -Force }
-            Compress-Archive -Path (Join-Path $gdir "*") -DestinationPath $zip -Force
-            Write-Host ("5. ZIP-Datei: {0}" -f $zip) -ForegroundColor Cyan
-            $outFiles = @($zip) + $outFiles
+            # ZIP zum Hochladen (ODB++ ist bereits ein Archiv)
+            if (-not $KeinZip -and $fm -ne "ODB") {
+                $zip = Join-Path $camDir ($name + "_" + $sub + ".zip")
+                if (Test-Path $zip) { Remove-Item $zip -Force }
+                Compress-Archive -Path (Join-Path $gdir "*") -DestinationPath $zip -Force
+                Write-Host ("   ZIP: {0}" -f $zip) -ForegroundColor DarkGray
+            }
         }
         Write-Host ""
-        Write-Host ("Fertig: {0} Dateien" -f $files.Count) -ForegroundColor Green
-        if ($jlc) { Write-Host "Die ZIP-Datei kann direkt bei JLCPCB hochgeladen werden (Gerber-Upload)." -ForegroundColor DarkGray }
+        Write-Host ("Fertig: {0} Dateien in {1} Format{2}" -f $total, $fmts.Count, $(if ($fmts.Count -ne 1) { "en" } else { "" })) -ForegroundColor Green
+        if ($fmts -contains "JLCPCB" -and -not $KeinZip) { Write-Host "Die ZIP-Datei von gerber_jlcpcb kann direkt bei JLCPCB hochgeladen werden (Gerber-Upload)." -ForegroundColor DarkGray }
+        if ($outFiles.Count -gt 1) { $outFiles = @($camDir) }
     }
     else {
         # ================================ Bestückungsdaten ==========================================
@@ -226,12 +252,14 @@ try {
             [IO.File]::WriteAllText($cpl, (($l -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $false))
             # passende JLCPCB-Stückliste (gleiche Bauteile, gruppiert nach LCSC-Nummer/Wert/Footprint)
             $bom = Join-Path $bdir ($name + "_BOM_JLCPCB.csv")
-            $g = $rows | Group-Object { $_.LCSC + "|" + $_.Val + "|" + $_.Fp }
+            # Fiducials und Testpunkte: in der CPL (Position und Winkel), aber nicht in der Stückliste
+            $bomRows = @($rows | Where-Object { -not ((Get-Command Test-KedNonPart -ErrorAction SilentlyContinue) -and (Test-KedNonPart $_.Ref $_.Val $_.Fp)) })
+            $g = $bomRows | Group-Object { $_.LCSC + "|" + $_.Val + "|" + $_.Fp }
             $l = @("Comment,Designator,Footprint,LCSC Part #")
             foreach ($x in $g) { $f = $x.Group[0]; $l += (@($f.Val, (($x.Group | ForEach-Object { $_.Ref }) -join ","), $f.Fp, $f.LCSC) | ForEach-Object { & $q $_ }) -join "," }
             [IO.File]::WriteAllText($bom, (($l -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $false))
             $outFiles += @($cpl, $bom)
-            $noLcsc = @($rows | Where-Object { -not $_.LCSC })
+            $noLcsc = @($bomRows | Where-Object { -not $_.LCSC })
             if ($noLcsc.Count) { Write-Host ("   ohne LCSC-Nummer (werden von JLCPCB nicht bestückt): " + (($noLcsc | ForEach-Object { $_.Ref }) -join ", ")) -ForegroundColor Yellow }
             Write-Host "   Hinweis: JLCPCB zeigt die Drehwinkel in der Vorschau; einzelne Footprints müssen dort ggf. gedreht werden." -ForegroundColor DarkGray
         } else {

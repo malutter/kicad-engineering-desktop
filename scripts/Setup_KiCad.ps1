@@ -16,7 +16,7 @@
   Das Skript kann beliebig oft ausgefuehrt werden.
 #>
 param(
-    [string]$KicadVersion = "10.0",
+    [string]$KicadVersion = "",     # leer = automatisch: neueste installierte KiCad-Version (z. B. 10.0)
     [string]$LibraryRoot = ""
 )
 $ErrorActionPreference = "Stop"
@@ -37,6 +37,19 @@ function Find-LibraryRoot([string]$Start) {
 if (-not $LibraryRoot) { $LibraryRoot = Find-LibraryRoot $PSScriptRoot }
 $Lib = (Resolve-Path $LibraryRoot).Path
 $LibFwd = $Lib -replace '\\', '/'
+# KiCad-Version (= Name des Einstellungsordners %APPDATA%\kicad\<Version>) aus den Installationen erkennen
+if (-not $KicadVersion) {
+    $vers = @()
+    foreach ($pf in @($env:ProgramW6432, $env:ProgramFiles, ${env:ProgramFiles(x86)}, (Join-Path $env:LOCALAPPDATA "Programs"))) {
+        if ($pf -and (Test-Path (Join-Path $pf "KiCad"))) {
+            $vers += @(Get-ChildItem (Join-Path $pf "KiCad") -Directory | Where-Object { Test-Path (Join-Path $_.FullName "bin\kicad.exe") } | ForEach-Object { $_.Name })
+        }
+    }
+    $best = $vers | Where-Object { $_ -match '^\d+\.\d+' } | Sort-Object { [version](($_ -split '\.')[0..1] -join '.') } -Descending | Select-Object -First 1
+    if (-not $best) { $best = "10.0" }
+    $KicadVersion = (($best -split '\.')[0..1] -join '.')
+    Write-Host "KiCad-Version:   $KicadVersion (automatisch erkannt)" -ForegroundColor DarkGray
+}
 $Cfg = Join-Path $env:APPDATA "kicad\$KicadVersion"
 
 Write-Host ""

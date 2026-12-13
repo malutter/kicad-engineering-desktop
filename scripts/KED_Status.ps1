@@ -13,6 +13,16 @@
 
 $script:KedStatusRank = @{ "Mass Production" = 0; "NRND" = 1; "EOL" = 2; "Gesperrt" = 3 }
 
+# Fiducials (Passermarken) und Testpunkte sind keine Bauteile zum Bestuecken: sie stehen in keiner
+# Stueckliste/BOM (nur in den Bestueckungsdaten, dort zaehlen Position und Winkel), haben immer den
+# Status "Mass Production" und werden bei Preisen und Lager nicht beruecksichtigt.
+# Erkannt an der Referenz (FID…, TP…) oder an Wert, Footprint bzw. Symbol (Fiducial, TestPoint).
+function Test-KedNonPart([string]$Ref, [string]$Value = "", [string]$Footprint = "", [string]$LibId = "") {
+    $r = @(([string]$Ref) -split '[,\s]+' | Where-Object { $_ })
+    if ($r.Count -and $r[0] -match '^(FID|TP)\d*$') { return $true }
+    return (($Value + " " + $Footprint + " " + $LibId) -match '(?i)fiducial|test[ _-]?point|testpunkt|passermarke')
+}
+
 function ConvertTo-KedLifecycle([string]$s) {
     $t = $s.Trim().ToLowerInvariant()
     if (-not $t) { return "" }
@@ -71,6 +81,9 @@ function Get-PartStatusIssues([string]$LibraryRoot, [string]$Schematic) {
             if ($b -match '\(dnp yes\)' -or $b -match '\(in_bom no\)') { continue }
             $ref = [regex]::Match($b, '\(property "Reference" "([^"]*)"').Groups[1].Value
             if (-not $ref -or $ref.StartsWith("#")) { continue }
+            $val = [regex]::Match($b, '\(property "Value" "([^"]*)"').Groups[1].Value
+            $fpv = [regex]::Match($b, '\(property "Footprint" "([^"]*)"').Groups[1].Value
+            if (Test-KedNonPart $ref $val $fpv $libId) { continue }   # Fiducials, Testpunkte: immer Mass Production
             # mehrfach verwendete Unterblaetter: Referenzen aus den instances
             $refs = @([regex]::Matches($b, '\(reference "([^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
             if ($refs.Count -eq 0) { $refs = @($ref) }

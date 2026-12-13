@@ -304,11 +304,12 @@ input[type=number].field { width: 130px; }
 .tree-node.project .nm { font-weight: 650; color: var(--kicad); }
 .tree-node .nm { overflow: hidden; text-overflow: ellipsis; }
 .files { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.actionbar { display: flex; align-items: center; gap: 2px; padding: 5px 8px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+.actionbar { display: flex; align-items: center; gap: 2px; padding: 5px 8px; border-bottom: 1px solid var(--border); background: var(--surface-2); min-width: 0; overflow: hidden; }
+.actionbar > .icon-btn, .actionbar > .grp-sep { flex: none; }
 .actionbar .icon-btn { width: 32px; height: 32px; }
 .actionbar .icon-btn .ico { width: 17px; height: 17px; }
 .actionbar .grp-sep { width: 1px; height: 20px; background: var(--border); margin: 0 6px; }
-.actionbar .hint { margin-left: auto; color: var(--faint); font-size: 11.5px; padding-right: 6px; }
+.actionbar .hint { margin-left: auto; color: var(--faint); font-size: 11.5px; padding: 0 6px 0 10px; flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .table-wrap { overflow: auto; flex: 1; min-height: 0; outline: none; }
 table.grid { width: 100%; border-collapse: separate; border-spacing: 0; }
 table.grid th {
@@ -683,7 +684,10 @@ select.field:disabled { opacity: .55; cursor: not-allowed; }
 @media (max-width: 1000px) { .srow { grid-template-columns: 130px minmax(0, 1fr) 180px; } }
 .pd-spark.mouser { color: #2f8fd8; }
 /* Formulardialog zweispaltig */
-.form.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
+.form.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 14px; }
+/* lange Einträge (z. B. Vorlagen im Fenster „Neues Bauteil“) dürfen die Spalte nicht verbreitern */
+.form.grid2 > * { min-width: 0; }
+.form.grid2 .field { width: 100%; min-width: 0; max-width: 100%; text-overflow: ellipsis; }
 .form.grid2 > .info-box, .form.grid2 > .check, .form.grid2 > .warn-text { grid-column: 1 / -1; }
 /* Einstellungen: Ordner kompakter */
 .set-card.folders .srow { min-height: 32px; }
@@ -906,3 +910,78 @@ body.row-resizing, body.row-resizing * { cursor: row-resize !important; user-sel
 .lh-table th:last-child { width: 110px; }
 .lc-table td.td-st, .st-table td.td-st { vertical-align: middle; }
 .sev { vertical-align: middle; }
+
+/* ------------------------------------------------------------ Überblendung Engineering / Library Desktop */
+.mode-veil {
+  position: fixed; inset: 0; z-index: 90; pointer-events: all; opacity: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  background: radial-gradient(ellipse at 50% 45%, color-mix(in srgb, var(--mv-c) 16%, var(--bg)) 0%, var(--bg) 70%);
+}
+.mode-veil.mv-lib { --mv-c: #d32f45; --mv-c2: #e8562e; }
+.mode-veil.mv-eng { --mv-c: #3b6cf6; --mv-c2: #5b4cf0; }
+.mv-logo {
+  width: 64px; height: 64px; border-radius: 18px; display: grid; place-items: center; color: #fff;
+  background: linear-gradient(135deg, var(--mv-c), var(--mv-c2));
+  box-shadow: 0 10px 34px color-mix(in srgb, var(--mv-c) 45%, transparent);
+  animation: mvIn .55s cubic-bezier(.2, .8, .2, 1) both;
+}
+.mv-logo .ico { width: 34px; height: 34px; }
+.mv-name { font: 650 17px/1.2 var(--font-display); color: var(--text); letter-spacing: .2px; animation: mvIn .55s .05s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes mvIn { from { opacity: 0; transform: translateY(6px) scale(.94); } }
+
+/* ------------------------------------------------------------ ruhige Bewegung im Hintergrund */
+/* weiches Licht in der Farbe des Programmbereichs, das sehr langsam durch die Seitenleiste wandert */
+#sidebar { position: relative; overflow: hidden; isolation: isolate; }
+#sidebar::before, #sidebar::after {
+  content: ""; position: absolute; z-index: -1; pointer-events: none; border-radius: 50%;
+  width: 340px; height: 340px; filter: blur(48px); opacity: .13;
+  background: radial-gradient(circle, var(--accent) 0%, transparent 68%);
+  transition: background .6s;
+}
+#sidebar::before { left: -170px; top: 34%; animation: drift1 34s ease-in-out infinite alternate; }
+#sidebar::after { left: 20px; top: 64%; background: radial-gradient(circle, var(--accent-2) 0%, transparent 68%); opacity: .10; animation: drift2 46s ease-in-out infinite alternate; }
+[data-theme="dark"] #sidebar::before { opacity: .17; }
+[data-theme="dark"] #sidebar::after { opacity: .13; }
+@keyframes drift1 { 0% { transform: translate(0, 0) scale(1); } 50% { transform: translate(90px, -60px) scale(1.12); } 100% { transform: translate(40px, 80px) scale(.95); } }
+@keyframes drift2 { 0% { transform: translate(0, 0) scale(1.05); } 50% { transform: translate(-80px, -90px) scale(.92); } 100% { transform: translate(-30px, 40px) scale(1.1); } }
+/* das Logo atmet ganz leicht */
+.brand-logo { animation: breathe 7s ease-in-out infinite; }
+@keyframes breathe { 0%, 100% { box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 30%, transparent); } 50% { box-shadow: 0 5px 22px color-mix(in srgb, var(--accent) 50%, transparent); } }
+/* Seitenwechsel: Inhalt blendet sanft ein */
+.page.active { animation: pageIn .32s cubic-bezier(.2, .7, .2, 1); }
+@keyframes pageIn { from { opacity: 0; transform: translateY(5px); } }
+@media (prefers-reduced-motion: reduce) {
+  #sidebar::before, #sidebar::after, .brand-logo, .page.active, .mv-logo, .mv-name { animation: none !important; }
+}
+
+/* ------------------------------------------------------------ Mehrfachauswahl (BOM-Dateien, Gerber-Formate) */
+.multi-pick { display: flex; flex-direction: column; gap: 2px; width: 100%; min-width: 0; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.multi-pick .mp-item { align-items: flex-start; padding: 6px 8px; border-radius: 6px; }
+.multi-pick .mp-item:hover { background: var(--hover); }
+.multi-pick .mp-item > span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.multi-pick .mp-item b { font-weight: 600; }
+.multi-pick .mp-item input { margin-top: 2px; }
+.form-row:has(.multi-pick) { align-items: start; }
+.form-row:has(.multi-pick) > label { padding-top: 10px; }
+
+/* ------------------------------------------------------------ Projekt bereinigen */
+.clean-box { display: flex; flex-direction: column; gap: 4px; }
+.clean-box .cl-item { padding: 7px 8px; border-radius: 7px; }
+.clean-box .cl-item:hover { background: var(--hover); }
+.clean-box .cl-item > span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.clean-box .cl-files { color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clean-box .cl-bar { display: flex; gap: 8px; align-items: center; margin: 6px 0 4px; }
+.clean-box .cl-sum { margin-left: auto; }
+
+/* Spalten verschieben (Kopf ziehen) */
+.col-drop { position: fixed; width: 2px; background: var(--accent); border-radius: 2px; z-index: 50; pointer-events: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent); }
+table.grid th.col-drag { opacity: .55; }
+body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: none; }
+
+/* Library Desktop, Bauteil bearbeiten: Vorschau Symbol und Footprint nebeneinander, zoombar, Höhe am Griff */
+.ed-pv { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; height: 250px; margin-top: 10px; }
+.ed-pv-c { display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; }
+.ed-pv-l { display: flex; gap: 8px; align-items: baseline; font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.ed-pv-l .muted { font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
+.ed-pv .pd-img { flex: 1; height: auto; min-height: 0; position: relative; }
+@media (max-width: 1100px) { .ed-pv .pd-img { height: auto; } }

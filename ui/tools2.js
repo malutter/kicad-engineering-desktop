@@ -34,6 +34,7 @@ Object.assign(Tools, {
     if (!this.v.pkgDrc) a.push(['-KeinDRC']);
     if (!this.v.pkgStep) a.push(['-KeinStep']);
     if (!this.v.pkgOpen) a.push(['-KeinOrdner']);
+    if (this.v.bomMouser) a.push(['-MouserListe']);
     this.run('Fertigungspaket', 'Package.ps1', a, () => Projects.reload(), null, async () => {
       const items = await invoke('list_dir', { path: fert }).catch(() => []);
       const pkg = items.filter(e => e.dir && /^paket_/i.test(e.name)).sort((x, y) => y.mtime - x.mtime)[0];
@@ -69,20 +70,31 @@ Object.assign(Tools, {
     const p = await this.projectPath();
     if (!p) return;
     const pr = this.projectOf(p);
-    let result = null;
+    let result = null, report = null, rev = '';
     const od = await outDirs(pr.dir), fert = od.misc;
-    this.run('Projekt prüfen', 'Check_Project.ps1', [['-Pfad', p], ['-LibraryRoot', App.lib]], async () => {
+    // Rohdaten der Prüfung im Datenordner des Programms (wird jedes Mal überschrieben); im Projekt entsteht nur der HTML-Bericht
+    if (!App.paths || !App.paths.data_dir) App.paths = await invoke('app_paths').catch(() => ({}));
+    const raw = App.paths.data_dir ? P.join(App.paths.data_dir, 'last_check.json') : '';
+    const args = [['-Pfad', p], ['-LibraryRoot', App.lib]];
+    if (raw) args.push(['-Ergebnis', raw]);
+    this.run('Projekt prüfen', 'Check_Project.ps1', args, async () => {
       try {
-        const j = JSON.parse(await invoke('read_text', { path: P.join(fert, 'pruefung.json') }));
+        if (!raw) throw new Error('Datenordner nicht gefunden');
+        const j = JSON.parse(await invoke('read_text', { path: raw }));
         result = evaluateCheck(j, { platinen: this.v.platinen || 1, useOwn: this.v.chkOwn, pcbCost: this.v.pcbCost, asmCost: this.v.asmCost });
+        rev = j.rev || (await this.revisionOf(pr));
+        const dir = j.misc || fert;
+        report = P.join(dir, pr.name + '_Pruefbericht.html');
+        await invoke('write_text', { path: report, text: checkReportHtml(j, result, { name: pr.name, rev, dir: pr.dir }) });
+        this.append('Gray', '\nPrüfbericht: ' + report + '\n');
         this.append('', '\n');
         result.rows.forEach(r => this.append(r[0] === 'red' ? 'Red' : r[0] === 'yellow' ? 'Yellow' : r[0] === 'green' ? 'Green' : 'Gray', `● ${r[1]}: ${r[2]}\n`));
         result.short.slice(0, 20).forEach(s => this.append('Yellow', '   ' + s + '\n'));
         this.append('', `\nKosten Bauteile: ${euro(result.total)}  ·  gesamt: ${euro(result.all)}  ·  pro Platine: ${euro(result.all / (this.v.platinen || 1))}\n`);
       } catch (e) { this.append('Red', 'FEHLER beim Auswerten: ' + e + '\n'); }
     }, null, () => result ? {
-      kind: result.worst === 'green' ? 'success' : 'warning', title: 'Prüfergebnis – ' + pr.name, html: result.html,
-      folder: fert,
+      kind: result.worst === 'green' ? 'success' : 'warning', title: 'Prüfergebnis – ' + pr.name + (rev ? ' · Revision ' + rev : ''), html: result.html,
+      file: report, fileLabel: 'Prüfbericht öffnen', folder: report ? P.dir(report) : fert,
     } : null);
   },
 });

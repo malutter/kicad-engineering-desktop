@@ -1,16 +1,30 @@
 // Werkzeuge: Auswahl, Einstellungen je Werkzeug, Skriptstart mit farbigem Protokoll
+// Dateien von „BOM exportieren“ (Auswahl im Werkzeug, Schlüssel = Wert für -Dateien des Skripts)
+const BOM_FILES = [
+  { key: 'LCSC', file: '_LCSC.csv', label: 'LCSC-Bestellliste', desc: 'zum Hochladen im LCSC-BOM-Tool, Mengen für alle Platinen' },
+  { key: 'BOM', file: '_BOM.csv', label: 'Kostenübersicht', desc: 'für Excel: Preise, Lager, Status und Summen' },
+  { key: 'Mouser', file: '_Mouser.csv', label: 'Mouser-Bestellliste', desc: 'für das Mouser-BOM-Tool' },
+  { key: 'JLCPCB', file: '_JLCPCB.csv', label: 'JLCPCB-Bestückungs-BOM', desc: 'Standardformat für die JLCPCB-Bestückung (PCBA): Comment, Designator, Footprint, LCSC Part #' },
+];
+// Formate von „Gerber-Daten erzeugen“; jedes Format landet in einem eigenen Ordner unter cam-data
+const GERBER_FORMATS = [
+  { key: 'Standard', dir: 'gerber_standard', label: 'Gerber Standard', desc: 'RS-274X mit X2-Attributen, Bohrdaten (Excellon), Gerber-Jobdatei' },
+  { key: 'JLCPCB', dir: 'gerber_jlcpcb', label: 'Gerber JLCPCB', desc: 'nach JLCPCB-Empfehlung: Protel-Endungen, ohne X2, Bohrdaten in mm' },
+  { key: 'ODB', dir: 'odb', label: 'ODB++', desc: 'alle Fertigungsdaten in einer Datei (ODB++-Archiv)' },
+  { key: 'IPC2581', dir: 'ipc2581', label: 'IPC-2581', desc: 'offener Standard: Lagen, Bohrungen, Bauteile und Stückliste in einer XML-Datei' },
+];
 const TOOL_ORDER = ['BOM exportieren', 'Gerber-Daten erzeugen', 'Bestückungsdaten erzeugen', 'Fertigungspaket', 'Projekt prüfen', 'Preise & Lager prüfen', 'KiCad einrichten'];
 const TOOL_ICONS = {
   'BOM exportieren': 'cart', 'Gerber-Daten erzeugen': 'layers', 'Bestückungsdaten erzeugen': 'chip', 'Preise & Lager prüfen': 'chart',
   'KiCad einrichten': 'kicad', 'Fertigungspaket': 'archive', 'Projekt prüfen': 'check',
 };
 const TOOL_DESC = {
-  'BOM exportieren': 'Erzeugt aus einem Schaltplan (.kicad_sch oder .kicad_pro) im Unterordner „bom“ die Stückliste im gewählten Format und eine Kostenübersicht. Die Datei kann auch auf das Fenster gezogen werden.',
-  'Gerber-Daten erzeugen': 'Fertigungsdaten der Leiterplatte (.kicad_pcb) für den Leiterplattenhersteller.',
+  'BOM exportieren': 'Erzeugt aus einem Schaltplan (.kicad_sch oder .kicad_pro) im Unterordner „bom“ die gewählten Stücklisten (CSV) für Bestellung, Kosten und Bestückung. Die Datei kann auch auf das Fenster gezogen werden.',
+  'Gerber-Daten erzeugen': 'Fertigungsdaten der Leiterplatte (.kicad_pcb) für den Leiterplattenhersteller – Gerber, ODB++ oder IPC-2581, jedes Format in einem eigenen Ordner.',
   'Bestückungsdaten erzeugen': 'Pick-&-Place-Daten aller Bauteile der Leiterplatte.',
   'Preise & Lager prüfen': 'Fragt Preis und Lagerbestand aller Bauteile ab, trägt sie in die Symbole ein und speichert einen Bericht (HTML) unter %APPDATA%\\KiCadEngineeringDesktop\\log.',
   'Fertigungspaket': 'Alles für die Fertigung mit einem Klick: Gerber- und Bohrdaten, Bestückungsdaten, Stückliste, Schaltplan als PDF und 3D-Modell (STEP) – in einem Ordner mit Revision und Datum und als ZIP.',
-  'Projekt prüfen': 'Ampel vor dem Bestellen: Schaltplan (ERC), Leiterplatte (DRC und Abgleich mit dem Schaltplan), LCSC-Nummern, Preise, Lager für die gewünschte Platinenanzahl, aktuelle Gerber-Daten – dazu die Kosten.',
+  'Projekt prüfen': 'Ampel vor dem Bestellen: Schaltplan (ERC), Leiterplatte (DRC und Abgleich mit dem Schaltplan), LCSC-Nummern, Preise, Lager für die gewünschte Platinenanzahl, aktuelle Gerber-Daten – dazu die Kosten. Ergebnis ist ein übersichtlicher Prüfbericht (HTML) im Ordner „.misc“ der Revision.',
   'KiCad einrichten': 'Trägt KICAD_LIBRARY, alle Symbol- und Footprint-Bibliotheken, Vorlagen und Zeichnungsrahmen in KiCad ein (bestehende Einträge bleiben erhalten). KiCad muss dafür geschlossen sein.',
 };
 
@@ -74,11 +88,21 @@ const Tools = {
       menge: 500, mengeInit: false,
       lagerMin: (n => isNaN(n) || n < 0 ? 1000 : n)(parseInt(await g('TauriLagerMin', '1000'), 10)),
       bomOwn: (await g('TauriBomOwn', '0')) === '1', bomMouser: (await g('TauriBomMouser', '0')) === '1',
+      bomFiles: await (async () => {
+        const v = await g('TauriBomFiles', '');
+        const l = v ? v.split(',').filter(x => BOM_FILES.some(b => b.key === x)) : ['LCSC', 'BOM'].concat((await g('TauriBomMouser', '0')) === '1' ? ['Mouser'] : []);
+        return new Set(l);
+      })(),
+      gerberFormats: await (async () => {
+        const v = await g('TauriGerberFormats', '');
+        const l = v ? v.split(',').filter(x => GERBER_FORMATS.some(b => b.key === x)) : [(await g('GerberFormat', 'Standard')) === 'JLCPCB' ? 'JLCPCB' : 'Standard'];
+        return new Set(l.length ? l : ['Standard']);
+      })(),
       pkgFormat: (await g('TauriPkgFormat', 'JLCPCB')) === 'Standard' ? 'Standard' : 'JLCPCB', pkgDrc: true, pkgStep: true, pkgOpen: true,
       pcbCost: parseFloat(await g('TauriPcbCost', '0')) || 0, asmCost: parseFloat(await g('TauriAsmCost', '0')) || 0, chkOwn: true,
       mouser: (await g('UseMouser', '1')) !== '0',
       nurBericht: false, keinBrowser: false,
-      kiVer: '10.0',
+      kiVer: '',
     };
     let last = await g('SelectedTool', TOOL_ORDER[0]);
     if (last === 'Preise prüfen') last = 'Preise & Lager prüfen';   // Name bis 0.1.5
@@ -130,6 +154,22 @@ const Tools = {
     i.onchange = () => { this.v[key] = i.checked; onChange && onChange(i.checked); };
     return c;
   },
+  // Mehrfachauswahl (Häkchenliste) für Dateien bzw. Formate; mindestens ein Eintrag bleibt gewählt
+  multiPick(key, items, setting, label) {
+    const box = h('<div class="multi-pick"></div>');
+    items.forEach(x => {
+      const c = h(`<label class="check mp-item"><input type="checkbox"><span><b>${esc(label ? label(x) : x.label)}</b><span class="muted small">${esc(x.desc)}</span></span></label>`);
+      const i = c.querySelector('input');
+      i.checked = this.v[key].has(x.key);
+      i.onchange = () => {
+        if (i.checked) this.v[key].add(x.key); else this.v[key].delete(x.key);
+        if (!this.v[key].size) { i.checked = true; this.v[key].add(x.key); toast('Mindestens eine Auswahl ist nötig', true); return; }
+        Settings.set(setting, items.filter(y => this.v[key].has(y.key)).map(y => y.key).join(','));
+      };
+      box.appendChild(c);
+    });
+    return box;
+  },
   browse(onClick) {
     const b = h(`<button class="icon-btn" title="Durchsuchen …" style="border:1px solid var(--border-strong);background:var(--surface)">${icon('folderOpen')}</button>`);
     b.onclick = onClick;
@@ -152,11 +192,10 @@ const Tools = {
     b.append(
       this.row('Schaltplan:', path, this.browse(() => this.browseBom())),
       badge,
-      this.row('Format:', this.select('bomFormat', [['LCSC', 'LCSC  –  zum Hochladen im LCSC-BOM-Tool']])),
+      this.row('Dateien:', this.multiPick('bomFiles', BOM_FILES, 'TauriBomFiles', x => `${x.label}  (…${x.file})`)),
       this.row('Anzahl Platinen:', this.input('platinen', { type: 'number', min: 1 })),
-      this.info('Für wie viele Platinen bestellt wird: Die Stückzahl jeder Position ist „Menge pro Platine × Anzahl Platinen“. Damit rechnen die Bestellmengen in der LCSC-Datei, die Kosten und die Lagerprüfung.'),
+      this.info('Für wie viele Platinen bestellt wird: Die Stückzahl jeder Position ist „Menge pro Platine × Anzahl Platinen“. Damit rechnen die Bestellmengen in der LCSC- und Mouser-Datei, die Kosten und die Lagerprüfung. Fiducials und Testpunkte stehen in keiner Stückliste.'),
       this.check('bomOwn', 'Eigenes Lager von der Bestellmenge abziehen', v => Settings.set('TauriBomOwn', v ? '1' : '0')),
-      this.check('bomMouser', 'Zusätzlich Mouser-Bestellliste (CSV für das Mouser-BOM-Tool)', v => Settings.set('TauriBomMouser', v ? '1' : '0')),
       this.check('bomOpen', 'Ausgabeordner danach öffnen'),
       this.runBtn('BOM exportieren', () => this.doBom()));
   },
@@ -192,7 +231,8 @@ const Tools = {
       if (gen !== el._gen) return;
       const problem = !fileOk.exists ? 'Datei nicht gefunden' : !needOk.exists ? (kind === 'bom' ? 'Schaltplan fehlt: ' : 'Leiterplatte fehlt: ') + P.name(need) : '';
       cls = problem ? 'warn' : '';
-      const rev = /^\d{1,3}$/.test(P.name(pr.dir)) ? P.name(pr.dir) : '';
+      const rev = await this.revisionOf(pr);
+      if (gen !== el._gen) return;
       html = `${icon(problem ? 'alert' : 'project')}<div><div class="pb-name">Projekt: ${esc(pr.name)}${rev ? ` <span class="pb-rev">Revision ${esc(rev)}</span>` : ''}</div>`
         + `<div class="muted small">${esc(pr.dir).replace(/\\/g, '\\<wbr>')}</div>${problem ? `<div class="warn-text small">${esc(problem)}</div>` : ''}</div>`;
     }
@@ -201,13 +241,23 @@ const Tools = {
     el.innerHTML = html;
   },
 
+  // Revision eines Projekts: aus dem Schriftfeld des Schaltplans (bzw. der Leiterplatte), sonst aus dem
+  // Revisionsordner (…\<Projekt>\01\cad-data oder …\<Projekt>\01)
+  async revisionOf(pr) {
+    if (!pr) return '';
+    const fromFile = String(await invoke('read_revision', { pro: pr.base + '.kicad_pro' }).catch(() => '') || '').trim();
+    if (fromFile) return fromFile;
+    const d = P.name(pr.dir).toLowerCase() === 'cad-data' ? P.dir(pr.dir) : pr.dir;
+    return /^\d{1,3}$/.test(P.name(d)) ? P.name(d) : '';
+  },
+
   formGerber(b) {
     b.append(
       this.projectRow(),
-      this.row('Format:', this.select('gerberFormat', [['Standard', 'Standard  –  RS-274X mit X2-Attributen'], ['JLCPCB', 'JLCPCB  –  nach JLCPCB-Empfehlung']], v => Settings.set('GerberFormat', v))),
-      this.info('Erzeugt alle Kupfer-, Lötstopp-, Pasten-, Bestückungsdruck- und Umrisslagen, die Bohrdaten (Excellon, PTH/NPTH getrennt) und den Bohrplan im Revisionsordner unter „cam-data“.'),
+      this.row('Formate:', this.multiPick('gerberFormats', GERBER_FORMATS, 'TauriGerberFormats', x => `${x.label}  (cam-data\\${x.dir})`)),
+      this.info('Jedes gewählte Format bekommt im Revisionsordner unter „cam-data“ einen eigenen Ordner. Die Gerber-Formate enthalten alle Kupfer-, Lötstopp-, Pasten-, Bestückungsdruck- und Umrisslagen, die Bohrdaten (Excellon, PTH/NPTH getrennt) und den Bohrplan.'),
       this.check('gerberDrc', 'Vorher Designregeln prüfen (DRC), bei Fehlern abbrechen'),
-      this.check('gerberZip', 'Alle Dateien zusätzlich als ZIP packen (zum Hochladen)'),
+      this.check('gerberZip', 'Jedes Format zusätzlich als ZIP packen (zum Hochladen)'),
       this.check('gerberOpen', 'Ausgabeordner danach öffnen'),
       this.runBtn('Gerber-Daten erzeugen', () => this.doFertigung('Gerber')));
   },
@@ -252,12 +302,35 @@ const Tools = {
     upd();
   },
 
+  // Die KiCad-Version bestimmt den Einstellungsordner %APPDATA%\kicad\<Version> (z. B. 10.0), in den die
+  // Bibliotheken eingetragen werden. Sie wird aus den installierten KiCad-Versionen erkannt; nur wenn
+  // mehrere installiert sind, gibt es eine Auswahl (Standard: die neueste).
+  kicadVersions() {
+    const ks = (App.ov && App.ov.kicads) || [];
+    const seen = new Set(), out = [];
+    ks.forEach(k => {
+      const p = String(k.version || '').split('.');
+      const v = p.length >= 2 ? p[0] + '.' + p[1] : String(k.version || '');
+      if (v && !seen.has(v)) { seen.add(v); out.push({ v, dir: k.dir }); }
+    });
+    return out;
+  },
   formSetup(b) {
-    const ov = App.ov || {};
-    if (ov.cfg_version && (this.v.kiVer === '10.0' || !this.v.kiVer)) this.v.kiVer = ov.cfg_version;
+    const vs = this.kicadVersions();
+    if (!vs.some(x => x.v === this.v.kiVer)) this.v.kiVer = vs.length ? vs[0].v : '';
+    const cfg = () => '%APPDATA%\\kicad\\' + (this.v.kiVer || '…');
+    const note = h('<span class="muted small"></span>');
+    const upd = () => { note.textContent = 'Einstellungsordner: ' + cfg(); };
+    let ctl;
+    if (!vs.length) ctl = h('<span class="warn-text">KiCad wurde nicht gefunden – bitte zuerst KiCad installieren.</span>');
+    else if (vs.length === 1) ctl = h(`<span class="pill info">KiCad ${esc(vs[0].v)} · automatisch erkannt</span>`);
+    else { ctl = this.select('kiVer', vs.map((x, i) => [x.v, `KiCad ${x.v}${i === 0 ? '  (neueste)' : ''}`]), upd); ctl.style.flex = 'none'; ctl.style.width = '190px'; }
+    upd();
     b.append(
-      this.row('KiCad-Version:', this.input('kiVer', { placeholder: '10.0' }), h('<span class="muted small">Konfigurationsordner</span>')),
+      this.row('KiCad-Version:', ctl, vs.length ? note : h('<span></span>')),
+      this.info('Die Version wird aus den installierten KiCad-Programmen erkannt und muss nicht eingegeben werden. Sie bestimmt den Einstellungsordner von KiCad, in den Bibliotheken, Pfadvariablen und Vorlagen eingetragen werden. Sind mehrere Versionen installiert, ist die neueste vorgewählt.'),
       this.runBtn('KiCad einrichten', () => this.doSetup()));
+    if (!vs.length) $('.run', b).disabled = true;
   },
 
   // ------------------------------------------------------------ Dateiauswahl
@@ -327,15 +400,18 @@ const Tools = {
     const ex = async x => (await invoke('path_info', { path: P.join(bdir, x) })).exists;
     const out = P.name(bdir).toLowerCase() === 'cad-data' ? P.join(P.dir(bdir), 'production', 'bom')
       : !(await ex('production')) && await ex('bom') ? P.join(bdir, 'bom') : P.join(bdir, 'production', 'bom');   // alte Projekte: \\bom
+    const sel = BOM_FILES.filter(x => this.v.bomFiles.has(x.key));
+    if (!sel.length) { msg.info('Bitte mindestens eine Datei wählen.'); return; }
+    const has = k => this.v.bomFiles.has(k);
     this.run('BOM exportieren', 'Export_BOM.ps1', [
-      ['-Pfad', p], ['-Platinen', String(this.v.platinen || 1)], ['-LibraryRoot', App.lib], ['-Format', 'LCSC'],
+      ['-Pfad', p], ['-Platinen', String(this.v.platinen || 1)], ['-LibraryRoot', App.lib], ['-Dateien', sel.map(x => x.key).join(',')],
     ].concat(this.v.bomOpen ? [] : [['-KeinOrdner']])
-      .concat(this.v.bomOwn ? [['-EigenesLager', Lager.file()]] : [])
-      .concat(this.v.bomMouser ? [['-MouserListe']] : []), () => Projects.reload(), null, () => ({
-      lines: [['Projekt', name], ['Anzahl Platinen', String(this.v.platinen || 1)], ['Eigenes Lager', this.v.bomOwn ? 'abgezogen' : 'nicht berücksichtigt'], ['Gespeichert in', out],
-        ['Dateien', `${name}_LCSC.csv  (zum Hochladen im LCSC-BOM-Tool)\n${name}_BOM.csv  (Kostenübersicht)` + (this.v.bomMouser ? `\n${name}_Mouser.csv  (für das Mouser-BOM-Tool)` : '')]],
+      .concat(this.v.bomOwn ? [['-EigenesLager', Lager.file()]] : []), () => Projects.reload(), null, async () => ({
+      lines: [['Projekt', name], ['Revision', (await this.revisionOf(pr)) || '–'], ['Anzahl Platinen', String(this.v.platinen || 1)], ['Eigenes Lager', this.v.bomOwn ? 'abgezogen' : 'nicht berücksichtigt'], ['Gespeichert in', out],
+        ['Dateien', sel.map(x => `${name}${x.file}  (${x.label})`).join('\n')]],
       folder: out,
-      url: this.v.bomMouser ? 'https://www.mouser.de/BOMTool/' : 'https://www.lcsc.com/bom', urlLabel: this.v.bomMouser ? 'Mouser-BOM-Tool öffnen' : 'LCSC-BOM-Tool öffnen',
+      url: has('LCSC') ? 'https://www.lcsc.com/bom' : has('Mouser') ? 'https://www.mouser.de/BOMTool/' : null,
+      urlLabel: has('LCSC') ? 'LCSC-BOM-Tool öffnen' : 'Mouser-BOM-Tool öffnen',
     }));
   },
 
@@ -351,16 +427,17 @@ const Tools = {
     const name = pr ? pr.name : P.name(p), pdir = pr ? pr.dir : p, od = await outDirs(pdir), fert = od.cam;
     const a = [['-Aktion', action], ['-Pfad', p], ['-LibraryRoot', App.lib]];
     if (action === 'Gerber') {
-      a.push(['-Format', this.v.gerberFormat]);
+      const fm = GERBER_FORMATS.filter(x => this.v.gerberFormats.has(x.key));
+      if (!fm.length) { msg.info('Bitte mindestens ein Format wählen.'); return; }
+      a.push(['-Format', fm.map(x => x.key).join(',')]);
       if (!this.v.gerberDrc) a.push(['-KeinDRC']);
       if (!this.v.gerberZip) a.push(['-KeinZip']);
       if (!this.v.gerberOpen) a.push(['-KeinOrdner']);
-      const fmt = this.v.gerberFormat === 'JLCPCB' ? 'jlcpcb' : 'standard';
-      const gdir = P.join(fert, 'gerber_' + fmt);
-      const lines = [['Projekt', name], ['Format', this.v.gerberFormat], ['Gespeichert in', gdir]];
-      if (this.v.gerberZip) lines.push(['ZIP zum Hochladen', P.join(fert, `${name}_gerber_${fmt}.zip`)]);
+      const lines = [['Projekt', name], ['Revision', (await this.revisionOf(pr)) || '–'], ['Formate', fm.map(x => x.label).join(', ')], ['Gespeichert in', fm.map(x => P.join(fert, x.dir)).join('\n')]];
+      const zips = fm.filter(x => x.key !== 'ODB');
+      if (this.v.gerberZip && zips.length) lines.push(['ZIP zum Hochladen', zips.map(x => P.join(fert, `${name}_${x.dir}.zip`)).join('\n')]);
       lines.push(['Designregeln (DRC)', this.v.gerberDrc ? 'geprüft, ohne Fehler' : 'nicht geprüft']);
-      this.run('Gerber-Daten erzeugen', 'Manufacturing.ps1', a, () => Projects.reload(), null, () => ({ lines, folder: gdir }));
+      this.run('Gerber-Daten erzeugen', 'Manufacturing.ps1', a, () => Projects.reload(), null, () => ({ lines, folder: fm.length === 1 ? P.join(fert, fm[0].dir) : fert }));
     } else {
       a.push(['-Format', this.v.posFormat]);
       if (this.v.posSmd) a.push(['-NurSMD']);
@@ -370,8 +447,9 @@ const Tools = {
       const files = this.v.posFormat === 'JLCPCB'
         ? `${name}_CPL_JLCPCB.csv  (Bestückungsdatei)\n${name}_BOM_JLCPCB.csv  (passende Stückliste)` : `${name}_Bestueckung.csv`;
       const opts = [this.v.posSmd ? 'nur SMD' : 'SMD und THT', this.v.posDnp ? 'ohne DNP' : 'mit DNP'].join(', ');
+      const rev = (await this.revisionOf(pr)) || '–';
       this.run('Bestückungsdaten erzeugen', 'Manufacturing.ps1', a, () => Projects.reload(), null, () => ({
-        lines: [['Projekt', name], ['Format', this.v.posFormat], ['Bauteile', opts], ['Gespeichert in', bdir], ['Dateien', files]],
+        lines: [['Projekt', name], ['Revision', rev], ['Format', this.v.posFormat], ['Bauteile', opts], ['Gespeichert in', bdir], ['Dateien', files]],
         folder: bdir,
       }));
     }
@@ -471,7 +549,9 @@ const Tools = {
 
   async doSetup() {
     // ob KiCad läuft, prüft das Skript selbst und bricht dann mit einer Meldung im Protokoll ab
-    const ver = (this.v.kiVer || '').trim() || '10.0';
+    const vs = this.kicadVersions();
+    const ver = (vs.some(x => x.v === this.v.kiVer) ? this.v.kiVer : (vs[0] && vs[0].v)) || '';
+    if (!ver) { msg.warn('KiCad wurde nicht gefunden – bitte zuerst KiCad installieren.'); return; }
     this.run('KiCad einrichten', 'Setup_KiCad.ps1', [['-LibraryRoot', App.lib], ['-KicadVersion', ver]], () => App.refreshAll(), null, () => ({
       lines: [['KiCad-Version', ver], ['KICAD_LIBRARY', App.lib], ['Eingetragen in', '%APPDATA%\\kicad\\' + ver + '  (kicad_common.json, sym-lib-table, fp-lib-table)'],
         ['Nächster Schritt', 'KiCad starten – Bibliotheken, Vorlagen und Zeichnungsrahmen sind verfügbar']],

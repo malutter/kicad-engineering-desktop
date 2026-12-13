@@ -467,7 +467,7 @@ const I18N_EN = {
   '• beim nächsten Erzeugen legt das Programm wieder einen Ordner „cam-data“ an': '• the next time files are generated, the program creates a “cam-data” folder again',
   '• Bestückungsdaten, Stücklisten und Fertigungspakete werden nicht mehr gefunden': '• assembly data, BOMs and manufacturing packages are no longer found',
   '• beim nächsten Erzeugen legt das Programm wieder einen Ordner „production“ an': '• the next time files are generated, the program creates a “production” folder again',
-  '• Prüfergebnisse (pruefung.json, ERC/DRC) werden nicht mehr gefunden': '• check results (pruefung.json, ERC/DRC) are no longer found',
+  '• Prüfberichte (HTML) werden nicht mehr gefunden': '• check reports (HTML) are no longer found',
   '• beim nächsten „Projekt prüfen“ legt das Programm wieder einen Ordner „.misc“ an': '• the next “Check project” creates a “.misc” folder again',
   '„{0}“ gehört zur festen Ordnerstruktur der Revision {1}. Nach dem Umbenennen in „{2}“:': '“{0}” is part of the fixed folder structure of revision {1}. After renaming it to “{2}”:',
   'KiCad-Dateien gehören zusammen (Projekt, Schaltplan, Layout und Unterblätter verweisen aufeinander).': 'KiCad files belong together (project, schematic, layout and sub-sheets reference each other).',

@@ -59,7 +59,14 @@ function partSearch(p) {
     prop(p, 'Package'), partDesc(p), prop(p, 'ki_keywords'), prop(p, 'Footprint'),
     ...ALT_N.flatMap(n => ALT_KEYS.map(k => prop(p, k + ' ' + n)))].join(' ').toLowerCase();
 }
-function lcOf(p) { return lcNorm(prop(p, 'Lifecycle')); }
+// Fiducials und Testpunkte sind keine Bauteile zum Bestücken: nicht in Stücklisten, Bauteiltabelle und Lager,
+// nur in den Bestückungsdaten (Position und Winkel). Ihr Status ist immer Mass Production.
+function isNonPart(p) {
+  const ref = prop(p, 'Reference').replace(/[\d?*]+$/, '').toUpperCase();
+  if (ref === 'FID' || ref === 'TP') return true;
+  return /fiducial|test[ _-]?point|testpunkt|passermarke/i.test([p.symbol, prop(p, 'Value'), prop(p, 'Footprint')].join(' '));
+}
+function lcOf(p) { return (p._np != null ? p._np : isNonPart(p)) ? 'Mass Production' : lcNorm(prop(p, 'Lifecycle')); }
 function lcIcon(st, src) {
   const d = LIFECYCLE[st];
   if (!d) return `<span class="lc lc-none" title="Status unbekannt">${icon('dot')}</span>`;
@@ -109,6 +116,7 @@ const Parts = {
     this.grouped = (await Settings.get('PartsGrouped')) !== '0';
     try { this.colW = JSON.parse((await Settings.get('TauriPartsCols3')) || '{}') || {}; } catch { this.colW = {}; }
     try { this.hidden = new Set(JSON.parse((await Settings.get('TauriPartsHidden')) || '[]')); } catch { this.hidden = new Set(); }
+    try { this.order = JSON.parse((await Settings.get('TauriPartsOrder')) || '[]') || []; } catch { this.order = []; }
     try { this.pdH = JSON.parse((await Settings.get('TauriPreviewHeight')) || '{}') || {}; } catch { this.pdH = {}; }
     el.appendChild(h(`<div class="card parts-card">
       <div class="parts-tools">
@@ -174,6 +182,7 @@ const Parts = {
       p._stock = parseStock(prop(p, 'Stock (LCSC)'));
       p._mstock = parseStock(prop(p, 'Stock (Mouser)'));
       p._alt = altSources(p);
+      p._np = isNonPart(p);
       p._search = partSearch(p);
       return p;
     });
@@ -215,6 +224,7 @@ const Parts = {
     const min = this.lagerMin();
     const s = { parts: 0, libs: App.scan.libs.length, lcsc: 0, mouser: 0, low: 0, lowL: 0, lowM: 0, lowBoth: 0, noPrice: 0, min };
     this.all.forEach(p => {
+      if (p._np) return;                   // Fiducials und Testpunkte zählen nicht als Bauteil
       s.parts++;
       let l = false, m = false;
       const hasL = !!prop(p, 'LCSC'), hasM = !!prop(p, 'Mouser');
@@ -229,12 +239,18 @@ const Parts = {
     return s;
   },
 
-  cols() { return PART_COLS.filter(c => (!c.onlyFlat || !this.grouped) && (c.key === 'sym' || !this.hidden || !this.hidden.has(c.key))); },
+  // Spalten in der gespeicherten Reihenfolge (neue Spalten an ihrer Standardposition)
+  ordered() {
+    const keys = (this.order || []).filter(k => PART_COLS.some(c => c.key === k));
+    PART_COLS.forEach((c, i) => { if (!keys.includes(c.key)) keys.splice(Math.min(i, keys.length), 0, c.key); });
+    return keys.map(k => PART_COLS.find(c => c.key === k));
+  },
+  cols() { return this.ordered().filter(c => (!c.onlyFlat || !this.grouped) && (c.key === 'sym' || !this.hidden || !this.hidden.has(c.key))); },
 
   // Spalten ein-/ausblenden (Symbol bleibt immer sichtbar)
   colMenu(x, y) {
     const items = [{ header: 'Spalten anzeigen' }];
-    PART_COLS.forEach(c => {
+    this.ordered().forEach(c => {
       if (c.key === 'sym') return;
       let label = c.menu || c.head;
       if (c.key === 'price') label = 'LCSC €';
@@ -242,6 +258,7 @@ const Parts = {
       items.push({ label, check: !this.hidden.has(c.key), keepOpen: true, action: () => this.toggleCol(c.key) });
     });
     items.push('-', { label: 'Alle Spalten anzeigen', icon: 'refresh', disabled: !this.hidden.size, action: () => { this.hidden.clear(); this.saveHidden(); } });
+    items.push({ label: 'Spaltenreihenfolge zurücksetzen', icon: 'columns', disabled: !(this.order && this.order.length), action: () => { this.order = []; Settings.set('TauriPartsOrder', '[]'); this.render(); } });
     contextMenu(x, y, items);
   },
   // liefert true, wenn die Spalte danach sichtbar ist
@@ -291,6 +308,15 @@ const Parts = {
       cols.forEach((c, i) => { this.colW[c.key] = w[i]; });
       Settings.set('TauriPartsCols3', JSON.stringify(this.colW));
     });
+    // Spalten per Ziehen am Kopf verschieben
+    attachColDrag($('#ptTable'), (from, to) => {
+      const keys = this.ordered().map(c => c.key);
+      const a = keys.indexOf(cols[from].key), b = keys.indexOf(cols[to].key);
+      keys.splice(b, 0, keys.splice(a, 1)[0]);
+      this.order = keys;
+      Settings.set('TauriPartsOrder', JSON.stringify(keys));
+      this.render();
+    });
     $$('#ptTable th').forEach(th => th.onclick = () => {
       if ($('#ptTable').dataset.justResized) return;
       const k = th.dataset.col;
@@ -301,7 +327,7 @@ const Parts = {
     });
 
     const words = this.search.split(/\s+/).filter(Boolean);
-    let list = this.all.filter(p => (!this.libFilter || p.library === this.libFilter) && words.every(w => p._search.includes(w)));
+    let list = this.all.filter(p => !p._np && (!this.libFilter || p.library === this.libFilter) && words.every(w => p._search.includes(w)));
     const total = list.length;
     list = this.sorted(list);
     const min = this.lagerMin();
@@ -342,7 +368,8 @@ const Parts = {
       });
     } else list.forEach(partRow);
     $('#ptTable tbody').innerHTML = rows.join('') || `<tr><td class="empty" colspan="${cols.length}" style="max-width:none">Keine Bauteile gefunden</td></tr>`;
-    $('#ptCount').textContent = total === this.all.length ? `${nf0.format(total)} Bauteile` : `${nf0.format(total)} von ${nf0.format(this.all.length)} Bauteilen`;
+    const real = this.all.filter(p => !p._np).length;
+    $('#ptCount').textContent = total === real ? `${nf0.format(total)} Bauteile` : `${nf0.format(total)} von ${nf0.format(real)} Bauteilen`;
     $$('#ptTable tr.group').forEach(tr => tr.onclick = () => this.toggleGroup(tr.dataset.lib));
     $$('#ptTable .alt-tog[data-r]').forEach(t => {
       t.onmousedown = e => e.stopPropagation();
@@ -351,7 +378,7 @@ const Parts = {
     $$('#ptTable tr.alt').forEach(tr => {
       const p = this.rows[+tr.dataset.p];
       tr.onmousedown = () => this.select(p);
-      tr.ondblclick = () => this.editAlt(p);
+      tr.ondblclick = () => LibDesk.edit(p);
       tr.oncontextmenu = e => { e.preventDefault(); this.select(p); this.menu(e.clientX, e.clientY); };
     });
     $$('#ptTable tr.item').forEach(tr => {
@@ -446,7 +473,7 @@ const Parts = {
         <div class="pd-img" id="pdFp">${fp ? '<span class="muted small">Footprint wird gezeichnet …</span>' : '<span class="muted small">kein Footprint</span>'}</div><div class="pd-grip" data-k="fp"></div></div>
       <div class="pd-sec">Daten</div>
       <div class="d-info pd-info"><div class="k">Status</div><div class="v pd-lc">${lcIcon(lcOf(p), prop(p, 'Lifecycle Source'))}<span>${esc(lcOf(p) ? LIFECYCLE[lcOf(p)].label + ' – ' + LIFECYCLE[lcOf(p)].text : 'unbekannt')}</span>${prop(p, 'Lifecycle Source') ? `<span class="muted small">${esc(prop(p, 'Lifecycle Source'))}</span>` : ''}</div>${field('Wert', prop(p, 'Value'))}${field('Hersteller', prop(p, 'Manufacturer'))}${field('MPN', prop(p, 'MPN'))}${field('LCSC', prop(p, 'LCSC'))}${field('Mouser', prop(p, 'Mouser'))}${field('Gehäuse', prop(p, 'Package'))}${field('Footprint', fp)}${field('Beschreibung', partDesc(p))}${p._alt.length ? `<div class="k">Weitere Quellen</div><div class="v selectable">${p._alt.map(a => `<div><span>${esc(altLabel(a.n))}</span>: ${esc([a.man, a.mpn].filter(Boolean).join(' ') || a.lcsc || a.mouser)}</div>`).join('')}</div>` : ''}</div>
-      <div class="pd-sec">Weitere Quellen<button class="btn small" id="pdAltEdit">${icon('edit')}Bearbeiten …</button></div>
+      <div class="pd-sec">Weitere Quellen<button class="btn small" id="pdAltEdit" title="Weitere Quellen werden im Library Desktop gepflegt">${icon('library')}Im Library Desktop bearbeiten</button></div>
       ${p._alt.length ? p._alt.map(a => `<div class="d-info pd-info pd-alt-src"><div class="k">${esc(altLabel(a.n))}</div><div class="v"><b>${esc([a.man, a.mpn].filter(Boolean).join(' ') || '–')}</b></div>
         ${a.lcsc ? `<div class="k">LCSC</div><div class="v selectable">${esc(a.lcsc)}${!isNaN(a.price) ? ' · ' + nf4.format(a.price) + ' €' : ''}${a.stock >= 0 ? ` · <span>Lager ${nf0.format(a.stock)}</span>` : ''}</div>` : ''}
         ${a.mouser ? `<div class="k">Mouser</div><div class="v selectable">${esc(a.mouser)}${!isNaN(a.mprice) ? ' · ' + nf4.format(a.mprice) + ' €' : ''}${a.mstock >= 0 ? ` · <span>Lager ${nf0.format(a.mstock)}</span>` : ''}</div>` : ''}</div>`).join('')
@@ -460,7 +487,7 @@ const Parts = {
       <div class="row pd-alt"><button class="btn" id="pdAltL">${icon('external')}Bei LCSC suchen</button><button class="btn" id="pdAltM">${icon('external')}Bei Mouser suchen</button></div>
       <div class="muted small">Suche nach „${esc(altQuery(p))}“</div>`;
     $('#pdAltL', el).onclick = () => searchAlternatives(p, 'lcsc');
-    $('#pdAltEdit', el).onclick = () => this.editAlt(p);
+    $('#pdAltEdit', el).onclick = () => LibDesk.edit(p);
     // Vorschau Symbol/Footprint: Höhe mit der Maus am unteren Rand ziehen (Doppelklick = Standard)
     [['sym', '#pdSym'], ['fp', '#pdFp']].forEach(([k, id]) => {
       const box = $(id, el);
@@ -583,63 +610,6 @@ const Parts = {
     const lbl = st ? LIFECYCLE[st].label : 'automatisch';
     status(`Status von ${p.symbol}: ${lbl}`); toast(`${p.symbol}: Status ${lbl}`);
   },
-  // 2. und 3. Bezugsquelle eintragen (Symbolfelder „Manufacturer n“, „MPN n“, „LCSC n“, „Mouser n“).
-  // Ändert sich eine Nummer, werden die alten Preis-/Lagerfelder dieser Quelle entfernt; leere Quellen werden ganz gelöscht.
-  async editAlt(p) {
-    if (!p) return;
-    const fields = [];
-    ALT_N.forEach(n => {
-      fields.push({ id: 'note' + n, type: 'note', html: `<b>${esc(altLabel(n))}</b>` });
-      fields.push({ id: 'Manufacturer ' + n, label: 'Hersteller', value: prop(p, 'Manufacturer ' + n) });
-      fields.push({ id: 'MPN ' + n, label: 'Herstellernummer (MPN)', value: prop(p, 'MPN ' + n) });
-      fields.push({ id: 'LCSC ' + n, label: 'LCSC-Nummer', value: prop(p, 'LCSC ' + n), placeholder: 'z. B. C25744' });
-      fields.push({ id: 'Mouser ' + n, label: 'Mouser-Nummer', value: prop(p, 'Mouser ' + n) });
-    });
-    fields.push({ id: 'info', type: 'note', label: 'Preise und Lager der weiteren Quellen trägt „Preise & Lager prüfen“ ein (LCSC über die LCSC-Nummer, Mouser über die Herstellernummer). Ist nur die LCSC-Nummer bekannt, werden Hersteller und MPN beim Speichern von LCSC geholt.' });
-    const v = await formDialog({
-      title: 'Weitere Bezugsquellen', text: p.symbol + '  ·  Hauptquelle: ' + [prop(p, 'Manufacturer'), prop(p, 'MPN'), prop(p, 'LCSC')].filter(Boolean).join('  ·  '),
-      ok: 'Speichern', kind: 'info', ic: 'edit', cols: 2, fields,
-      validate: v => {
-        for (const n of ALT_N) {
-          const c = v['LCSC ' + n].trim();
-          if (c && !/^C\d+$/i.test(c)) return `${altLabel(n)}: Die LCSC-Nummer hat die Form C12345.`;
-        }
-        return null;
-      },
-    });
-    if (!v) return;
-    const props = [], remove = [];
-    for (const n of ALT_N) {
-      const val = {};
-      ALT_KEYS.forEach(k => { val[k] = String(v[k + ' ' + n] || '').trim().replace(/"/g, ''); });
-      val.LCSC = val.LCSC.toUpperCase();
-      if (val.LCSC && (!val.Manufacturer || !val.MPN)) {
-        try {
-          const r = JSON.parse(await invoke('lcsc_lookup', { code: val.LCSC }));
-          if (!val.Manufacturer) val.Manufacturer = String(r.brandNameEn || '').trim();
-          if (!val.MPN) val.MPN = String(r.productModel || '').trim();
-        } catch { /* ohne Internet: Felder bleiben, wie eingegeben */ }
-      }
-      const empty = ALT_KEYS.every(k => !val[k]);
-      const priceL = [`Price ${n} (EUR, `, `Stock ${n} (LCSC)`], priceM = [`Price Mouser ${n} (EUR, `, `Stock ${n} (Mouser)`];
-      if (empty || val.LCSC !== prop(p, 'LCSC ' + n)) remove.push(...priceL);
-      if (empty || val.MPN !== prop(p, 'MPN ' + n) || val.Mouser !== prop(p, 'Mouser ' + n)) remove.push(...priceM);
-      ALT_KEYS.forEach(k => { if (val[k]) props.push([k + ' ' + n, val[k]]); else remove.push(k + ' ' + n); });
-    }
-    try {
-      await invoke('set_symbol_props', { lib: App.lib, items: [[p.library, p.symbol]], props, remove });
-    } catch (e) { msg.warn('Die weiteren Quellen konnten nicht gespeichert werden:\n' + e); return; }
-    for (const k of Object.keys(p.props)) if (remove.some(r => k === r || (r.endsWith(', ') && k.startsWith(r)))) delete p.props[k];
-    props.forEach(([k, x]) => { p.props[k] = x; });
-    p._alt = altSources(p);
-    p._search = partSearch(p);
-    this.anyAlt = this.all.some(x => x._alt.length);
-    if (p._alt.length) this.expanded.add(partKey(p));
-    this.render();
-    this.select(p, true);
-    if (this.detail) this.renderDetail(p);
-    toast(p._alt.length ? `${p.symbol}: ${p._alt.length} weitere Quelle${p._alt.length === 1 ? '' : 'n'} gespeichert` : `${p.symbol}: keine weiteren Quellen`);
-  },
   async copy(text) { if (text && await copyText(text)) { status('Kopiert: ' + text); toast('Kopiert: ' + text); } },
 
   async menu(x, y) {
@@ -666,7 +636,6 @@ const Parts = {
         (a.mouser || a.mpn) ? { label: a.mouser ? `${altLabel(a.n)}: Mouser-Seite öffnen   (${a.mouser})` : `${altLabel(a.n)}: bei Mouser suchen   (${a.mpn})`, icon: 'external',
           action: () => openPath(a.mouser ? 'https://www.mouser.de/ProductDetail/' + encodeURIComponent(a.mouser) : 'https://www.mouser.de/c/?q=' + encodeURIComponent(a.mpn)) } : null,
       ].filter(Boolean)),
-      { label: p._alt.length ? 'Weitere Quellen bearbeiten …' : '2. / 3. Quelle eintragen …', icon: 'edit', action: () => this.editAlt(p) },
       '-',
       { header: 'Kopieren' },
       { label: 'Herstellernummer' + (mpn ? '   ' + mpn : ''), icon: 'clipboard', disabled: !mpn, action: () => this.copy(mpn) },

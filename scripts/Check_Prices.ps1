@@ -79,6 +79,8 @@ try {
             foreach ($m in [regex]::Matches($blk, '\(property "([^"]+)" "([^"]*)"')) {
                 if (-not $p.ContainsKey($m.Groups[1].Value)) { $p[$m.Groups[1].Value] = $m.Groups[2].Value }
             }
+            # Fiducials und Testpunkte sind keine Bauteile zum Bestuecken: keine Preis-, Lager- oder Statusabfrage
+            if (([string]$p["Reference"]) -match '^(FID|TP)[\d?]*$' -or (($heads[$k].Groups[1].Value + " " + [string]$p["Value"] + " " + [string]$p["Footprint"]) -match 'fiducial|test[ _-]?point|testpunkt|passermarke')) { continue }
             if ($p["LCSC"] -notmatch '^C\d+$') {
                 # Symbole ohne LCSC-Nummer merken (Power-, Ground- und Flag-Symbole haben bewusst keine)
                 if ($blk -notmatch '\(power') { $ohneLcsc.Add($f.BaseName + ":" + $heads[$k].Groups[1].Value) }

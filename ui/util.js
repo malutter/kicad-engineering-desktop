@@ -397,3 +397,182 @@ async function showInExplorer(p) {
   try { await invoke('show_in_explorer', { path: p }); }
   catch (e) { msg.warn(String(e)); }
 }
+
+// ---------------------------------------------------------------- Spalten verschieben
+// Spaltenkopf mit der Maus nach links oder rechts ziehen; onMove(von, nach) bekommt die Positionen der sichtbaren Spalten.
+function attachColDrag(table, onMove) {
+  const ths = $$('thead th', table);
+  ths.forEach((th, i) => {
+    th.addEventListener('mousedown', e => {
+      if (e.button !== 0 || e.target.closest('.col-rz')) return;
+      const x0 = e.clientX;
+      let drag = false, mark = null, slot = i;
+      const wrap = table.closest('.table-wrap') || table;
+      const mv = ev => {
+        if (!drag) {
+          if (Math.abs(ev.clientX - x0) < 6) return;
+          drag = true;
+          th.classList.add('col-drag');
+          document.body.classList.add('col-moving');
+          mark = document.createElement('div');
+          mark.className = 'col-drop';
+          document.body.appendChild(mark);
+        }
+        slot = ths.length;
+        for (let j = 0; j < ths.length; j++) {
+          const r = ths[j].getBoundingClientRect();
+          if (ev.clientX < r.left + r.width / 2) { slot = j; break; }
+        }
+        const wr = wrap.getBoundingClientRect(), hr = th.getBoundingClientRect();
+        const x = slot < ths.length ? ths[slot].getBoundingClientRect().left : ths[ths.length - 1].getBoundingClientRect().right;
+        mark.style.left = Math.max(wr.left, Math.min(wr.right - 2, x - 1)) + 'px';
+        mark.style.top = hr.top + 'px';
+        mark.style.height = Math.max(hr.height, wr.bottom - hr.top) + 'px';
+      };
+      const up = () => {
+        document.removeEventListener('mousemove', mv);
+        document.removeEventListener('mouseup', up);
+        if (!drag) return;
+        th.classList.remove('col-drag');
+        document.body.classList.remove('col-moving');
+        if (mark) mark.remove();
+        table.dataset.justResized = '1';           // folgenden Klick (Sortieren) ignorieren
+        setTimeout(() => { delete table.dataset.justResized; }, 0);
+        const to = slot > i ? slot - 1 : slot;
+        if (to !== i) onMove(i, to);
+      };
+      document.addEventListener('mousemove', mv);
+      document.addEventListener('mouseup', up);
+    });
+  });
+}
+
+// ---------------------------------------------------------------- Tabelle mit Spaltenverwaltung
+// Gemeinsame Tabelle für den Library Desktop, aufgebaut wie die Bauteiltabelle im Engineering Desktop:
+// Spaltenbreite ziehen, Spalten verschieben und ausblenden (Rechtsklick auf die Köpfe), sortieren (Klick: auf, ab, aus)
+// und nach Bibliothek gruppieren (Kategorien auf-/zuklappen). Einstellungen werden je Tabelle gespeichert.
+// Spalten: { key, head, w, num, fixed (nicht ausblendbar), menu, headHtml, get(x) zum Sortieren, td(x, i) liefert die Zelle }
+class GridTable {
+  constructor(o) {
+    Object.assign(this, { group: x => x.library, unit: n => `${n} Bauteile`, empty: 'Keine Bauteile gefunden' }, o);
+    this.colW = {}; this.hidden = new Set(o.hide || []); this.order = []; this.grouped = true;
+    this.collapsed = new Set(); this.sortCol = null; this.sortDir = 1; this.groups = [];
+  }
+  async load() {
+    try {
+      const s = JSON.parse((await Settings.get(this.setting)) || '{}') || {};
+      if (s.w) this.colW = s.w;
+      if (s.hidden) this.hidden = new Set(s.hidden);
+      if (Array.isArray(s.order)) this.order = s.order;
+      if (s.grouped != null) this.grouped = !!s.grouped;
+    } catch { /* Standard */ }
+  }
+  save() { Settings.set(this.setting, JSON.stringify({ w: this.colW, hidden: [...this.hidden], order: this.order, grouped: this.grouped })); }
+  ordered() {
+    const keys = this.order.filter(k => this.cols.some(c => c.key === k));
+    this.cols.forEach((c, i) => { if (!keys.includes(c.key)) keys.splice(Math.min(i, keys.length), 0, c.key); });
+    return keys.map(k => this.cols.find(c => c.key === k));
+  }
+  visible() { return this.ordered().filter(c => (!c.onlyFlat || !this.grouped) && (c.fixed || !this.hidden.has(c.key))); }
+  // Knöpfe wie in der Bauteiltabelle: Kategorien auf-/zuklappen, Kategorien an/aus, Spalten
+  barHtml() {
+    const id = this.id;
+    return `<button class="btn icon-btn" id="${id}Toggle" title="Alle Kategorien auf-/zuklappen"><span data-icon="collapse"></span></button>
+      <button class="btn icon-btn" id="${id}Group"><span data-icon="group"></span></button>
+      <button class="btn icon-btn" id="${id}Cols" title="Spalten ein- und ausblenden (auch per Rechtsklick auf die Spaltenköpfe)"><span data-icon="columns"></span></button>`;
+  }
+  tableHtml(cls, bodyId) { return `<table class="grid parts-table ${cls}" id="${this.id}Table"><colgroup></colgroup><thead></thead><tbody id="${bodyId}"></tbody></table>`; }
+  bind() {
+    const id = this.id;
+    $('#' + id + 'Toggle').onclick = () => {
+      const anyOpen = this.groups.some(g => !this.collapsed.has(g));
+      this.collapsed = new Set(anyOpen ? this.groups : []);
+      this.onChange();
+    };
+    $('#' + id + 'Group').onclick = () => { this.grouped = !this.grouped; this.save(); this.onChange(); };
+    $('#' + id + 'Cols').onclick = () => { const r = $('#' + id + 'Cols').getBoundingClientRect(); this.colMenu(r.left, r.bottom + 4); };
+    $(`#${id}Table thead`).addEventListener('contextmenu', e => { e.preventDefault(); this.colMenu(e.clientX, e.clientY); });
+  }
+  colMenu(x, y) {
+    const items = [{ header: 'Spalten anzeigen' }];
+    this.ordered().forEach(c => {
+      if (c.fixed) return;
+      let label = c.menu || c.head;
+      if (c.onlyFlat) label += '   (nur ohne Kategorien)';
+      items.push({ label, check: !this.hidden.has(c.key), keepOpen: true, action: () => { if (this.hidden.has(c.key)) this.hidden.delete(c.key); else this.hidden.add(c.key); this.save(); this.onChange(); return !this.hidden.has(c.key); } });
+    });
+    items.push('-', { label: 'Alle Spalten anzeigen', icon: 'refresh', disabled: !this.hidden.size, action: () => { this.hidden.clear(); this.save(); this.onChange(); } });
+    items.push({ label: 'Spaltenreihenfolge zurücksetzen', icon: 'columns', disabled: !this.order.length, action: () => { this.order = []; this.save(); this.onChange(); } });
+    contextMenu(x, y, items);
+  }
+  sorted(list) {
+    if (!this.sortCol) return list;
+    const c = this.cols.find(x => x.key === this.sortCol);
+    if (!c || !c.get) return list;
+    const idx = new Map(list.map((x, i) => [x, i]));
+    const bad = v => v == null || (typeof v === 'number' && (isNaN(v) || v < 0)) || v === '';
+    return list.slice().sort((a, b) => {
+      const x = c.get(a), y = c.get(b);
+      let r;
+      if (bad(x) && bad(y)) r = 0; else if (bad(x)) return 1; else if (bad(y)) return -1;
+      else r = c.num ? x - y : collator.compare(String(x), String(y));
+      return (r || idx.get(a) - idx.get(b)) * this.sortDir;
+    });
+  }
+  // zeichnet Kopf und Zeilen; tr(x, i, tds) baut die Zeile. Liefert die angezeigten Einträge (Index = data-r).
+  render(list, tr, empty) {
+    const t = $('#' + this.id + 'Table');
+    if (!t) return [];
+    const cols = this.visible();
+    const tog = $('#' + this.id + 'Group');
+    if (tog) {
+      tog.title = this.grouped ? 'Kategorien aus: alle Einträge als flache Liste' : 'Kategorien an: nach Bibliothek gruppieren';
+      tog.classList.toggle('on', this.grouped);
+      $('#' + this.id + 'Toggle').disabled = !this.grouped;
+    }
+    $('colgroup', t).innerHTML = cols.map(() => '<col>').join('');
+    $('thead', t).innerHTML = '<tr>' + cols.map(c => {
+      const s = this.sortCol === c.key ? `<span class="sort">${this.sortDir > 0 ? '▲' : '▼'}</span>` : '';
+      const cls = c.get ? 'sortable' : '';
+      if (c.headHtml) return `<th class="${cls} th-st" data-col="${c.key}" title="${esc(c.menu || c.head)}${c.get ? ' – sortieren' : ''}">${c.headHtml()}${s}</th>`;
+      return `<th class="${cls}" data-col="${c.key}" style="${c.num ? 'text-align:right' : ''}">${esc(c.head)}${s}</th>`;
+    }).join('') + '</tr>';
+    const widths = cols.map(c => this.colW[c.key] || c.w);
+    attachColResize(t, widths, w => { cols.forEach((c, i) => { this.colW[c.key] = w[i]; }); this.save(); });
+    attachColDrag(t, (from, to) => {
+      const keys = this.ordered().map(c => c.key);
+      const a = keys.indexOf(cols[from].key), b = keys.indexOf(cols[to].key);
+      keys.splice(b, 0, keys.splice(a, 1)[0]);
+      this.order = keys; this.save(); this.onChange();
+    });
+    $$('th', t).forEach(th => th.onclick = () => {
+      if (t.dataset.justResized) return;
+      const c = this.cols.find(x => x.key === th.dataset.col);
+      if (!c || !c.get) return;
+      if (this.sortCol !== c.key) { this.sortCol = c.key; this.sortDir = 1; }
+      else if (this.sortDir === 1) this.sortDir = -1;
+      else this.sortCol = null;
+      this.onChange();
+    });
+    const rows = [], shown = [];
+    const row = x => { const i = shown.length; shown.push(x); rows.push(tr(x, i, cols.map(c => c.td(x, i)).join(''))); };
+    const sorted = this.sorted(list);
+    if (this.grouped) {
+      const by = new Map();
+      sorted.forEach(x => { const g = this.group(x); if (!by.has(g)) by.set(g, []); by.get(g).push(x); });
+      this.groups = [...by.keys()].sort(collator.compare);
+      this.groups.forEach(g => {
+        const items = by.get(g), open = !this.collapsed.has(g);
+        rows.push(`<tr class="group" data-g="${esc(g)}"><td colspan="${cols.length}" style="max-width:none"><div class="g">${icon(open ? 'chevDown' : 'chevRight')}<span>${esc(g)}</span><span class="cnt">${esc(this.unit(items.length))}</span></div></td></tr>`);
+        if (open) items.forEach(row);
+      });
+    } else { this.groups = []; sorted.forEach(row); }
+    $('tbody', t).innerHTML = rows.join('') || `<tr><td class="empty" colspan="${cols.length}" style="max-width:none">${esc(empty || this.empty)}</td></tr>`;
+    $$('tr.group', t).forEach(r => r.onclick = () => {
+      const g = r.dataset.g;
+      if (this.collapsed.has(g)) this.collapsed.delete(g); else this.collapsed.add(g);
+      this.onChange();
+    });
+    return shown;
+  }
+}

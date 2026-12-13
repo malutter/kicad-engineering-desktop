@@ -176,3 +176,69 @@ I18N.build({
   '{0} Zeilen ohne passendes Bauteil werden übersprungen:': '{0} lines without a matching part are skipped:',
 });
 I18N.build({ '{0} · gelöscht {1}': '{0} · deleted {1}' });
+
+// Version 0.2.1: Stücklisten- und Gerber-Auswahl, Prüfbericht, Projekt bereinigen, Tabellen im Library Desktop, Fiducials/Testpunkte
+I18N.build({
+  // BOM exportieren
+  'Erzeugt aus einem Schaltplan (.kicad_sch oder .kicad_pro) im Unterordner „bom“ die gewählten Stücklisten (CSV) für Bestellung, Kosten und Bestückung. Die Datei kann auch auf das Fenster gezogen werden.': 'Creates the selected BOMs (CSV) for ordering, costs and assembly from a schematic (.kicad_sch or .kicad_pro) in the “bom” subfolder. The file can also be dropped onto the window.',
+  'Dateien:': 'Files:', 'LCSC-Bestellliste': 'LCSC order list', 'Kostenübersicht': 'Cost overview', 'Mouser-Bestellliste': 'Mouser order list', 'JLCPCB-Bestückungs-BOM': 'JLCPCB assembly BOM',
+  '{0} (…{1})': '{0} (…{1})',
+  'zum Hochladen im LCSC-BOM-Tool, Mengen für alle Platinen': 'for upload to the LCSC BOM tool, quantities for all boards',
+  'für Excel: Preise, Lager, Status und Summen': 'for Excel: prices, stock, status and totals', 'für das Mouser-BOM-Tool': 'for the Mouser BOM tool',
+  'Standardformat für die JLCPCB-Bestückung (PCBA): Comment, Designator, Footprint, LCSC Part #': 'Standard format for JLCPCB assembly (PCBA): Comment, Designator, Footprint, LCSC Part #',
+  'Für wie viele Platinen bestellt wird: Die Stückzahl jeder Position ist „Menge pro Platine × Anzahl Platinen“. Damit rechnen die Bestellmengen in der LCSC- und Mouser-Datei, die Kosten und die Lagerprüfung. Fiducials und Testpunkte stehen in keiner Stückliste.': 'How many boards are ordered: the quantity of each line is “quantity per board × number of boards”. The order quantities in the LCSC and Mouser files, the costs and the stock check use it. Fiducials and test points are not in any BOM.',
+  'Bitte mindestens eine Datei wählen.': 'Please choose at least one file.', 'Bitte mindestens ein Format wählen.': 'Please choose at least one format.', 'Mindestens eine Auswahl ist nötig': 'At least one selection is required',
+  // Gerber-Daten
+  'Fertigungsdaten der Leiterplatte (.kicad_pcb) für den Leiterplattenhersteller – Gerber, ODB++ oder IPC-2581, jedes Format in einem eigenen Ordner.': 'Manufacturing data of the PCB (.kicad_pcb) for the board maker – Gerber, ODB++ or IPC-2581, each format in its own folder.',
+  'Formate:': 'Formats:', 'Formate': 'Formats', 'Gerber Standard': 'Gerber standard', 'Gerber JLCPCB': 'Gerber JLCPCB', '{0}  (cam-data\\{1})': '{0}  (cam-data\\{1})',
+  'RS-274X mit X2-Attributen, Bohrdaten (Excellon), Gerber-Jobdatei': 'RS-274X with X2 attributes, drill data (Excellon), Gerber job file',
+  'nach JLCPCB-Empfehlung: Protel-Endungen, ohne X2, Bohrdaten in mm': 'as recommended by JLCPCB: Protel extensions, no X2, drill data in mm',
+  'alle Fertigungsdaten in einer Datei (ODB++-Archiv)': 'all manufacturing data in one file (ODB++ archive)',
+  'offener Standard: Lagen, Bohrungen, Bauteile und Stückliste in einer XML-Datei': 'open standard: layers, drills, components and BOM in one XML file',
+  'Jedes gewählte Format bekommt im Revisionsordner unter „cam-data“ einen eigenen Ordner. Die Gerber-Formate enthalten alle Kupfer-, Lötstopp-, Pasten-, Bestückungsdruck- und Umrisslagen, die Bohrdaten (Excellon, PTH/NPTH getrennt) und den Bohrplan.': 'Each selected format gets its own folder under “cam-data” in the revision folder. The Gerber formats contain all copper, solder mask, paste, silkscreen and outline layers, the drill data (Excellon, PTH/NPTH separate) and the drill map.',
+  'Jedes Format zusätzlich als ZIP packen (zum Hochladen)': 'Also pack each format as ZIP (for upload)',
+  // KiCad einrichten
+  'Die Version wird aus den installierten KiCad-Programmen erkannt und muss nicht eingegeben werden. Sie bestimmt den Einstellungsordner von KiCad, in den Bibliotheken, Pfadvariablen und Vorlagen eingetragen werden. Sind mehrere Versionen installiert, ist die neueste vorgewählt.': 'The version is detected from the installed KiCad programs and does not need to be entered. It determines the KiCad settings folder where libraries, path variables and templates are registered. If several versions are installed, the newest is preselected.',
+  'Einstellungsordner: {0}': 'Settings folder: {0}', 'KiCad {0}  (neueste)': 'KiCad {0}  (newest)', 'KiCad wurde nicht gefunden – bitte zuerst KiCad installieren.': 'KiCad was not found – please install KiCad first.',
+  // Projekt prüfen
+  'Ampel vor dem Bestellen: Schaltplan (ERC), Leiterplatte (DRC und Abgleich mit dem Schaltplan), LCSC-Nummern, Preise, Lager für die gewünschte Platinenanzahl, aktuelle Gerber-Daten – dazu die Kosten. Ergebnis ist ein übersichtlicher Prüfbericht (HTML) im Ordner „.misc“ der Revision.': 'Traffic light before ordering: schematic (ERC), PCB (DRC and comparison with the schematic), LCSC numbers, prices, stock for the desired number of boards, current Gerber files – plus the costs. The result is a clear check report (HTML) in the “.misc” folder of the revision.',
+  'Prüfbericht': 'Check report', 'Prüfbericht: {0}': 'Check report: {0}', 'Prüfbericht öffnen': 'Open check report', 'Prüfbericht – {0}': 'Check report – {0}', 'Prüfbericht: {0} · Revision {1}': 'Check report: {0} · revision {1}',
+  '● {0}: {1}': '● {0}: {1}', 'Datenordner nicht gefunden': 'Data folder not found', 'erstellt': 'created', 'Was noch zu tun ist': 'What still needs to be done',
+  'Keine offenen Punkte – alles in Ordnung.': 'No open items – everything is fine.', 'Schwere': 'Severity', 'Blatt': 'Sheet', 'Betroffene Elemente': 'Affected items',
+  'Abgleich mit dem Schaltplan': 'Comparison with the schematic', 'Nicht verbunden': 'Unconnected', 'Leiterplatte (DRC): {0}': 'PCB (DRC): {0}',
+  'Positionen ohne LCSC-Nummer': 'Lines without LCSC number', 'Positionen ohne Preis in der Bibliothek': 'Lines without price in the library',
+  '„Preise & Lager prüfen“ ausführen, damit die Preise eingetragen werden.': 'Run “Check prices & stock” so that the prices are entered.',
+  'Lager reicht nicht für {0} Platine': 'Stock not sufficient for {0} board', 'Lager reicht nicht für {0} Platinen': 'Stock not sufficient for {0} boards',
+  'Referenz': 'Reference', 'Referenzen': 'References', 'Bedeutung': 'Meaning', 'Stückliste': 'Bill of materials', 'Bedarf': 'Needed', 'Bestellen': 'Order', 'Summe': 'Total',
+  // Projekt bereinigen
+  'Projekt bereinigen': 'Clean up project', 'Projekt bereinigen …': 'Clean up project …', 'Bereinigen': 'Clean up', 'Was soll aufgeräumt werden?': 'What should be cleaned up?', '{0}\n{1}\n\nWas soll aufgeräumt werden?': '{0}\n{1}\n\nWhat should be cleaned up?',
+  'Fertigungsdaten': 'Manufacturing data', 'Gerber, ODB++, IPC-2581, Bestückungsdaten, Fertigungspakete und ihre ZIP-Dateien': 'Gerber, ODB++, IPC-2581, assembly data, manufacturing packages and their ZIP files',
+  'Stücklisten': 'BOMs', 'BOM, LCSC-, Mouser- und JLCPCB-Listen (Ordner „bom“)': 'BOM, LCSC, Mouser and JLCPCB lists (folder “bom”)',
+  'Prüfberichte und Metadaten': 'Check reports and metadata', 'Prüfbericht, alte ERC-/DRC-Ergebnisse, Hinweise zum Bauteilstatus (Ordner „.misc“)': 'Check report, old ERC/DRC results, part status notes (folder “.misc”)',
+  'Temporäre KiCad-Dateien': 'Temporary KiCad files', 'fp-info-cache, Sperrdateien (.lck), automatische Sicherungen (_autosave), .bak-Dateien': 'fp-info-cache, lock files (.lck), automatic saves (_autosave), .bak files',
+  'KiCad-Sicherungen': 'KiCad backups', 'Ordner „{0}-backups“ mit den ZIP-Sicherungen, die KiCad beim Speichern anlegt': 'Folder “{0}-backups” with the ZIP backups KiCad creates when saving',
+  'Lokale Ansichtseinstellungen': 'Local view settings', '.kicad_prl: sichtbare Lagen, Zoom, zuletzt gewählte Elemente – KiCad legt die Datei neu an': '.kicad_prl: visible layers, zoom, last selected items – KiCad recreates the file',
+  '1 Datei': '1 file', 'Alles außer den Projektdaten': 'Everything except the project data', 'Nichts': 'Nothing', 'Nichts ausgewählt': 'Nothing selected',
+  'Ausgewählt: {0} · {1}': 'Selected: {0} · {1}', 'Es wurde nichts ausgewählt.': 'Nothing was selected.',
+  'Schaltplan, Layout, Projektdatei, Bibliothekstabellen und projekteigene Bibliotheken bleiben immer erhalten. Alles Gelöschte landet im Papierkorb.': 'Schematic, layout, project file, library tables and project libraries are always kept. Everything deleted goes to the recycle bin.',
+  'KiCad ist geöffnet – Sperrdateien bleiben erhalten': 'KiCad is open – lock files are kept', 'Projekt wird bereinigt …': 'Cleaning up project …',
+  '„{0}“ ist bereits aufgeräumt: Es gibt nichts zu bereinigen.': '“{0}” is already tidy: there is nothing to clean up.', '„{0}“ (Revision {1}) ist bereits aufgeräumt: Es gibt nichts zu bereinigen.': '“{0}” (revision {1}) is already tidy: there is nothing to clean up.',
+  '{0} von {1} Einträgen entfernt. Nicht möglich (z. B. gerade geöffnet):\n\n{2}': '{0} of {1} entries removed. Not possible (e.g. currently open):\n\n{2}',
+  '{0}: {1} bereinigt (im Papierkorb)': '{0}: {1} cleaned up (in the recycle bin)', 'Projekt {0} bereinigt: {1} Einträge in den Papierkorb': 'Project {0} cleaned up: {1} entries moved to the recycle bin',
+  '• Prüfberichte (HTML) werden nicht mehr gefunden\n• beim nächsten „Projekt prüfen“ legt das Programm wieder einen Ordner „.misc“ an': '• check reports (HTML) are no longer found\n• the next “Check project” creates a “.misc” folder again',
+  // Bauteile / weitere Quellen
+  'Weitere Quellen werden im Library Desktop gepflegt': 'Further sources are maintained in the Library Desktop', 'Im Library Desktop bearbeiten': 'Edit in Library Desktop',
+  // Tabellen
+  'Spaltenreihenfolge zurücksetzen': 'Reset column order', 'Kategorien aus: alle Einträge als flache Liste': 'Categories off: all entries as a flat list',
+  'Kategorien an: nach Bibliothek gruppieren': 'Categories on: group by library', '{0} Befunde': '{0} findings', 'Schwere (Symbol)': 'Severity (icon)', 'Buchen': 'Book',
+  'Export … – Lagerliste als CSV speichern': 'Export … – save stock list as CSV', 'Import … – CSV mit Spalten Bauteil (LCSC, MPN oder Symbolname); Menge; optional Lagerort': 'Import … – CSV with columns part (LCSC, MPN or symbol name); quantity; optional location',
+  'Inventur / Bestand setzen …': 'Stocktaking / set quantity …', 'Lagerort und Meldebestand …': 'Location and reorder level …',
+  'Alle angezeigten abfragen': 'Query all shown', 'Abfrage abbrechen': 'Cancel query', 'Ergebnisse übernehmen (abweichende Abfrageergebnisse eintragen)': 'Apply results (enter differing query results)',
+  'Status der markierten Bauteile von Hand setzen …': 'Set status of the selected parts manually …',
+  // Fiducials und Testpunkte
+  'Mass Production (fest)': 'Mass Production (fixed)', '(fest)': '(fixed)',
+  'Fiducials und Testpunkte sind keine Bauteile zum Bestücken und haben immer den Status Mass Production': 'Fiducials and test points are not parts to be assembled and always have the status Mass Production',
+  'Fiducials und Testpunkte sind keine Bauteile zum Bestücken und haben immer diesen Status': 'Fiducials and test points are not parts to be assembled and always have this status',
+  'Fiducials und Testpunkte haben immer den Status Mass Production': 'Fiducials and test points always have the status Mass Production',
+  'Fiducial oder Testpunkt: kein Bauteil zum Bestücken. Der Status ist fest Mass Production, es taucht in keiner Stückliste und in keinem Lager auf, nur in den Bestückungsdaten.': 'Fiducial or test point: not a part to be assembled. The status is fixed to Mass Production; it appears in no BOM and no stock, only in the assembly data.',
+});

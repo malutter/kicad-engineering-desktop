@@ -83,6 +83,7 @@ const StockMeta = {
     if (this.meta[oldKey] && !this.meta[newKey]) { this.meta[newKey] = this.meta[oldKey]; delete this.meta[oldKey]; await LibStore.write('stock_meta.json', this.meta); }
   },
   low(p) {
+    if (p._np) return false;
     const m = this.get(p), own = Lager.get(p);
     return m.min > 0 && own >= 0 && own < m.min;
   },
@@ -113,12 +114,58 @@ const LibDesk = {
   async build() {
     if (this.built) return;
     this.built = true;
-    await Promise.all([StockMeta.load(), LibTrash.load()]);
+    this.grids = this.makeGrids();
+    this.pvH = parseInt(await Settings.get('TauriEditorPreviewHeight'), 10) || 0;
+    await Promise.all([StockMeta.load(), LibTrash.load(), ...Object.values(this.grids).map(g => g.load())]);
     this.buildHome();
     this.buildParts();
     this.buildStock();
     this.buildStatus();
     this.buildCheck();
+  },
+
+  // Tabellen des Library Desktop: Spalten wie in der Bauteiltabelle des Engineering Desktop
+  makeGrids() {
+    const tdTxt = v => `<td title="${esc(v)}">${esc(v)}</td>`;
+    const st = { key: 'st', head: 'Status', menu: 'Status (Ampel)', w: 34, num: true, headHtml: () => icon('dot', 'lc-head'),
+      get: p => { const d = LIFECYCLE[lcOf(p)]; return d ? d.rank : -1; }, td: p => `<td class="td-st">${lcIcon(lcOf(p), prop(p, 'Lifecycle Source'))}</td>` };
+    const sym = badge => ({ key: 'sym', head: 'Symbol', w: 220, fixed: true, get: p => p.symbol,
+      td: p => `<td class="sym" title="${esc(p.symbol)}"><span class="sym-cell"><span class="sym-t">${esc(p.symbol)}</span>${badge && p._alt.length ? `<span class="alt-badge">+${p._alt.length}</span>` : ''}</span></td>` });
+    const lib = { key: 'lib', head: 'Bibliothek', w: 110, onlyFlat: true, get: p => p.library, td: p => `<td class="lib">${esc(p.library)}</td>` };
+    const pc = (key, head, w, field) => ({ key, head, w, get: p => prop(p, field), td: p => tdTxt(prop(p, field)) });
+    const g = o => new GridTable(o);
+    return {
+      lp: g({ id: 'lp', setting: 'TauriGridLibParts', onChange: () => this.renderList(), hide: ['man', 'mouser', 'pkg', 'desc'], cols: [
+        st, sym(true), lib, pc('val', 'Wert', 100, 'Value'), pc('man', 'Hersteller', 120, 'Manufacturer'), pc('mpn', 'MPN', 150, 'MPN'), pc('lcsc', 'LCSC', 90, 'LCSC'),
+        pc('mouser', 'Mouser', 130, 'Mouser'), pc('pkg', 'Package', 100, 'Package'),
+        { key: 'own', head: 'Lager', menu: 'Eigenes Lager', w: 80, num: true, get: p => p._np ? -1 : Lager.get(p),
+          td: p => { const own = p._np ? -1 : Lager.get(p); return `<td class="num${StockMeta.low(p) ? ' low' : ''}">${own >= 0 ? nf0.format(own) : ''}</td>`; } },
+        { key: 'desc', head: 'Beschreibung', w: 240, get: p => partDesc(p), td: p => tdTxt(partDesc(p)) },
+      ] }),
+      ls: g({ id: 'ls', setting: 'TauriGridLibStock', onChange: () => this.renderStock(), hide: ['val', 'man'], cols: [
+        st, sym(false), lib, pc('val', 'Wert', 100, 'Value'), pc('man', 'Hersteller', 120, 'Manufacturer'), pc('mpn', 'MPN', 150, 'MPN'), pc('lcsc', 'LCSC', 90, 'LCSC'),
+        { key: 'loc', head: 'Lagerort', w: 150, get: p => StockMeta.get(p).loc || '', td: p => { const m = StockMeta.get(p); return `<td title="${esc(m.note || '')}">${esc(m.loc || '')}</td>`; } },
+        { key: 'min', head: 'Meldebestand', w: 95, num: true, get: p => StockMeta.get(p).min > 0 ? StockMeta.get(p).min : -1, td: p => { const m = StockMeta.get(p); return `<td class="num">${m.min > 0 ? nf0.format(m.min) : ''}</td>`; } },
+        { key: 'own', head: 'Bestand', w: 95, num: true, get: p => Lager.get(p),
+          td: p => { const own = Lager.get(p); return `<td class="num ls-own${StockMeta.low(p) ? ' low' : ''}" title="Doppelklick: Bestand ändern">${own >= 0 ? nf0.format(own) : '<span class="muted">–</span>'}</td>`; } },
+        { key: 'act', head: '', menu: 'Buchen', w: 76, fixed: true,
+          td: () => `<td class="ls-act"><button class="icon-btn" data-a="in" title="Zugang buchen …">${icon('plus')}</button><button class="icon-btn" data-a="out" title="Entnahme buchen …">${icon('up')}</button></td>` },
+      ] }),
+      st: g({ id: 'st', setting: 'TauriGridLibStatus', onChange: () => this.renderStatus(), hide: ['val'], cols: [
+        st, sym(false), lib, pc('val', 'Wert', 100, 'Value'), pc('mpn', 'MPN', 150, 'MPN'), pc('lcsc', 'LCSC', 90, 'LCSC'),
+        { key: 'status', head: 'Status', w: 165, get: p => lcLabel(lcOf(p)), td: p => `<td>${esc(lcLabel(lcOf(p)))}${p._np ? ' <span class="muted small" title="Fiducials und Testpunkte sind keine Bauteile zum Bestücken und haben immer diesen Status">(fest)</span>' : ''}</td>` },
+        { key: 'src', head: 'Quelle', w: 170, get: p => prop(p, 'Lifecycle Source'), td: p => `<td class="muted">${esc(prop(p, 'Lifecycle Source'))}</td>` },
+        { key: 'res', head: 'Abfrage (LCSC / Mouser)', w: 330, td: p => { const r = this.status.results[partKey(p)]; return `<td class="st-res">${r ? this.resultHtml(r, lcOf(p)) : ''}</td>`; } },
+      ] }),
+      lc: g({ id: 'lc', setting: 'TauriGridLibCheck', onChange: () => this.renderCheck(), group: x => x.key.split(':')[0], unit: n => `${n} Befunde`, empty: 'Keine Befunde – alles in Ordnung.', cols: [
+        { key: 'sev', head: 'Schwere', menu: 'Schwere (Symbol)', w: 34, num: true, headHtml: () => '', get: x => ({ err: 0, warn: 1, info: 2 })[x.sev],
+          td: x => `<td class="td-st">${({ err: `<span class="sev sev-err" title="Fehler">${icon('x')}</span>`, warn: `<span class="sev sev-warn" title="Warnung">${icon('alert')}</span>`, info: `<span class="sev sev-info" title="Hinweis">${icon('info')}</span>` })[x.sev]}</td>` },
+        { key: 'sym', head: 'Symbol', w: 220, fixed: true, get: x => x.key.split(':').slice(1).join(':'), td: x => { const s = x.key.split(':').slice(1).join(':'); return `<td class="sym" title="${esc(s)}">${esc(s)}</td>`; } },
+        { key: 'lib', head: 'Bibliothek', w: 110, onlyFlat: true, get: x => x.key.split(':')[0], td: x => `<td class="lib">${esc(x.key.split(':')[0])}</td>` },
+        { key: 'cat', head: 'Prüfung', w: 200, get: x => x.cat, td: x => tdTxt(x.cat) },
+        { key: 'text', head: 'Befund', w: 420, get: x => x.text, td: x => tdTxt(x.text) },
+      ] }),
+    };
   },
 
   async show(page) {
@@ -224,7 +271,7 @@ const LibDesk = {
     const cnt = { '': 0 };
     LC_ORDER.forEach(s => { cnt[s] = 0; });
     parts.forEach(p => { cnt[lcOf(p)]++; });
-    const known = parts.filter(p => Lager.get(p) >= 0).length;
+    const known = parts.filter(p => !p._np && Lager.get(p) >= 0).length;
     const low = parts.filter(p => StockMeta.low(p)).length;
     const alt = parts.filter(p => p._alt.length).length;
     const stat = (n, l, cls, page, filter) => `<div class="card stat lh-stat ${cls || ''}" data-go="${page || ''}" data-f="${filter == null ? '' : esc(filter)}"><div class="n">${n}</div><div class="l">${l}</div></div>`;
@@ -308,6 +355,8 @@ const LibDesk = {
           <button class="btn icon-btn" id="lpStatus" title="Bauteilstatus der markierten Bauteile abfragen"><span data-icon="dot"></span></button>
           <button class="btn icon-btn" id="lpDs" title="Datenblatt öffnen"><span data-icon="datasheet"></span></button>
           <button class="btn icon-btn" id="lpKicad" title="KiCad starten, um Symbolgrafik und Pins im Symbol-Editor zu bearbeiten"><span data-icon="kicad"></span></button>
+          <span class="sep"></span>
+          ${this.grids.lp.barHtml()}
         </div>
         <div class="row">
           <div class="search-field"><span data-icon="search"></span><input class="field" id="lpSearch" placeholder="Suchen in allen Feldern …" spellcheck="false"></div>
@@ -317,14 +366,13 @@ const LibDesk = {
         </div>
       </div>
       <div class="parts-main">
-        <div class="table-wrap" id="lpWrap" tabindex="0"><table class="grid parts-table lp-table"><thead><tr>
-          <th class="th-st" style="width:34px">${icon('dot', 'lc-head')}</th><th style="width:220px">Symbol</th><th style="width:110px">Bibliothek</th><th style="width:100px">Wert</th><th style="width:150px">MPN</th><th style="width:90px">LCSC</th><th style="width:80px;text-align:right">Lager</th>
-        </tr></thead><tbody id="lpBody"></tbody></table></div>
+        <div class="table-wrap" id="lpWrap" tabindex="0">${this.grids.lp.tableHtml('lp-table', 'lpBody')}</div>
         <div class="split-h" id="lpSplit"></div>
         <div class="part-detail lp-editor" id="lpEd"></div>
       </div>
     </div>`));
     applyIcons(el);
+    this.grids.lp.bind();
     $('#lpNew').onclick = () => this.newPart(this.libFilter || (this.cur && this.cur.library));
     $('#lpDup').onclick = () => this.cur && this.duplicate(this.cur);
     $('#lpRen').onclick = () => this.cur && this.rename(this.cur);
@@ -362,16 +410,7 @@ const LibDesk = {
     $('#lpSt').value = this.stFilter;
     $('#lpSearch').value = this.search;
     const list = this.listFiltered();
-    this.rows = list;
-    $('#lpBody').innerHTML = list.map((p, i) => {
-      const own = Lager.get(p);
-      const k = partKey(p);
-      const lowOwn = StockMeta.low(p);
-      return `<tr class="item${this.sel.has(k) ? ' sel' : ''}${p === this.cur ? ' cur' : ''}" data-r="${i}"><td class="td-st">${lcIcon(lcOf(p), prop(p, 'Lifecycle Source'))}</td>
-        <td class="sym" title="${esc(p.symbol)}"><span class="sym-cell"><span class="sym-t">${esc(p.symbol)}</span>${p._alt.length ? `<span class="alt-badge">+${p._alt.length}</span>` : ''}</span></td>
-        <td class="lib">${esc(p.library)}</td><td>${esc(prop(p, 'Value'))}</td><td title="${esc(prop(p, 'MPN'))}">${esc(prop(p, 'MPN'))}</td><td>${esc(prop(p, 'LCSC'))}</td>
-        <td class="num${lowOwn ? ' low' : ''}">${own >= 0 ? nf0.format(own) : ''}</td></tr>`;
-    }).join('') || '<tr><td class="empty" colspan="7" style="max-width:none">Keine Bauteile gefunden</td></tr>';
+    this.rows = this.grids.lp.render(list, (p, i, tds) => `<tr class="item${this.sel.has(partKey(p)) ? ' sel' : ''}${p === this.cur ? ' cur' : ''}" data-r="${i}">${tds}</tr>`);
     $('#lpCount').textContent = list.length === Parts.all.length ? `${nf0.format(list.length)} Bauteile` : `${nf0.format(list.length)} von ${nf0.format(Parts.all.length)} Bauteilen`;
     $$('#lpBody tr.item').forEach(tr => {
       const p = this.rows[+tr.dataset.r];
@@ -422,7 +461,7 @@ const LibDesk = {
     this.cur = p;
     this.sel = new Set(p ? [partKey(p)] : []);
     this.anchor = p ? partKey(p) : null;
-    if (p && !this.rows.includes(p)) { this.search = ''; this.libFilter = ''; this.stFilter = ''; this.renderList(); }
+    if (p && !this.rows.includes(p)) { this.search = ''; this.libFilter = ''; this.stFilter = ''; this.grids.lp.collapsed.delete(p.library); this.renderList(); }
     this.markRows();
     this.renderEditor();
     if (scroll && p) {
@@ -518,11 +557,16 @@ const LibDesk = {
     const inp = (k, label, opts = {}) => `<label class="ed-f${opts.wide ? ' wide' : ''}"><span>${esc(label)}</span><span class="ed-in"><input class="field" data-k="${esc(k)}" value="${esc(prop(p, k))}" spellcheck="false" autocomplete="off"${opts.list ? ` list="${opts.list}"` : ''}${opts.ph ? ` placeholder="${esc(opts.ph)}"` : ''}>${opts.btn || ''}</span></label>`;
     const others = Object.keys(p.props).filter(k => !isEditorField(k) && !isAutoField(k) && !k.startsWith('ki_')).sort(collator.compare);
     const autos = Object.keys(p.props).filter(k => isAutoField(k) && k !== 'Lifecycle' && k !== 'Lifecycle Source').sort(collator.compare);
+    const fp0 = prop(p, 'Footprint').trim();
     el.innerHTML = `<div class="ed-scroll" id="edScroll"><div class="ed-head">
-        <div class="ed-prev" id="edPrev"><span class="muted small">Symbol wird gezeichnet …</span></div>
         <div class="ed-title"><div class="pd-t">${esc(p.symbol)}</div><div class="muted small">${esc(p.library)}${Usage.map ? '' : ''}</div><div class="muted small" id="edUse"></div>
           <div class="row ed-head-btns"><button class="btn small" data-act="ren">${icon('pencil')}Umbenennen</button><button class="btn small" data-act="dup">${icon('duplicate')}Duplizieren</button><button class="btn small" data-act="move">${icon('library')}Verschieben</button><button class="btn small danger" data-act="del">${icon('trash')}Löschen</button></div></div>
       </div>
+      <div class="ed-pv" id="edPv"${this.pvH ? ` style="height:${this.pvH}px"` : ''}>
+        <div class="ed-pv-c"><div class="ed-pv-l">Symbol</div><div class="pd-img" id="edPrev"><span class="muted small">Symbol wird gezeichnet …</span></div></div>
+        <div class="ed-pv-c"><div class="ed-pv-l">Footprint<span class="muted" id="edFpName">${esc(fp0)}</span></div><div class="pd-img" id="edFpPrev">${fp0 ? '<span class="muted small">Footprint wird gezeichnet …</span>' : '<span class="muted small">kein Footprint</span>'}</div></div>
+      </div>
+      <div class="pd-grip" id="edPvGrip"></div>
       <div class="ed-sec">Allgemein</div>
       <div class="ed-grid">
         ${inp('Value', 'Wert')}${inp('Reference', 'Referenz-Präfix', { ph: 'z. B. R, C, U' })}
@@ -541,12 +585,13 @@ const LibDesk = {
       <div class="ed-grid">${inp('Manufacturer ' + n, 'Hersteller')}${inp('MPN ' + n, 'Herstellernummer (MPN)')}${inp('LCSC ' + n, 'LCSC-Nummer', { ph: 'z. B. C25744', btn: `<button class="icon-btn" data-act="lcsc" data-n="${n}" title="Hersteller und MPN von LCSC übernehmen">${icon('download')}</button>` })}${inp('Mouser ' + n, 'Mouser-Nummer')}</div>`).join('')}
       <div class="ed-sec">Bauteilstatus</div>
       <div class="ed-grid">
-        <label class="ed-f"><span>Status</span><select class="field" id="edSt">${[['', 'automatisch (aus „Preise & Lager prüfen“)'], ...LC_ORDER.map(s => [s, LIFECYCLE[s].label + ' – ' + LIFECYCLE[s].text])].map(([v, t]) => `<option value="${esc(v)}"${(prop(p, 'Lifecycle Source').startsWith('Benutzer') ? st : '') === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+        <label class="ed-f"><span>Status</span><select class="field" id="edSt"${p._np ? ' disabled title="Fiducials und Testpunkte sind keine Bauteile zum Bestücken und haben immer den Status Mass Production"' : ''}>${(p._np ? [['', 'Mass Production (fest)']] : [['', 'automatisch (aus „Preise & Lager prüfen“)'], ...LC_ORDER.map(s => [s, LIFECYCLE[s].label + ' – ' + LIFECYCLE[s].text])]).map(([v, t]) => `<option value="${esc(v)}"${(prop(p, 'Lifecycle Source').startsWith('Benutzer') ? st : '') === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
         <div class="ed-f"><span>Aktuell</span><div class="ed-st">${lcIcon(st, prop(p, 'Lifecycle Source'))}<b>${esc(lcLabel(st))}</b><span class="muted small">${esc(prop(p, 'Lifecycle Source'))}</span></div></div>
-        <div class="ed-f wide"><div class="row"><button class="btn small" data-act="query">${icon('refresh')}Jetzt bei LCSC / Mouser abfragen</button><span class="muted small" id="edQuery"></span></div></div>
+        ${p._np ? '<div class="ed-f wide"><div class="info-box">Fiducial oder Testpunkt: kein Bauteil zum Bestücken. Der Status ist fest Mass Production, es taucht in keiner Stückliste und in keinem Lager auf, nur in den Bestückungsdaten.</div></div>'
+          : `<div class="ed-f wide"><div class="row"><button class="btn small" data-act="query">${icon('refresh')}Jetzt bei LCSC / Mouser abfragen</button><span class="muted small" id="edQuery"></span></div></div>`}
       </div>
-      <div class="ed-sec">Eigenes Lager</div>
-      <div class="ed-grid">
+      <div class="ed-sec"${p._np ? ' hidden' : ''}>Eigenes Lager</div>
+      <div class="ed-grid"${p._np ? ' hidden' : ''}>
         <label class="ed-f"><span>Bestand (Stück, leer = nicht erfasst)</span><span class="ed-in"><input class="field" id="edOwn" type="number" min="0" value="${own >= 0 ? own : ''}"><button class="icon-btn" data-act="in" title="Zugang buchen …">${icon('plus')}</button><button class="icon-btn" data-act="out" title="Entnahme buchen …">${icon('up')}</button></span></label>
         <label class="ed-f"><span>Meldebestand (Warnung darunter)</span><input class="field" id="edMin" type="number" min="0" value="${meta.min > 0 ? meta.min : ''}"></label>
         <label class="ed-f"><span>Lagerort</span><input class="field" id="edLoc" value="${esc(meta.loc || '')}" placeholder="z. B. Schrank A, Fach 3"></label>
@@ -563,11 +608,26 @@ const LibDesk = {
     $('#edUndo', el).onclick = () => this.renderEditor();
     $$('[data-act]', el).forEach(b => b.onclick = e => { e.preventDefault(); this.editorAction(b.dataset.act, b); });
     $$('.ed-other [data-del]', el).forEach(b => b.onclick = () => { b.closest('.ed-orow').classList.toggle('removed'); this.markDirty(); });
-    // Symbolvorschau
+    // Vorschau Symbol und Footprint (Mausrad: zoomen, ziehen: verschieben, Doppelklick: einpassen; Höhe am Griff ziehen)
     const gen = ++this.edGen;
+    attachHeightGrip($('#edPvGrip', el), $('#edPv', el), hgt => { this.pvH = hgt; Settings.set('TauriEditorPreviewHeight', String(hgt || '')); }, { min: 140, max: 900 });
+    const show = (id, u, e) => {
+      if (gen !== this.edGen) return;
+      const b = $('#' + id, el);
+      if (!b) return;
+      if (u) { b.innerHTML = `<img src="${u}" alt="" draggable="false">`; makeZoomable(b, $('img', b)); }
+      else b.innerHTML = `<span class="muted small">${e ? 'Keine Vorschau: ' + esc(String(e)).slice(0, 120) : 'kein Footprint'}</span>`;
+    };
     Parts.svg('sym', p.library + ':' + p.symbol, () => invoke('render_symbol', { lib: App.lib, library: p.library, symbol: p.symbol }))
-      .then(u => { if (gen !== this.edGen) return; const b = $('#edPrev', el); if (b) { b.innerHTML = `<img src="${u}" alt="Symbol" draggable="false">`; makeZoomable(b, $('img', b)); } })
-      .catch(e => { if (gen === this.edGen) { const b = $('#edPrev', el); if (b) b.innerHTML = `<span class="muted small">Keine Vorschau: ${esc(String(e)).slice(0, 120)}</span>`; } });
+      .then(u => show('edPrev', u)).catch(e => show('edPrev', null, e));
+    const fpPrev = fp => {
+      $('#edFpName', el).textContent = fp;
+      if (!fp) { show('edFpPrev', null); return; }
+      Parts.svg('fp', fp, () => invoke('render_footprint', { lib: App.lib, fp })).then(u => { if ($('#edFpName', el).textContent === fp) show('edFpPrev', u); }).catch(e => show('edFpPrev', null, e));
+    };
+    fpPrev(fp0);
+    const fpIn = $('input[data-k="Footprint"]', el);
+    if (fpIn) fpIn.addEventListener('change', () => { const v = fpIn.value.trim(); if (v !== $('#edFpName', el).textContent) fpPrev(v); });
     Usage.of(p).then(us => {
       if (gen !== this.edGen) return;
       const u = $('#edUse', el);
@@ -732,7 +792,7 @@ const LibDesk = {
     // Status von Hand
     const stSel = $('#edSt', el).value;
     const userSt = prop(p, 'Lifecycle Source').startsWith('Benutzer') ? lcOf(p) : '';
-    if (stSel !== userSt) {
+    if (!p._np && stSel !== userSt) {
       props.push(['Lifecycle', stSel], ['Lifecycle Source', stSel ? `Benutzer (${todayStr()})` : '']);
     }
     const oldKey = Lager.key(p);
@@ -983,27 +1043,33 @@ const LibDesk = {
     const el = $('#page-libstock');
     el.innerHTML = '';
     el.appendChild(h(`<div class="card parts-card">
-      <div class="parts-tools"><div class="row">
-        <div class="search-field"><span data-icon="search"></span><input class="field" id="lsSearch" placeholder="Bauteil, LCSC, MPN, Lagerort …" spellcheck="false"></div>
-        <label class="check"><input type="checkbox" id="lsKnown"><span>nur erfasste</span></label>
-        <label class="check"><input type="checkbox" id="lsLow"><span>nur unter Meldebestand</span></label>
-        <span class="spacer"></span>
-        <button class="btn" id="lsIn"><span data-icon="plus"></span>Zugang</button>
-        <button class="btn" id="lsOut"><span data-icon="up"></span>Entnahme</button>
-        <button class="btn" id="lsInv"><span data-icon="edit"></span>Inventur</button>
-        <span class="sep-v"></span>
-        <button class="btn ghost" id="lsImp" title="CSV mit Spalten Bauteil (LCSC, MPN oder Symbolname); Menge; optional Lagerort"><span data-icon="upload"></span>Import …</button>
-        <button class="btn ghost" id="lsExp"><span data-icon="download"></span>Export …</button>
-      </div></div>
+      <div class="parts-tools">
+        <div class="icon-bar">
+          <button class="btn icon-btn" id="lsIn" title="Zugang buchen …"><span data-icon="plus"></span></button>
+          <button class="btn icon-btn" id="lsOut" title="Entnahme buchen …"><span data-icon="up"></span></button>
+          <button class="btn icon-btn" id="lsInv" title="Inventur / Bestand setzen …"><span data-icon="edit"></span></button>
+          <button class="btn icon-btn" id="lsMeta" title="Lagerort und Meldebestand …"><span data-icon="archive"></span></button>
+          <span class="sep"></span>
+          <button class="btn icon-btn" id="lsImp" title="Import … – CSV mit Spalten Bauteil (LCSC, MPN oder Symbolname); Menge; optional Lagerort"><span data-icon="upload"></span></button>
+          <button class="btn icon-btn" id="lsExp" title="Export … – Lagerliste als CSV speichern"><span data-icon="download"></span></button>
+          <span class="sep"></span>
+          ${this.grids.ls.barHtml()}
+        </div>
+        <div class="row">
+          <div class="search-field"><span data-icon="search"></span><input class="field" id="lsSearch" placeholder="Bauteil, LCSC, MPN, Lagerort …" spellcheck="false"></div>
+          <label class="check"><input type="checkbox" id="lsKnown"><span>nur erfasste</span></label>
+          <label class="check"><input type="checkbox" id="lsLow"><span>nur unter Meldebestand</span></label>
+          <span class="spacer"></span><span class="muted small" id="lsCount"></span>
+        </div>
+      </div>
       <div class="parts-main">
-        <div class="table-wrap" id="lsWrap" tabindex="0"><table class="grid parts-table ls-table"><thead><tr>
-          <th class="th-st" style="width:34px">${icon('dot', 'lc-head')}</th><th style="width:220px">Symbol</th><th style="width:110px">Bibliothek</th><th style="width:150px">MPN</th><th style="width:90px">LCSC</th><th style="width:150px">Lagerort</th><th style="width:95px;text-align:right">Meldebestand</th><th style="width:95px;text-align:right">Bestand</th><th style="width:76px"></th>
-        </tr></thead><tbody id="lsBody"></tbody></table></div>
+        <div class="table-wrap" id="lsWrap" tabindex="0">${this.grids.ls.tableHtml('ls-table', 'lsBody')}</div>
         <div class="part-detail ls-log"><div class="pd-sec">Buchungen</div><div id="lsLog"></div></div>
       </div>
       <div class="parts-foot" id="lsFoot"></div>
     </div>`));
     applyIcons(el);
+    this.grids.ls.bind();
     $('#lsSearch').oninput = e => { this.stock.search = e.target.value.toLowerCase().trim(); this.renderStock(); };
     $('#lsKnown').onchange = e => { this.stock.onlyKnown = e.target.checked; this.renderStock(); };
     $('#lsLow').onchange = e => { this.stock.onlyLow = e.target.checked; this.renderStock(); };
@@ -1011,6 +1077,7 @@ const LibDesk = {
     $('#lsIn').onclick = () => cur() ? this.bookDialog(cur(), 1) : msg.info('Bitte zuerst ein Bauteil in der Liste markieren.');
     $('#lsOut').onclick = () => cur() ? this.bookDialog(cur(), -1) : msg.info('Bitte zuerst ein Bauteil in der Liste markieren.');
     $('#lsInv').onclick = () => cur() ? this.bookDialog(cur(), 0) : msg.info('Bitte zuerst ein Bauteil in der Liste markieren.');
+    $('#lsMeta').onclick = () => cur() ? this.metaDialog(cur()) : msg.info('Bitte zuerst ein Bauteil in der Liste markieren.');
     $('#lsImp').onclick = () => this.importStock();
     $('#lsExp').onclick = () => this.exportStock();
   },
@@ -1022,20 +1089,17 @@ const LibDesk = {
     $('#lsSearch').value = this.stock.search;
     const words = this.stock.search.split(/\s+/).filter(Boolean);
     const list = Parts.all.filter(p => {
+      if (p._np) return false;             // Fiducials und Testpunkte werden nicht gelagert
       const own = Lager.get(p);
       if (this.stock.onlyKnown && own < 0 && !StockMeta.get(p).loc) return false;
       if (this.stock.onlyLow && !StockMeta.low(p)) return false;
       const m = StockMeta.get(p);
       return words.every(w => (p._search + ' ' + (m.loc || '') + ' ' + (m.note || '')).toLowerCase().includes(w));
     }).sort((a, b) => collator.compare(a.library, b.library) || a._i - b._i);
-    this.stockRows = list;
-    $('#lsBody').innerHTML = list.map((p, i) => {
-      const m = StockMeta.get(p), own = Lager.get(p), low = StockMeta.low(p);
-      return `<tr class="item${this.stock.sel === partKey(p) ? ' sel' : ''}" data-r="${i}"><td class="td-st">${lcIcon(lcOf(p), prop(p, 'Lifecycle Source'))}</td><td class="sym" title="${esc(p.symbol)}">${esc(p.symbol)}</td><td class="lib">${esc(p.library)}</td>
-        <td>${esc(prop(p, 'MPN'))}</td><td>${esc(prop(p, 'LCSC'))}</td><td title="${esc(m.note || '')}">${esc(m.loc || '')}</td><td class="num">${m.min > 0 ? nf0.format(m.min) : ''}</td>
-        <td class="num ls-own${low ? ' low' : ''}" title="Doppelklick: Bestand ändern">${own >= 0 ? nf0.format(own) : '<span class="muted">–</span>'}</td>
-        <td class="ls-act"><button class="icon-btn" data-a="in" title="Zugang buchen …">${icon('plus')}</button><button class="icon-btn" data-a="out" title="Entnahme buchen …">${icon('up')}</button></td></tr>`;
-    }).join('') || `<tr><td class="empty" colspan="9" style="max-width:none">${this.stock.onlyKnown ? 'Noch keine Bestände erfasst. „nur erfasste“ ausschalten, um alle Bauteile zu sehen.' : 'Keine Bauteile gefunden'}</td></tr>`;
+    this.stockRows = this.grids.ls.render(list, (p, i, tds) => `<tr class="item${this.stock.sel === partKey(p) ? ' sel' : ''}" data-r="${i}">${tds}</tr>`,
+      this.stock.onlyKnown ? 'Noch keine Bestände erfasst. „nur erfasste“ ausschalten, um alle Bauteile zu sehen.' : 'Keine Bauteile gefunden');
+    const allStock = Parts.all.filter(p => !p._np).length;
+    $('#lsCount').textContent = list.length === allStock ? `${nf0.format(list.length)} Bauteile` : `${nf0.format(list.length)} von ${nf0.format(allStock)} Bauteilen`;
     $$('#lsBody tr.item').forEach(tr => {
       const p = this.stockRows[+tr.dataset.r];
       tr.onmousedown = () => { this.stock.sel = partKey(p); $$('#lsBody tr.sel').forEach(x => x.classList.remove('sel')); tr.classList.add('sel'); this.renderStockLog(); };
@@ -1054,10 +1118,10 @@ const LibDesk = {
       };
       $$('button', tr).forEach(b => b.onclick = e => { e.stopPropagation(); this.bookDialog(p, b.dataset.a === 'in' ? 1 : -1); });
     });
-    const known = Parts.all.filter(p => Lager.get(p) >= 0);
+    const known = Parts.all.filter(p => !p._np && Lager.get(p) >= 0);
     const pieces = known.reduce((s, p) => s + Lager.get(p), 0);
     const value = known.reduce((s, p) => s + (isNaN(p._price) ? 0 : p._price * Lager.get(p)), 0);
-    const low = Parts.all.filter(p => StockMeta.low(p)).length;
+    const low = Parts.all.filter(p => !p._np && StockMeta.low(p)).length;
     $('#lsFoot').innerHTML = `<span>${nf0.format(known.length)} Bauteile erfasst</span><span>${nf0.format(pieces)} Stück</span><span>Wert nach LCSC-Preis: <b>${esc(euro(value))}</b></span>${low ? `<span class="warn-text">${low} unter Meldebestand</span>` : ''}`;
     this.renderStockLog();
   },
@@ -1120,7 +1184,7 @@ const LibDesk = {
     if (!f) return;
     const q = s => /[;"\n]/.test(String(s)) ? '"' + String(s).replace(/"/g, '""') + '"' : String(s);
     const rows = [['Bibliothek', 'Symbol', 'LCSC', 'MPN', 'Hersteller', 'Lagerort', 'Meldebestand', 'Bestand', 'Notiz'].join(';')];
-    Parts.all.filter(p => Lager.get(p) >= 0 || StockMeta.get(p).loc).forEach(p => {
+    Parts.all.filter(p => !p._np && (Lager.get(p) >= 0 || StockMeta.get(p).loc)).forEach(p => {
       const m = StockMeta.get(p);
       rows.push([p.library, p.symbol, prop(p, 'LCSC'), prop(p, 'MPN'), prop(p, 'Manufacturer'), m.loc || '', m.min || '', Lager.get(p) >= 0 ? Lager.get(p) : '', m.note || ''].map(q).join(';'));
     });
@@ -1172,23 +1236,27 @@ const LibDesk = {
     el.innerHTML = '';
     el.appendChild(h(`<div class="card parts-card">
       <div class="parts-tools">
-        <div class="row ls-chips" id="lsChips"></div>
+        <div class="icon-bar">
+          <button class="btn primary" id="stQuery"><span data-icon="refresh"></span>Markierte abfragen</button>
+          <span class="sep"></span>
+          <button class="btn icon-btn" id="stQueryAll" title="Alle angezeigten abfragen"><span data-icon="layers"></span></button>
+          <button class="btn icon-btn" id="stStop" title="Abfrage abbrechen" hidden><span data-icon="stop"></span></button>
+          <button class="btn icon-btn" id="stApply" title="Ergebnisse übernehmen (abweichende Abfrageergebnisse eintragen)" disabled><span data-icon="check"></span></button>
+          <button class="btn icon-btn" id="stSet" title="Status der markierten Bauteile von Hand setzen …"><span data-icon="edit"></span></button>
+          <span class="sep"></span>
+          ${this.grids.st.barHtml()}
+        </div>
         <div class="row">
           <div class="search-field"><span data-icon="search"></span><input class="field" id="stSearch" placeholder="Suchen …" spellcheck="false"></div>
-          <span class="spacer"></span>
-          <button class="btn primary" id="stQuery"><span data-icon="refresh"></span>Markierte abfragen</button>
-          <button class="btn" id="stQueryAll"><span data-icon="refresh"></span>Alle angezeigten abfragen</button>
-          <button class="btn" id="stStop" hidden><span data-icon="stop"></span>Abbrechen</button>
-          <button class="btn" id="stApply" disabled><span data-icon="check"></span>Ergebnisse übernehmen</button>
-          <button class="btn" id="stSet"><span data-icon="edit"></span>Von Hand setzen</button>
+          <span class="spacer"></span><span class="muted small" id="stCount"></span>
         </div>
+        <div class="row ls-chips" id="lsChips"></div>
       </div>
-      <div class="table-wrap" id="stWrap" tabindex="0"><table class="grid parts-table st-table"><thead><tr>
-        <th class="th-st" style="width:34px">${icon('dot', 'lc-head')}</th><th style="width:220px">Symbol</th><th style="width:110px">Bibliothek</th><th style="width:150px">MPN</th><th style="width:90px">LCSC</th><th style="width:120px">Status</th><th style="width:170px">Quelle</th><th style="width:330px">Abfrage (LCSC / Mouser)</th>
-      </tr></thead><tbody id="stBody"></tbody></table></div>
+      <div class="table-wrap" id="stWrap" tabindex="0">${this.grids.st.tableHtml('st-table', 'stBody')}</div>
       <div class="parts-foot" id="stFoot"><span>Der Status kommt sonst aus „Preise & Lager prüfen“. Von Hand gesetzte Werte (Quelle „Benutzer“) überschreibt nur das Übernehmen hier, nie die automatische Prüfung.</span></div>
     </div>`));
     applyIcons(el);
+    this.grids.st.bind();
     $('#stSearch').oninput = e => { this.status.search = e.target.value.toLowerCase().trim(); this.renderStatus(); };
     $('#stQuery').onclick = () => { const l = [...this.status.sel].map(k => this.find(k)).filter(Boolean); l.length ? this.queryStatus(l) : msg.info('Bitte zuerst Bauteile markieren (Strg-/Umschalt-Klick für mehrere).'); };
     $('#stQueryAll').onclick = async () => {
@@ -1227,14 +1295,8 @@ const LibDesk = {
       if (LIFECYCLE[f] && s !== f) return false;
       return words.every(w => p._search.includes(w));
     }).sort((a, b) => collator.compare(a.library, b.library) || a._i - b._i);
-    this.statusRows = list;
-    $('#stBody').innerHTML = list.map((p, i) => {
-      const r = this.status.results[partKey(p)];
-      const s = lcOf(p);
-      return `<tr class="item${this.status.sel.has(partKey(p)) ? ' sel' : ''}" data-r="${i}"><td class="td-st">${lcIcon(s, prop(p, 'Lifecycle Source'))}</td><td class="sym" title="${esc(p.symbol)}">${esc(p.symbol)}</td><td class="lib">${esc(p.library)}</td>
-        <td>${esc(prop(p, 'MPN'))}</td><td>${esc(prop(p, 'LCSC'))}</td><td>${esc(lcLabel(s))}</td><td class="muted">${esc(prop(p, 'Lifecycle Source'))}</td>
-        <td class="st-res">${r ? this.resultHtml(r, s) : ''}</td></tr>`;
-    }).join('') || '<tr><td class="empty" colspan="8" style="max-width:none">Keine Bauteile</td></tr>';
+    this.statusRows = this.grids.st.render(list, (p, i, tds) => `<tr class="item${this.status.sel.has(partKey(p)) ? ' sel' : ''}${p._np ? ' np' : ''}" data-r="${i}">${tds}</tr>`, 'Keine Bauteile');
+    $('#stCount').textContent = list.length === Parts.all.length ? `${nf0.format(list.length)} Bauteile` : `${nf0.format(list.length)} von ${nf0.format(Parts.all.length)} Bauteilen`;
     $$('#stBody tr.item').forEach(tr => {
       const p = this.statusRows[+tr.dataset.r];
       tr.onmousedown = e => {
@@ -1269,7 +1331,7 @@ const LibDesk = {
 
   // Abfrageergebnisse, die vom eingetragenen Status abweichen
   diffList() {
-    return Parts.all.filter(p => { const r = this.status.results[partKey(p)]; return r && r.status && r.status !== lcOf(p); });
+    return Parts.all.filter(p => { const r = this.status.results[partKey(p)]; return !p._np && r && r.status && r.status !== lcOf(p); });
   },
 
   resultHtml(r, cur) {
@@ -1303,7 +1365,7 @@ const LibDesk = {
 
   async queryStatus(list) {
     if (this.status.running) return;
-    list = list.filter(Boolean);
+    list = list.filter(p => p && !p._np);
     if (!list.length) return;
     if (App.page !== 'libstatus') App.go('libstatus');
     this.status.running = true; this.status.stop = false;
@@ -1327,7 +1389,7 @@ const LibDesk = {
   },
 
   async applyQueried(p, r) {
-    if (!r || !r.status) return;
+    if (!r || !r.status || p._np) return;
     try {
       await invoke('set_symbol_props', { lib: App.lib, items: [[p.library, p.symbol]], props: [['Lifecycle', r.status], ['Lifecycle Source', `${r.from} (${todayStr()})`]] });
     } catch (e) { msg.warn('Der Status konnte nicht gespeichert werden:\n' + e); return; }
@@ -1359,7 +1421,9 @@ const LibDesk = {
   },
 
   async setStatus(list, st) {
-    list = list.filter(Boolean);
+    const all = list.filter(Boolean);
+    list = all.filter(p => !p._np);
+    if (all.length > list.length) toast('Fiducials und Testpunkte haben immer den Status Mass Production');
     if (!list.length) return;
     const src = st ? `Benutzer (${todayStr()})` : '';
     try { await invoke('set_symbol_props', { lib: App.lib, items: list.map(p => [p.library, p.symbol]), props: [['Lifecycle', st], ['Lifecycle Source', src]] }); }
@@ -1373,18 +1437,21 @@ const LibDesk = {
     el.innerHTML = '';
     el.appendChild(h(`<div class="card parts-card">
       <div class="parts-tools">
-        <div class="row">
+        <div class="icon-bar">
           <button class="btn primary" id="lcRun"><span data-icon="check"></span>Prüfung starten</button>
+          <span class="sep"></span>
+          ${this.grids.lc.barHtml()}
+        </div>
+        <div class="row">
           <label class="check"><input type="checkbox" id="lcUnused"><span>auch Bauteile melden, die in keinem Projekt verwendet werden</span></label>
           <span class="spacer"></span><span class="muted small" id="lcInfo"></span>
         </div>
         <div class="row ls-chips" id="lcChips"></div>
       </div>
-      <div class="table-wrap"><table class="grid parts-table lc-table"><thead><tr>
-        <th style="width:34px"></th><th style="width:220px">Symbol</th><th style="width:110px">Bibliothek</th><th style="width:200px">Prüfung</th><th style="width:420px">Befund</th>
-      </tr></thead><tbody id="lcBody"></tbody></table></div>
+      <div class="table-wrap">${this.grids.lc.tableHtml('lc-table', 'lcBody')}</div>
     </div>`));
     applyIcons(el);
+    this.grids.lc.bind();
     $('#lcRun').onclick = () => this.runCheck();
     $('#lcUnused').onchange = () => { if (this.check.issues) this.runCheck(); };
   },
@@ -1430,6 +1497,7 @@ const LibDesk = {
           });
         }
       }
+      if (p._np) return;                   // Fiducials und Testpunkte: nur Footprint und 3D-Modell prüfen
       const ds = prop(p, 'Datasheet').trim();
       if (!ds || ds === '~') add(p, 'warn', 'Datenblatt', 'Kein Datenblatt eingetragen');
       else if (ds.startsWith('${KICAD_LIBRARY}')) {
@@ -1468,7 +1536,7 @@ const LibDesk = {
     if (!all) {
       $('#lcChips').innerHTML = '';
       $('#lcInfo').textContent = '';
-      $('#lcBody').innerHTML = '<tr><td class="empty" colspan="5" style="max-width:none">„Prüfung starten“ sucht fehlende Footprints, 3D-Modelle und Datenblätter, fehlende Bezugsquellen, doppelte Nummern, abgekündigte Bauteile in Projekten und knappe Lagerbestände.</td></tr>';
+      this.grids.lc.render([], () => '', '„Prüfung starten“ sucht fehlende Footprints, 3D-Modelle und Datenblätter, fehlende Bezugsquellen, doppelte Nummern, abgekündigte Bauteile in Projekten und knappe Lagerbestände.');
       return;
     }
     const n = s => all.filter(x => x.sev === s).length;
@@ -1479,12 +1547,7 @@ const LibDesk = {
     $$('#lcChips .chip').forEach(c => c.onclick = () => { this.check.sev = c.dataset.f; this.renderCheck(); });
     const f = this.check.sev;
     const list = all.filter(x => !f || x.sev === f || (f.startsWith('cat:') && x.cat === f.slice(4)));
-    const ic = { err: `<span class="sev sev-err" title="Fehler">${icon('x')}</span>`, warn: `<span class="sev sev-warn" title="Warnung">${icon('alert')}</span>`, info: `<span class="sev sev-info" title="Hinweis">${icon('info')}</span>` };
-    this.checkRows = list;
-    $('#lcBody').innerHTML = list.map((x, i) => {
-      const [lib, ...sym] = x.key.split(':');
-      return `<tr class="item" data-r="${i}"><td class="td-st">${ic[x.sev]}</td><td class="sym" title="${esc(sym.join(':'))}">${esc(sym.join(':'))}</td><td class="lib">${esc(lib)}</td><td>${esc(x.cat)}</td><td title="${esc(x.text)}">${esc(x.text)}</td></tr>`;
-    }).join('') || '<tr><td class="empty" colspan="5" style="max-width:none">Keine Befunde – alles in Ordnung.</td></tr>';
+    this.checkRows = this.grids.lc.render(list, (x, i, tds) => `<tr class="item" data-r="${i}">${tds}</tr>`);
     $$('#lcBody tr.item').forEach(tr => {
       const x = this.checkRows[+tr.dataset.r];
       tr.ondblclick = () => { const p = this.find(x.key); if (p) this.edit(p); };

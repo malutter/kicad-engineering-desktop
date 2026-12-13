@@ -59,30 +59,35 @@ A schematic or project file can be dropped directly onto the window or onto the 
 **Sidebar:** Overview, Tools, Parts, Reports, Documentation, Settings (also Ctrl+1 … Ctrl+6); at the bottom the
 button *Switch to Library Desktop* (Ctrl+Shift+L; in the Library Desktop *Switch to Engineering Desktop*), the
 *Light / Automatic / Dark* switch and the version number. *Automatic* follows the Windows setting
-(Settings → Personalization → Colors) and changes immediately with it.
+(Settings → Personalization → Colors) and changes immediately with it. Switching between Engineering Desktop and
+Library Desktop fades smoothly through a short overlay with the logo of the target area.
+
+**Calm motion:** two soft color glows drift slowly behind the sidebar, the logo "breathes" gently and pages fade in
+when opened. The motion is deliberately slow and subtle; with Windows' *Show animations* turned off
+(reduced motion) everything stays still.
 
 **Header:** *Search* (quick search, Ctrl+K: parts, projects,
 tools, reports, pages), *Refresh* (F5) and, at the far right, the **DE / EN** language switch.
 
 **Language:** English is the default; the choice is saved (`Language` in `settings.txt`) and applies immediately,
 including open dialogs and the Windows file dialogs. The script output in the log, the HTML reports and
-file names such as `pruefung.json` remain German; this README is in English only.
+file names such as `_Pruefbericht.html` remain German; this README is in English only.
 Technically the UI is still built with German texts; `ui\i18n.js` translates every displayed text using the
 dictionary `I18N_EN` (entries with `{0}`, `{1}` … are patterns). Add new UI texts there together with their English
 translation.
 
 | Page | Contents |
 |---|---|
-| Overview | Key figures (parts, low stock – below the critical stock level at all distributors and in own stock –, last price report); **General**: library folder (green when KiCad's `KICAD_LIBRARY` points to it, otherwise a hint to run *Set up KiCad*), project folder, number of parts, stock, prices; buttons *Start KiCad*, *Open library folder*, *Open project folder*. **Projects**: folder tree and file list with a toolbar of equally sized square symbol buttons (the tooltip says what each one does): New project, New revision, Open project/schematic/layout (if the layout is missing it is created with layer count, thickness, surface finish, solder mask and outline), Show in Explorer, Check, Manufacturing package, Board image (3D view, always labelled *Top* / *Bottom*); toolbar for up one level, refresh, new folder, rename (F2), duplicate (Ctrl+D), delete (Recycle Bin, Del), copy path (Ctrl+Shift+C), back up as ZIP. Right-click in the tree or file list → *Collapse all folders* closes all folders down to the project level, so the tree shows the list of project folders. The program warns before renaming or deleting KiCad files, project and revision folders. Right-click on a project: Export BOM, Gerber files, pick & place, manufacturing package, check project and more. |
+| Overview | Key figures (parts, low stock – below the critical stock level at all distributors and in own stock –, last price report); **General**: library folder (green when KiCad's `KICAD_LIBRARY` points to it, otherwise a hint to run *Set up KiCad*), project folder, number of parts, stock, prices; buttons *Start KiCad*, *Open library folder*, *Open project folder*. **Projects**: folder tree and file list with a toolbar of equally sized square symbol buttons (the tooltip says what each one does): New project, New revision, Open project/schematic/layout (if the layout is missing it is created with layer count, thickness, surface finish, solder mask and outline), Show in Explorer, Check, Manufacturing package, Board image (3D view, always labelled *Top* / *Bottom*); toolbar for up one level, refresh, new folder, rename (F2), duplicate (Ctrl+D), delete (Recycle Bin, Del), copy path (Ctrl+Shift+C), back up as ZIP. Right-click in the tree or file list → *Collapse all folders* closes all folders down to the project level, so the tree shows the list of project folders. The program warns before renaming or deleting KiCad files, project and revision folders. Right-click on a project: Export BOM, Gerber files, pick & place, manufacturing package, check project, *Clean up project …* (see [Clean up project](#clean-up-project)) and more. In a narrow window the folder name at the right of the toolbar is shortened with "…" (full path as tooltip) instead of wrapping. |
 | Tools | tools on the left, options and the colored log on the right; running tools can be cancelled, and a dialog reports the result at the end. See [Tools](#tools) |
-| Parts | toolbar with equally sized symbol buttons (datasheet, LCSC page, Mouser page, expand/collapse all, categories on/off, columns, details); hovering a button for a moment shows a tooltip next to the mouse pointer that says what it does. All parts of all libraries with status, value, manufacturer, MPN, LCSC and Mouser price and stock, own stock, package, description; search across all fields, sort by column header, show/hide and resize columns, *Categories on/off* (grouped by library or flat list); stock below the threshold is red. Parts with a 2nd or 3rd source (see [Additional sources](#additional-sources-2nd--3rd-source)) carry a small *+1* / *+2* badge and can be expanded with the arrow in front of the symbol name (or the Right/Left arrow keys); the sub-rows show manufacturer, MPN, LCSC number, LCSC and Mouser price and stock of that source in the same columns. Detail pane (Space): symbol and footprint preview (the height of each preview can be changed by dragging the grip below it, double-click = default; the height is remembered), data incl. additional sources, *Additional sources* with *Edit …*, stock history from the price reports as a chart per distributor with axes (x = date of the price report, y = stock in pieces) – hovering any point shows its date, stock and the change since the previous report, a click pins the value –, *Where used* in the projects, alternatives at LCSC/Mouser. Right-click: datasheet, details, alternatives, LCSC/Mouser page (also of the additional sources), *Add 2nd / 3rd source …*, copy numbers and more. |
+| Parts | toolbar with equally sized symbol buttons (datasheet, LCSC page, Mouser page, expand/collapse all, categories on/off, columns, details); hovering a button for a moment shows a tooltip next to the mouse pointer that says what it does. All parts of all libraries with status, value, manufacturer, MPN, LCSC and Mouser price and stock, own stock, package, description; search across all fields, sort by column header, show/hide, resize and reorder columns (drag a column header to the left or right; *Reset column order* in the column menu), *Categories on/off* (grouped by library or flat list); stock below the threshold is red. Parts with a 2nd or 3rd source (see [Additional sources](#additional-sources-2nd--3rd-source)) carry a small *+1* / *+2* badge and can be expanded with the arrow in front of the symbol name (or the Right/Left arrow keys); the sub-rows show manufacturer, MPN, LCSC number, LCSC and Mouser price and stock of that source in the same columns. Detail pane (Space): symbol and footprint preview (the height of each preview can be changed by dragging the grip below it, double-click = default; the height is remembered), data incl. additional sources, *Additional sources* (read-only here; *Edit in Library Desktop* opens the part editor), stock history from the price reports as a chart per distributor with axes (x = date of the price report, y = stock in pieces) – hovering any point shows a single tooltip with its date, stock and the change since the previous report, a click pins the value –, *Where used* in the projects, alternatives at LCSC/Mouser. Right-click: datasheet, details, alternatives, LCSC/Mouser page (also of the additional sources), *Edit in Library Desktop*, copy numbers and more. Fiducials and test points are not listed (see [Fiducials and test points](#fiducials-and-test-points)). |
 | Reports | only the price reports from `%APPDATA%\KiCadEngineeringDesktop\log` (log files are not listed) and an info line with the changes since the previous price report (number of parts more expensive, cheaper, stock changed significantly) and, in small print, the dates of the two compared reports |
 | Documentation | this README (`README.md` in the program folder, copied there by the setup and by `build.cmd`; if it is missing, the copy embedded in the .exe is shown) with a table of contents |
 | Settings | folders (long paths wrap only between folder names), appearance, prices and stock (*Critical stock level* – parts below it are shown red; a new value only takes effect with the *Apply* button to the right of it, directly above *Mouser API key …*, which stays greyed out until a different value is entered. *Apply* refreshes all views and re-colors all saved price reports to the new value, keeping their dates –, *Query Mouser data during “Check prices & stock”*, Mouser API key), automatic price check, version (this version, latest version on GitHub, check at start; below: *Check for updates* and, if a newer version exists, *Install update …*) |
 
 **Project structure:** new projects (*New project …*, template "Standard") and new revisions have the layout
 `<Project>\<Revision>\` with `cad-data` (KiCad project), `cam-data` (Gerber and drill files), `production`
-(pick & place data, BOM, manufacturing packages) and `.misc` (everything else, e.g. `pruefung.json`). Revision
+(pick & place data, BOM, manufacturing packages) and `.misc` (everything else, e.g. the check report `<Project>_Pruefbericht.html`). Revision
 folders are named `01`, `02`, …; *New revision …* copies the latest state and writes the revision into the title
 block. Projects with the old structure are listed on the overview and converted with *Convert …* (optionally backed
 up as ZIP first; a list of the moves is written to `.misc\umstellung.txt`).
@@ -103,17 +108,26 @@ program; questions (e.g. "KiCad is open") are asked by the program itself.
 The Library Desktop is the second area of the program, for the people who maintain the library. It is shown in red;
 the button above the *Light / Automatic / Dark* switch (or Ctrl+Shift+L) switches between Engineering Desktop and
 Library Desktop. The program remembers the last area. *Documentation* and *Settings* are the same in both areas.
+
+**Tables:** the tables on the pages *Manage parts*, *Stock*, *Part status* and *Check library* work like the parts
+table of the Engineering Desktop: the same symbol buttons (expand/collapse all categories, categories on/off – grouped
+by library or flat list –, columns), sort by column header, resize columns by dragging the right edge of the header
+(double-click = fit to content), reorder columns by dragging the header, show or hide columns via the columns button
+or a right-click on the header. Widths, order, hidden columns and the category setting are remembered per table.
+
 Pages (Ctrl+1 … Ctrl+7):
 
 | Page | Contents |
 |---|---|
 | Library | key figures (parts, status, own stock, parts with additional sources; a click opens the matching page), table of all symbol libraries with parts, footprints, 3D models, datasheets and EOL / blocked parts, buttons *New part*, *New library*, *Query part status*, *Own stock*, *Check library*, *Open library folder*; *Recent bookings* of the own stock; **Recycle bin** with the deleted parts (*Restore*, *Remove permanently*, *Empty recycle bin*) |
 | Manage parts | list of all parts (search, library and status filter; Ctrl/Shift-click or Ctrl+A select several) and the **part editor** on the right (width adjustable). Toolbar: *New part*, *Duplicate* (Ctrl+D), *Rename* (F2), *Move to another library*, *Delete* (Del), *Query part status*, *Open datasheet*, *KiCad* (starts KiCad for editing graphics and pins in the Symbol Editor; the symbol name is copied to the clipboard). With several parts selected: query or set status, set a field for all, move, delete |
-| Stock | own stock of all parts with storage location, reorder level and stock; *Receipt*, *Withdrawal*, *Stocktaking* (also per row and via right-click), *Location and reorder level …*; filter *recorded only* / *below reorder level only*; bookings on the right (all or of the selected part); footer with number of parts, pieces and value at the LCSC price; *Import …* / *Export …* as CSV |
+| Stock | own stock of all parts (without fiducials and test points) with storage location, reorder level and stock; *Receipt*, *Withdrawal*, *Stocktaking* (also per row and via right-click), *Location and reorder level …*; filter *recorded only* / *below reorder level only*; bookings on the right (all or of the selected part); footer with number of parts, pieces and value at the LCSC price; *Import …* / *Export …* as CSV |
 | Part status | all parts with status and source; filter chips (Mass Production, NRND, EOL, Gesperrt, unknown, set manually, query differs); *Query selected* / *Query all shown* asks LCSC (by LCSC number) and Mouser (by MPN, with the API key) for each part and shows both answers and the resulting status; *Apply results* writes the queried status (asks whether manually set values are overwritten); *Set manually* sets a status for the selected parts |
 | Check library | checks every part: footprint missing or without library prefix, 3D model missing, datasheet missing, no source, missing manufacturer / MPN, invalid or duplicate LCSC numbers, duplicate MPNs, missing description, unknown status, EOL / blocked / NRND parts (marked as error when used in a project), not available anywhere without a 2nd source, own stock below the reorder level, optionally parts not used in any project. Filter by severity or category; double-click opens the part in the editor |
 
-**Part editor** (page *Manage parts*): symbol preview (zoomable), projects that use the part, and the fields in
+**Part editor** (page *Manage parts*): symbol and footprint preview side by side (mouse wheel = zoom, drag = pan,
+double-click = fit; the height can be changed with the grip below, double-click = default; the footprint preview
+follows the *Footprint* field), projects that use the part, and the fields in
 sections: *General* (value, reference prefix, description, keywords, package, footprint with a list of the library's
 footprints and a preview, datasheet with a file picker for the `datasheets` folder – stored as
 `${KICAD_LIBRARY}/…`), *Main source* (manufacturer, MPN, LCSC number with a button that takes manufacturer, MPN,
@@ -149,28 +163,34 @@ In the same order as in the program.
 ### Export BOM (`Export_BOM.ps1`)
 
 Choose a schematic (`.kicad_sch`) or project file (`.kicad_pro`) or drop it onto the window, set the number of
-boards and click **Export BOM**. The subfolder `bom` then contains:
+boards, tick the files to create and click **Export BOM**. The subfolder `bom` then contains the selected files:
 
 - `<Project>_BOM.csv`: lines grouped by LCSC number, with quantity (per board and total), references, value,
   footprint, manufacturer, MPN, LCSC, status, stock, unit price, line total and grand total (Excel, separator `;`).
   Prices and stock come from the library, i.e. from the last *Check prices & stock* run.
 - `<Project>_LCSC.csv`: order list for the LCSC BOM tool (lcsc.com/bom); `Quantity` = quantity per board × number of boards.
-- optionally `<Project>_Mouser.csv` for the Mouser BOM tool.
+- `<Project>_Mouser.csv` for the Mouser BOM tool.
+- `<Project>_JLCPCB.csv`: the standard JLCPCB assembly BOM (PCBA) with the columns `Comment`, `Designator`,
+  `Footprint`, `LCSC Part #`, grouped by LCSC number, value and footprint.
 
-Options: subtract own stock, Mouser order list, open the output folder afterwards. Parts marked "Do not populate" or
+The selection is remembered (at least one file must be ticked). Options: subtract own stock, open the output folder
+afterwards. Fiducials and test points never appear in a BOM. Parts marked "Do not populate" or
 "Exclude from BOM" are left out; parts without LCSC number or price and parts with insufficient stock are reported.
 
 ### Generate Gerber files (`Manufacturing.ps1 -Aktion Gerber`)
 
 Manufacturing data of the PCB (`.kicad_pcb`). Choose the project, drop it onto the window or pass it from the
-project tree via right-click.
+project tree via right-click, and tick one or more formats. Each format gets its own folder under `cam-data`:
 
-- **Standard**: RS-274X with X2 attributes and netlist, extension `.gbr`, Gerber job file.
-- **JLCPCB**: as recommended by JLCPCB – Protel extensions (`.GTL`, `.GBL` …), without X2/netlist.
-- All copper (inner layers are detected), solder mask, paste, silkscreen and outline layers, drill files
-  (Excellon, mm, PTH/NPTH separate) and drill map.
-- Options: run DRC first (abort on errors), additionally pack as ZIP, open the output folder.
-- Output: `<Project>\<Revision>\cam-data\gerber_<format>\` and `…\cam-data\<Project>_gerber_<format>.zip`
+- **Gerber Standard** (`gerber_standard`): RS-274X with X2 attributes and netlist, extension `.gbr`, Gerber job file.
+- **Gerber JLCPCB** (`gerber_jlcpcb`): as recommended by JLCPCB – Protel extensions (`.GTL`, `.GBL` …), without X2/netlist.
+- **ODB++** (`odb`): all manufacturing data in one ODB++ archive (`<Project>_odb.zip`, mm).
+- **IPC-2581** (`ipc2581`): open XML standard (revision C, mm) with layers, drills, components and BOM
+  (MPN, manufacturer and LCSC number as BOM columns).
+- The Gerber formats contain all copper (inner layers are detected), solder mask, paste, silkscreen and outline layers,
+  drill files (Excellon, mm, PTH/NPTH separate) and drill map.
+- Options: run DRC first (once for all formats, abort on errors), additionally pack each format as ZIP, open the output folder.
+- Output: `<Project>\<Revision>\cam-data\<format folder>\` and `…\cam-data\<Project>_<format folder>.zip`
   (old projects: `production` next to the KiCad files).
 
 ### Generate pick & place (`Manufacturing.ps1 -Aktion Bestueckung`)
@@ -179,7 +199,8 @@ Pick & place data: reference, center X/Y (mm), rotation, side, plus value, footp
 Mouser, description and status.
 
 - **General**: `<Project>_Bestueckung.csv` (comma-separated, decimal point).
-- **JLCPCB**: `<Project>_CPL_JLCPCB.csv` and the matching `<Project>_BOM_JLCPCB.csv`.
+- **JLCPCB**: `<Project>_CPL_JLCPCB.csv` and the matching `<Project>_BOM_JLCPCB.csv`. Fiducials and test points are
+  in the CPL (position and rotation) but not in the BOM.
 - Options: SMD only, leave out DNP, open the output folder.
 - Output: `<Project>\<Revision>\production\bestueckung\`.
 
@@ -196,8 +217,12 @@ taken from the title block of the schematic.
 
 Traffic light before ordering: schematic (ERC), PCB (DRC and sync with the schematic), LCSC numbers, prices, stock
 for the desired number of boards (optionally including own stock), part status and whether the Gerber files are up
-to date – plus the cost (parts according to the library, optionally PCBs and assembly). The raw result is stored in
-`<Project>\<Revision>\.misc\pruefung.json`.
+to date – plus the cost (parts according to the library, optionally PCBs and assembly). The only file created in the
+project is a clear HTML check report, `<Project>\<Revision>\.misc\<Project>_Pruefbericht.html`: traffic light
+summary, a section *What still needs to be done* with every ERC/DRC finding (description, affected items with
+position, sheet), lines without LCSC number or price, stock shortages, part status and Gerber state, and the costs with
+the full BOM. The result dialog has *Open check report*. ERC/DRC raw data is written to the temp folder and deleted;
+older `pruefung.json`, `_ERC.json` and `_DRC.json` files in `.misc` are removed.
 
 ### Check prices & stock (`Check_Prices.ps1`)
 
@@ -240,9 +265,9 @@ minute and 1,000 per day; the script queries up to 10 part numbers per request.
 
 ### Additional sources (2nd / 3rd source)
 
-A part can have up to two additional sources, e.g. a compatible part from another manufacturer. They are entered on
-the *Parts* page via right-click → *Add 2nd / 3rd source …* (or *Additional sources → Edit …* in the detail pane) or in
-the part editor of the Library Desktop:
+A part can have up to two additional sources, e.g. a compatible part from another manufacturer. They are shown
+read-only on the *Parts* page of the Engineering Desktop and are entered only in the part editor of the Library
+Desktop (*Edit in Library Desktop* in the detail pane, the right-click menu or a double-click on a source row):
 manufacturer, manufacturer part number (MPN), LCSC number and Mouser number for each source. If only the LCSC number
 is given, manufacturer and MPN are fetched from LCSC when saving. The values are stored as fields in the symbol
 (`Manufacturer 2`, `MPN 2`, `LCSC 2`, `Mouser 2`, and the same with 3), so they are also visible in KiCad. Clearing all
@@ -252,7 +277,10 @@ source are removed until the next *Check prices & stock*.
 ### Set up KiCad (`Setup_KiCad.ps1`)
 
 Once per computer, with KiCad closed: registers `KICAD_LIBRARY`, all symbol and footprint libraries (with
-descriptions from the `$Descr` table in the script), templates and drawing sheets in `%APPDATA%\kicad\<version>`
+descriptions from the `$Descr` table in the script), templates and drawing sheets in `%APPDATA%\kicad\<version>`.
+The *KiCad version* is the name of this settings folder (e.g. `10.0`); it is detected automatically from the installed
+KiCad programs, so nothing has to be entered (if several versions are installed, the newest is preselected and the
+others can be chosen)
 (`kicad_common.json`, `sym-lib-table`, `fp-lib-table`); existing entries are kept. If KiCad is still open, the
 tool aborts without changing anything and says so in its output. Run it again after adding a new library
 (category), e.g. a new `.kicad_sym` file or `.pretty` folder.
@@ -272,6 +300,35 @@ On the *Parts* page it is shown as a traffic light in the first column.
 - BOM, Gerber files, pick & place and manufacturing package report parts with EOL, NRND or Gesperrt in red in the
   log and write `HINWEIS_Bauteilstatus.txt` into the output folder (`KED_Status.ps1`); *Check project* shows a
   separate traffic-light row.
+
+### Fiducials and test points
+
+Fiducials and test points are not real parts to be assembled. A part counts as one if its reference prefix is `FID` or
+`TP`, or if its symbol name, value or footprint contains *fiducial*, *test point* / *testpoint*, *Testpunkt* or
+*Passermarke*.
+
+- They never appear in a BOM (BOM export, LCSC/Mouser/JLCPCB lists, cost overview, BOM of the manufacturing package
+  and of *Check project*), but they stay in the pick & place data, where their position and rotation matter.
+- They are not listed on the *Parts* page, in the overview figures, in the quick search, in the own stock (*Stock*
+  page, stock export) and are not queried by *Check prices & stock*; *Check library* only checks their footprint and
+  3D model.
+- They are visible on *Manage parts* and *Part status* in the Library Desktop. Their status is always
+  **Mass Production** and cannot be changed (status field greyed out, *Set status* and queries skip them).
+
+### Clean up project
+
+Right-click on a project (or revision) → *Clean up project …* opens a selection of what to remove, each with the
+number of files, size and examples:
+
+- **Manufacturing data**: Gerber, ODB++, IPC-2581, pick & place data, manufacturing packages and their ZIP files
+- **BOMs**: BOM, LCSC, Mouser and JLCPCB lists (folder `bom`)
+- **Check reports and metadata**: check report, old ERC/DRC results, part status notes (folder `.misc`)
+- **Temporary KiCad files**: `fp-info-cache`, lock files (`.lck`, kept while KiCad is running), `_autosave` files, `.bak` files
+- **KiCad backups**: the folder `<Project>-backups` with the ZIP backups KiCad creates when saving
+- **Local view settings**: `.kicad_prl` (visible layers, zoom; KiCad recreates it)
+
+*Everything except the project data* ticks all categories, *Nothing* clears the selection. Schematic, layout, project
+file, library tables and project libraries are never touched; everything removed goes to the Windows Recycle Bin.
 
 ## Building and versions
 
