@@ -23,14 +23,35 @@ function partDesc(p) { return prop(p, 'Description') || prop(p, 'ki_description'
 // „Price Mouser 2 (EUR, <Menge> pcs)“, „Stock 2 (Mouser)“
 const ALT_N = [2, 3];
 const ALT_KEYS = ['Manufacturer', 'MPN', 'LCSC', 'Mouser'];
+// zusätzlich je weitere Quelle: „Datasheet 2“ / „Datasheet 3“ (Datei oder Webadresse, optional)
+const ALT_FIELDS = [...ALT_KEYS, 'Datasheet'];
 function altSources(p) {
   return ALT_N.map(n => ({
-    n, man: prop(p, 'Manufacturer ' + n), mpn: prop(p, 'MPN ' + n), lcsc: prop(p, 'LCSC ' + n), mouser: prop(p, 'Mouser ' + n),
+    n, man: prop(p, 'Manufacturer ' + n), mpn: prop(p, 'MPN ' + n), lcsc: prop(p, 'LCSC ' + n), mouser: prop(p, 'Mouser ' + n), ds: prop(p, 'Datasheet ' + n),
     price: parseNum(propPrefix(p, `Price ${n} (EUR, `)), stock: parseStock(prop(p, `Stock ${n} (LCSC)`)),
     mprice: parseNum(propPrefix(p, `Price Mouser ${n} (EUR, `)), mstock: parseStock(prop(p, `Stock ${n} (Mouser)`)),
   })).filter(a => a.man || a.mpn || a.lcsc || a.mouser);
 }
 function altLabel(n) { return n === 2 ? '2. Quelle' : n === 3 ? '3. Quelle' : n + '. Quelle'; }
+// alle Bezugsquellen eines Bauteils (Hauptquelle und freigegebene 2./3. Quelle) mit Preis und Lager je Distributor
+function partSources(p) {
+  const main = {
+    n: 1, label: 'Hauptquelle', man: prop(p, 'Manufacturer'), mpn: prop(p, 'MPN'), lcsc: prop(p, 'LCSC'), mouser: prop(p, 'Mouser'),
+    price: p._price, stock: prop(p, 'LCSC') ? p._stock : -1, mprice: p._mprice, mstock: p._mstock, st: lcMain(p),
+  };
+  return [main, ...(p._alt || []).map(a => Object.assign({}, a, { label: altLabel(a.n), st: lcNorm(prop(p, 'Lifecycle ' + a.n)) }))]
+    .map(s => Object.assign(s, { part: [s.man, s.mpn].filter(Boolean).join(' ') || s.lcsc || s.mouser || '–' }));
+}
+// Gesamtlager bei den Distributoren: Summe aller bekannten Lagerzahlen (LCSC und Mouser, alle Quellen); -1 = unbekannt
+function totalStock(srcs) {
+  let t = -1;
+  srcs.forEach(s => [s.stock, s.mstock].forEach(v => { if (v >= 0) t = (t < 0 ? 0 : t) + v; }));
+  return t;
+}
+// Aufschlüsselung des Gesamtlagers (Text für Tooltips): je Bauteil, wie viel bei LCSC und Mouser liegt
+function stockBreakdownText(srcs) {
+  return srcs.map(s => `${tr(s.label)} (${s.part}): LCSC ${s.stock >= 0 ? nf0.format(s.stock) : '–'} · Mouser ${s.mstock >= 0 ? nf0.format(s.mstock) : '–'}`).join('\n');
+}
 // alle Lieferanten-Lagerzahlen eines Bauteils (Hauptquelle und weitere Quellen), -1 = unbekannt
 function distStocks(p) {
   const v = [prop(p, 'LCSC') ? p._stock : -1, prop(p, 'Mouser') ? p._mstock : -1];
@@ -117,32 +138,20 @@ function lcProps(p, st) {
   const auto = lcNorm(prop(p, 'Lifecycle Auto'));
   return auto ? [['Lifecycle', auto], ['Lifecycle Source', prop(p, 'Lifecycle Auto Source')]] : null;
 }
-// englischer Wert des sichtbaren Symbolfeldes „Part Status“
-const PART_STATUS_EN = { 'Mass Production': 'Mass Production', NRND: 'NRND', EOL: 'EOL', Gesperrt: 'Blocked', '': 'Unknown' };
-function partStatusValue(p) { return PART_STATUS_EN[lcOf(p) || ''] || 'Unknown'; }
-// Feld „Part Status“ in allen Symbolen auf den wirksamen Status bringen (nur geänderte werden geschrieben)
+// Das frühere, im Schaltplan sichtbare Feld „Part Status“ wird nicht mehr verwendet (der Status steht in „Lifecycle“):
+// es wird aus allen Symbolen der Bibliothek entfernt, sobald sie eingelesen ist
 const PartStatusField = {
   busy: false,
   async sync(parts) {
     if (this.busy || !App.lib || (typeof Tools !== 'undefined' && Tools.running)) return;
-    const groups = new Map();
-    parts.forEach(p => {
-      const v = partStatusValue(p);
-      if (prop(p, 'Part Status') === v) return;
-      if (!groups.has(v)) groups.set(v, []);
-      groups.get(v).push(p);
-    });
-    if (!groups.size) return;
+    const ps = parts.filter(p => p.props && 'Part Status' in p.props);
+    if (!ps.length) return;
     this.busy = true;
-    let n = 0;
     try {
-      for (const [v, ps] of groups) {
-        await invoke('set_symbol_props', { lib: App.lib, items: ps.map(p => [p.library, p.symbol]), props: [['Part Status', v]] });
-        ps.forEach(p => { p.props['Part Status'] = v; });
-        n += ps.length;
-      }
-      status(`Feld „Part Status“ bei ${n} Bauteilen aktualisiert`);
-    } catch (e) { status('Feld „Part Status“ konnte nicht geschrieben werden: ' + e); }
+      await ActionHistory.silent(() => invoke('set_symbol_props', { lib: App.lib, items: ps.map(p => [p.library, p.symbol]), props: [], remove: ['Part Status'] }));
+      ps.forEach(p => { delete p.props['Part Status']; });
+      status(`Feld „Part Status“ aus ${ps.length} Bauteilen entfernt`);
+    } catch (e) { status('Feld „Part Status“ konnte nicht entfernt werden: ' + e); }
     finally { this.busy = false; }
   },
 };
@@ -547,20 +556,27 @@ const Parts = {
     if (!p) { el.innerHTML = '<div class="empty">Bauteil in der Liste markieren</div>'; return; }
     const fp = prop(p, 'Footprint').trim();
     const own = Lager.get(p);
+    const srcs = partSources(p), total = totalStock(srcs), min = this.lagerMin();
     const field = (k, v) => v ? `<div class="k">${esc(k)}</div><div class="v selectable">${esc(v)}</div>` : '';
     el.innerHTML = `<div class="pd-head"><div class="pd-t">${esc(p.symbol)}</div><div class="muted small">${esc(p.library)}</div></div>
       <div class="pd-prev"><div class="pd-img" id="pdSym"><span class="muted small">Symbol wird gezeichnet …</span></div><div class="pd-grip" data-k="sym"></div>
         <div class="pd-img" id="pdFp">${fp ? '<span class="muted small">Footprint wird gezeichnet …</span>' : '<span class="muted small">kein Footprint</span>'}</div><div class="pd-grip" data-k="fp"></div></div>
       <div class="pd-sec">Daten</div>
-      <div class="d-info pd-info"><div class="k">Status</div><div class="v pd-lc">${lcIcon(lcOf(p), lcSrc(p))}<span>${esc(lcOf(p) ? LIFECYCLE[lcOf(p)].label + ' – ' + LIFECYCLE[lcOf(p)].text : 'unbekannt')}</span>${lcSrc(p) ? `<span class="muted small">${esc(lcSrc(p))}</span>` : ''}</div>${lcStatusFor(p)}${field('Wert', prop(p, 'Value'))}${field('Hersteller', prop(p, 'Manufacturer'))}${field('MPN', prop(p, 'MPN'))}${field('LCSC', prop(p, 'LCSC'))}${field('Mouser', prop(p, 'Mouser'))}${field('Gehäuse', prop(p, 'Package'))}${field('Footprint', fp)}${field('Beschreibung', partDesc(p))}${p._alt.length ? `<div class="k">Weitere Quellen</div><div class="v selectable">${p._alt.map(a => `<div><span>${esc(altLabel(a.n))}</span>: ${esc([a.man, a.mpn].filter(Boolean).join(' ') || a.lcsc || a.mouser)}</div>`).join('')}</div>` : ''}</div>
-      <div class="pd-sec">Weitere Quellen</div>
-      ${p._alt.length ? p._alt.map(a => `<div class="d-info pd-info pd-alt-src"><div class="k">${esc(altLabel(a.n))}</div><div class="v"><b>${esc([a.man, a.mpn].filter(Boolean).join(' ') || '–')}</b></div>
-        ${a.lcsc ? `<div class="k">LCSC</div><div class="v selectable">${esc(a.lcsc)}${!isNaN(a.price) ? ' · ' + nf4.format(a.price) + ' €' : ''}${a.stock >= 0 ? ` · <span>Lager ${nf0.format(a.stock)}</span>` : ''}</div>` : ''}
-        ${a.mouser ? `<div class="k">Mouser</div><div class="v selectable">${esc(a.mouser)}${!isNaN(a.mprice) ? ' · ' + nf4.format(a.mprice) + ' €' : ''}${a.mstock >= 0 ? ` · <span>Lager ${nf0.format(a.mstock)}</span>` : ''}</div>` : ''}</div>`).join('')
-        : '<div class="muted small">Keine 2. oder 3. Quelle eingetragen.</div>'}
+      <div class="d-info pd-info"><div class="k">Status</div><div class="v pd-lc">${lcIcon(lcOf(p), lcSrc(p))}<span>${esc(lcOf(p) ? LIFECYCLE[lcOf(p)].label + ' – ' + LIFECYCLE[lcOf(p)].text : 'unbekannt')}</span>${lcSrc(p) ? `<span class="muted small">${esc(lcSrc(p))}</span>` : ''}</div>${lcStatusFor(p)}${field('Wert', prop(p, 'Value'))}${field('Gehäuse', prop(p, 'Package'))}${field('Footprint', fp)}${field('Beschreibung', partDesc(p))}</div>
+      <div class="pd-sec">Bezugsquellen${srcs.length > 1 ? `<span class="pd-sec-n">${srcs.length}</span>` : ''}</div>
+      <div class="pd-srcs">${srcs.map(sr => this.sourceHtml(sr, srcs)).join('')}</div>
+      ${p._alt.length ? '' : '<div class="muted small">Keine 2. oder 3. Quelle eingetragen (wird im Library Desktop gepflegt).</div>'}
       <div class="pd-sec">Lager</div>
-      <div class="d-info pd-info"><div class="k">Eigenes Lager</div><div class="v">${own >= 0 ? nf0.format(own) : '<span class="muted">nicht erfasst</span>'}</div>
-        <div class="k">LCSC</div><div class="v">${p._stock >= 0 ? nf0.format(p._stock) : '–'}</div><div class="k">Mouser</div><div class="v">${p._mstock >= 0 ? nf0.format(p._mstock) : '–'}</div></div>
+      <div class="pd-stock">
+        <div class="pd-total" title="${esc(stockBreakdownText(srcs))}"><span>Gesamt bei den Distributoren</span><b>${total >= 0 ? nf0.format(total) + ' Stück' : '–'}</b>
+          <span class="muted small">${srcs.length > 1 ? `Summe aus LCSC und Mouser über ${srcs.length} freigegebene Bauteile` : 'Summe aus LCSC und Mouser'}</span></div>
+        <table class="pd-stab"><thead><tr><th>Bauteil</th><th>LCSC</th><th>Mouser</th><th>Summe</th></tr></thead><tbody>
+          ${srcs.map(sr => { const t = totalStock([sr]); return `<tr title="${esc(sr.label + ': ' + sr.part)}"><td><span class="pd-stab-c"><span class="pd-src-n n${sr.n}">${sr.n === 1 ? 'H' : sr.n}</span><span class="pd-stab-p">${esc(sr.part)}</span></span></td>
+            <td class="num${sr.stock >= 0 && sr.stock < min ? ' low' : ''}">${sr.stock >= 0 ? nf0.format(sr.stock) : '–'}</td><td class="num${sr.mstock >= 0 && sr.mstock < min ? ' low' : ''}">${sr.mstock >= 0 ? nf0.format(sr.mstock) : '–'}</td><td class="num"><b>${t >= 0 ? nf0.format(t) : '–'}</b></td></tr>`; }).join('')}
+          ${srcs.length > 1 ? `<tr class="sum"><td>Summe</td><td class="num">${(x => x >= 0 ? nf0.format(x) : '–')(totalStock(srcs.map(sr => ({ stock: sr.stock, mstock: -1 }))))}</td><td class="num">${(x => x >= 0 ? nf0.format(x) : '–')(totalStock(srcs.map(sr => ({ stock: -1, mstock: sr.mstock }))))}</td><td class="num"><b>${total >= 0 ? nf0.format(total) : '–'}</b></td></tr>` : ''}
+        </tbody></table>
+        <div class="d-info pd-info"><div class="k">Eigenes Lager</div><div class="v">${own >= 0 ? nf0.format(own) + ' Stück' : '<span class="muted">nicht erfasst</span>'}</div></div>
+      </div>
       <div class="pd-sec">Lagerverlauf</div><div id="pdHist"><span class="muted small">wird aus den Berichten gelesen …</span></div>
       <div class="pd-sec">Wo verwendet</div><div id="pdUse"><span class="muted small">Projekte werden durchsucht …</span></div>
       <div class="pd-sec">Alternativen</div>
@@ -583,24 +599,38 @@ const Parts = {
     if (fp) this.svg('fp', fp, () => invoke('render_footprint', { lib: App.lib, fp }))
       .then(u => { put('pdFp', `<img src="${u}" alt="Footprint" draggable="false">`); const b = $('#pdFp', el); if (gen === this.detGen && b && $('img', b)) makeZoomable(b, $('img', b)); }).catch(e => put('pdFp', `<span class="muted small">Keine Vorschau: ${esc(String(e)).slice(0, 160)}</span>`));
     Hist.load().then(m => {
-      const pts = m[partKey(p)] || [];
+      const pts = (m[partKey(p)] || []).map(x => Object.assign({}, x, { total: histTotal(x) }));
       if (!pts.length) { put('pdHist', '<span class="muted small">Noch keine Preisberichte mit diesem Bauteil.</span>'); return; }
       const last = pts[pts.length - 1];
-      // Mouser nur, wenn das Bauteil dort gefunden wurde (Lagerwert in mindestens einem Bericht)
-      const lastM = [...pts].reverse().find(x => x.mstock >= 0);
-      put('pdHist', `<div class="pd-chart-h"><span>LCSC-Lager</span><b>${last.stock >= 0 ? nf0.format(last.stock) + ' Stück' : '–'}</b></div><div class="pd-chart" id="pdChL"></div>
-        ${lastM ? `<div class="pd-chart-h mouser"><span>Mouser-Lager</span><b>${nf0.format(lastM.mstock)} Stück</b></div><div class="pd-chart mouser" id="pdChM"></div>` : ''}
-        <div class="muted small">${pts.length} Berichte, ${fmtDate(pts[0].t).slice(0, 10)} bis ${fmtDate(last.t).slice(0, 10)} · Punkt überfahren oder anklicken für Datum und Bestand</div>`);
+      put('pdHist', `<div class="pd-chart-h"><span>Gesamtlager (LCSC + Mouser${srcs.length > 1 ? ', alle Quellen' : ''})</span><b>${last.total >= 0 ? nf0.format(last.total) + ' Stück' : '–'}</b></div><div class="pd-chart" id="pdChT"></div>
+        <div class="muted small">${pts.length} Berichte, ${fmtDate(pts[0].t).slice(0, 10)} bis ${fmtDate(last.t).slice(0, 10)} · Punkt überfahren oder anklicken für Datum, Bestand und Aufschlüsselung</div>`);
       if (gen !== this.detGen) return;
-      const cl = $('#pdChL', el), cm = $('#pdChM', el);
-      if (cl) stockChart(cl, pts, 'stock');
-      if (cm) stockChart(cm, pts, 'mstock');
+      const ct = $('#pdChT', el);
+      if (ct) stockChart(ct, pts, 'total', { tip: x => histBreakdownHtml(x, srcs) });
     });
     Usage.of(p).then(us => {
       if (!us.length) { put('pdUse', '<span class="muted small">In keinem Projekt unter dem Projektordner.</span>'); return; }
       put('pdUse', '<div class="pd-use">' + us.map((u, i) => `<a href="#" data-u="${i}">${icon('project')}<span>${esc(u.project)}</span><span class="muted small">${u.count}×</span></a>`).join('') + '</div>');
       $$('#pdUse a', el).forEach(a => a.onclick = e => { e.preventDefault(); const u = us[+a.dataset.u]; App.go('overview'); Projects.navigateTo(P.dir(u.sch)); });
     }).catch(() => put('pdUse', '<span class="muted small">Projekte konnten nicht durchsucht werden.</span>'));
+  },
+
+  // eine Bezugsquelle in den Details: Bauteil, Status, LCSC und Mouser mit Preis und Lager (günstigster Preis grün)
+  sourceHtml(sr, srcs) {
+    const prices = srcs.flatMap(x => [x.price, x.mprice]).filter(v => !isNaN(v) && v > 0);
+    const best = prices.length > 1 ? Math.min(...prices) : NaN;
+    const min = this.lagerMin();
+    const dist = (name, nr, price, stock) => nr || price > 0 || stock >= 0
+      ? `<div class="pd-src-d"><span class="pd-src-dn">${name}</span><span class="selectable mono small">${esc(nr || '–')}</span>
+          <span class="pd-src-pr${price === best ? ' best' : ''}">${!isNaN(price) ? nf4.format(price) + ' €' : ''}</span>
+          <span class="pd-src-st${stock >= 0 && stock < min ? ' low' : ''}">${stock >= 0 ? nf0.format(stock) + ' Stk.' : '–'}</span></div>` : '';
+    const st = sr.st ? LIFECYCLE[sr.st] : null;
+    return `<div class="pd-src${sr.n === 1 ? ' main' : ''}">
+      <div class="pd-src-h"><span class="pd-src-n n${sr.n}">${sr.n === 1 ? 'H' : sr.n}</span><span class="pd-src-l">${esc(sr.label)}</span>
+        ${lcIcon(sr.st, '')}<span class="muted small">${esc(st ? st.label : 'Status unbekannt')}</span></div>
+      <div class="pd-src-p selectable" title="${esc(sr.part)}">${esc(sr.part)}</div>
+      ${dist('LCSC', sr.lcsc, sr.price, sr.stock)}${dist('Mouser', sr.mouser, sr.mprice, sr.mstock)}
+    </div>`;
   },
 
   updateButtons() {
@@ -652,8 +682,41 @@ const Parts = {
     const u = prop(p, 'Datasheet URL');
     return /^https?:/i.test(u) ? u : null;
   },
+  // Datenblatt (Datei oder Webadresse) einer Quelle: Hauptquelle „Datasheet“ / „Datasheet URL“, weitere Quelle „Datasheet <n>“
+  dsOf(p, n) {
+    if (n === 1) return this.datasheetFile(p) || this.datasheetUrl(p);
+    const ds = prop(p, 'Datasheet ' + n).trim();
+    if (!ds || ds === '~') return null;
+    return /^https?:/i.test(ds) ? ds : P.win(ds.replace('${KICAD_LIBRARY}', App.lib));
+  },
+  // Mit 2. / 3. Quelle: ein Ordner mit den Datenblättern aller freigegebenen Bauteile dieses Artikels
+  // (temp\datasheets\<Symbol> im Programmordner). Fehlt ein Datenblatt, wird es über die LCSC-Nummer gesucht;
+  // Webadressen werden heruntergeladen (ist es keine PDF-Datei, liegt eine Verknüpfung im Ordner).
+  async openDatasheetFolder(p) {
+    status(`Datenblätter von ${p.symbol} werden zusammengestellt …`, true);
+    const items = [];
+    try {
+      for (const s of partSources(p)) {
+        let src = this.dsOf(p, s.n);
+        if (src && !/^https?:/i.test(src) && !(await invoke('path_info', { path: src })).exists) src = null;
+        if (!src && s.lcsc) {
+          try { const r = JSON.parse(await invoke('lcsc_lookup', { code: s.lcsc })); if (r && /^https?:/i.test(String(r.pdfUrl || ''))) src = String(r.pdfUrl).trim(); } catch { /* ohne Datenblatt */ }
+        }
+        if (!src) continue;
+        const name = `${s.n === 1 ? '1 Hauptquelle' : s.n + '. Quelle'} - ${s.part}`.replace(/[\\/:*?"<>|]+/g, '_').slice(0, 120);
+        items.push([name, src]);
+      }
+      if (!items.length) { status(''); msg.info('Für dieses Bauteil und seine weiteren Quellen ist kein Datenblatt vorhanden.'); return; }
+      const r = await invoke('collect_datasheets', { name: p.symbol, items });
+      openPath(r.folder);
+      const t = `${items.length} Datenblätter von ${p.symbol} im Ordner`;
+      status(t);
+      if (r.errors && r.errors.length) msg.warn('Nicht alle Datenblätter konnten geladen werden:\n' + r.errors.join('\n'));
+    } catch (e) { status(''); msg.warn('Die Datenblätter konnten nicht zusammengestellt werden:\n' + e); }
+  },
   async openDatasheet(p) {
     if (!p) return;
+    if (p._alt && p._alt.length) return this.openDatasheetFolder(p);
     const f = this.datasheetFile(p);
     if (f && (await invoke('path_info', { path: f })).exists) { openPath(f); return; }
     const u = this.datasheetUrl(p);
@@ -698,7 +761,9 @@ const Parts = {
     const f = this.datasheetFile(p);
     const fExists = f ? (await invoke('path_info', { path: f })).exists : false;
     contextMenu(x, y, [
-      { label: 'Datenblatt öffnen', icon: 'datasheet', bold: true, key: 'Eingabe', disabled: !fExists && !this.datasheetUrl(p), action: () => this.openDatasheet(p) },
+      p._alt.length
+        ? { label: `Datenblätter öffnen (Ordner mit ${p._alt.length + 1} Bauteilen)`, icon: 'datasheet', bold: true, key: 'Eingabe', action: () => this.openDatasheet(p) }
+        : { label: 'Datenblatt öffnen', icon: 'datasheet', bold: true, key: 'Eingabe', disabled: !fExists && !this.datasheetUrl(p), action: () => this.openDatasheet(p) },
       { label: 'Details anzeigen', icon: 'info', key: 'Leertaste', action: () => this.showDetails(p) },
       '-',
       { header: 'Alternativen suchen' },

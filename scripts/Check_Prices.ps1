@@ -498,7 +498,13 @@ try {
         if (IsLow $p) { $cls += "low" }
         if ($p.Status -like "Fehler*") { $cls += "err" }
         $title = if ($p.Status -like "Fehler*") { " title='" + (ConvertTo-HtmlText $p.Status) + "'" } else { "" }
-        "<tr class='$($cls -join ' ')'$title><td>$(ConvertTo-HtmlText $p.Bibliothek)</td><td>$(ConvertTo-HtmlText $p.Symbol)</td><td>$(ConvertTo-HtmlText $p.MPN)</td><td><a href='https://www.lcsc.com/product-detail/$($p.LCSC).html' target='_blank'>$($p.LCSC)</a></td>" +
+        # Lager der weiteren Bezugsquellen je Distributor (fuer den Lagerverlauf im Programm, nicht als Spalte)
+        $ds = $(if (@($p.Alt).Count) { " data-alt='1'" } else { "" })
+        foreach ($a in @($p.Alt)) {
+            if ($null -ne $a.Lager -and -not $a.Fehler) { $ds += " data-l$($a.N)='$([int64]$a.Lager)'" }
+            if ($useMouser -and $a.MouserStatus -ne "nicht bei Mouser" -and $null -ne $a.MouserLager) { $ds += " data-m$($a.N)='$([int64]$a.MouserLager)'" }
+        }
+        "<tr class='$($cls -join ' ')'$title$ds><td>$(ConvertTo-HtmlText $p.Bibliothek)</td><td>$(ConvertTo-HtmlText $p.Symbol)</td><td>$(ConvertTo-HtmlText $p.MPN)</td><td><a href='https://www.lcsc.com/product-detail/$($p.LCSC).html' target='_blank'>$($p.LCSC)</a></td>" +
         "<td class='n'>$(Fmt $p.PreisLive 4)</td><td class='n$(if ($null -ne $p.Lager -and $p.Lager -lt $LagerMin) { ' lowc' })'>$(Fmt $p.Lager 0)</td>" + $(if ($useMouser) { MouserCells $p } else { "" }) + $(if ($alts.Count) { "<td class='n'>$(Fmt (AltStock $p) 0)</td>" } else { "" }) + "<td class='n'>$(Fmt $p.Eigen 0)</td></tr>"
     }
     $html = @"

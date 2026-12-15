@@ -535,6 +535,11 @@ async fn lcsc_lookup(code: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn collect_datasheets(name: String, items: Vec<(String, String)>) -> Result<extra::DatasheetFolder, String> {
+    extra::collect_datasheets(&name, &items)
+}
+
+#[tauri::command]
 async fn create_symbol(lib: String, library: String, template: String, name: String, props: Vec<(String, String)>) -> Result<(), String> {
     extra::create_symbol(Path::new(&lib), &library, &template, &name, &props)
 }
@@ -1068,6 +1073,7 @@ fn main() {
             latest_release,
             install_release,
             lcsc_lookup,
+            collect_datasheets,
             mouser_lookup,
             create_symbol,
             set_symbol_props,

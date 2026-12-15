@@ -530,7 +530,7 @@ const I18N_EN = {
   'Kritischer Lagerbestand: {0} Stück – Anzeigen und {1} Preisberichte aktualisiert': 'Critical stock level: {0} pcs – views and {1} price reports updated',
   'Kritischer Lagerbestand: {0} Stück – Anzeigen aktualisiert': 'Critical stock level: {0} pcs – views updated',
   'Diese Preisberichte konnten nicht angepasst werden:\n{0}': 'These price reports could not be updated:\n{0}',
-  'Bericht danach nicht im Browser öffnen': 'Do not open the report in the browser afterwards', 'Alles neu laden (vorhandene Dateien überschreiben)': 'Reload everything (overwrite existing files)',
+  'Bericht danach im Browser öffnen': 'Open the report in the browser afterwards', 'Alles neu laden (vorhandene Dateien überschreiben)': 'Reload everything (overwrite existing files)',
   'Datenblätter': 'Datasheets', 'Modus': 'Mode', 'alles neu geladen': 'everything reloaded', 'nur fehlende Dateien geladen': 'only missing files loaded',
   'Passwort ändern …': 'Change password …', 'Festlegen und entsperren': 'Set and unlock',
   'Hierüber werden die Dateien der Bibliothek und auf GitHub geändert (Bibliothek laden, GitHub). Deshalb ist der Zugriff mit einem Passwort geschützt – bitte jetzt eins festlegen.': 'This changes the library files and GitHub (Load library, GitHub). Access is therefore password protected – please set one now.',

@@ -754,10 +754,6 @@ fn esc(s: &str) -> String {
 }
 
 pub(crate) fn set_prop(block: &mut String, key: &str, value: &str) {
-    if key == PART_STATUS {
-        set_status_prop(block, value);
-        return;
-    }
     let pat = format!("(property \"{}\" \"", esc(key));
     if let Some(i) = block.find(&pat) {
         let st = i + pat.len();
@@ -783,122 +779,6 @@ pub(crate) fn set_prop(block: &mut String, key: &str, value: &str) {
         esc(value)
     );
     let pos = block.find("\n\t\t(symbol \"").map(|i| i + 1).or_else(|| block.rfind("\n\t)").map(|i| i + 1)).unwrap_or(block.len());
-    block.insert_str(pos, &prop);
-}
-
-// ------------------------------------------------------------------ sichtbares Feld „Part Status“
-// Wirksamer Bauteilstatus auf Englisch (Mass Production, NRND, EOL, Blocked, Unknown), im Schaltplan sichtbar und
-// farbig: grün, gelb, rot, dunkelrot, grau. Neu angelegt wird es unter dem Feld „Value“; eine von Hand verschobene
-// Position (at …) und die Ausrichtung bleiben beim Aktualisieren erhalten.
-pub(crate) const PART_STATUS: &str = "Part Status";
-
-fn status_color(v: &str) -> &'static str {
-    match v {
-        "Mass Production" => "0 150 70 1",
-        "NRND" => "214 140 0 1",
-        "EOL" => "214 40 40 1",
-        "Blocked" => "150 0 30 1",
-        _ => "128 128 128 1",
-    }
-}
-
-// Bereich [Start, Ende) des Ausdrucks, der bei i mit „(“ beginnt
-fn sexpr_end(b: &[u8], i: usize) -> Option<usize> {
-    let mut depth = 0i32;
-    let mut in_str = false;
-    let mut k = i;
-    while k < b.len() {
-        let c = b[k];
-        if in_str {
-            if c == b'\\' {
-                k += 1;
-            } else if c == b'"' {
-                in_str = false;
-            }
-        } else if c == b'"' {
-            in_str = true;
-        } else if c == b'(' {
-            depth += 1;
-        } else if c == b')' {
-            depth -= 1;
-            if depth == 0 {
-                return Some(k + 1);
-            }
-        }
-        k += 1;
-    }
-    None
-}
-
-// Text eines Feldes (ganzer Ausdruck) oder None
-fn prop_expr(block: &str, key: &str) -> Option<(usize, usize)> {
-    let i = block.find(&format!("(property \"{}\" \"", esc(key)))?;
-    let e = sexpr_end(block.as_bytes(), i)?;
-    Some((i, e))
-}
-
-// (at x y r) und (justify …) aus einem Feldausdruck
-fn at_of(expr: &str) -> Option<(f64, f64)> {
-    let i = expr.find("(at ")?;
-    let e = expr[i..].find(')')? + i;
-    let v: Vec<f64> = expr[i + 4..e].split_whitespace().filter_map(|x| x.parse().ok()).collect();
-    if v.len() >= 2 {
-        Some((v[0], v[1]))
-    } else {
-        None
-    }
-}
-fn justify_of(expr: &str) -> Option<String> {
-    let i = expr.find("(justify ")?;
-    let e = expr[i..].find(')')? + i;
-    Some(expr[i..=e].to_string())
-}
-
-fn set_status_prop(block: &mut String, value: &str) {
-    let fmt = |x: f64| {
-        let s = format!("{:.4}", x);
-        let s = s.trim_end_matches('0').trim_end_matches('.').to_string();
-        if s == "-0" { "0".to_string() } else { s }
-    };
-    // Position: vorhandenes Feld behalten, sonst 2,54 mm unter „Value“ (in Symbolkoordinaten zeigt y nach oben)
-    let (mut x, mut y, mut just) = (0.0, -5.08, None::<String>);
-    let mut at_pos: Option<usize> = None;
-    if let Some((i, e)) = prop_expr(block, PART_STATUS) {
-        let old = block[i..e].to_string();
-        if let Some((ox, oy)) = at_of(&old) {
-            x = ox;
-            y = oy;
-        }
-        just = justify_of(&old);
-        while remove_prop(block, PART_STATUS) {}
-        // Einfügestelle: Anfang der Zeile, an der das alte Feld stand
-        let line_start = block[..i.min(block.len())].rfind('\n').map(|k| k + 1).unwrap_or(0);
-        at_pos = Some(line_start.min(block.len()));
-    } else if let Some((i, e)) = prop_expr(block, "Value") {
-        let v = &block[i..e];
-        if let Some((vx, vy)) = at_of(v) {
-            x = vx;
-            y = vy - 2.54;
-        }
-        just = justify_of(v);
-    }
-    let effects = match &just {
-        Some(j) => format!("\t\t\t\t{}\n", j),
-        None => String::new(),
-    };
-    let prop = format!(
-        "\t\t(property \"{}\" \"{}\"\n\t\t\t(at {} {} 0)\n\t\t\t(effects\n\t\t\t\t(font\n\t\t\t\t\t(size 1.27 1.27)\n\t\t\t\t\t(color {})\n\t\t\t\t)\n{}\t\t\t)\n\t\t)\n",
-        PART_STATUS,
-        esc(value),
-        fmt(x),
-        fmt(y),
-        status_color(value),
-        effects
-    );
-    let pos = at_pos
-        .or_else(|| block.find("\n\t\t(symbol \"").map(|i| i + 1))
-        .or_else(|| block.rfind("\n\t)").map(|i| i + 1))
-        .unwrap_or(block.len());
     block.insert_str(pos, &prop);
 }
 
@@ -1723,4 +1603,85 @@ pub fn legacy_app(lib: &Path, apply: bool) -> Result<LegacyInfo, String> {
         trash::delete(&old).map_err(|e| format!("Der Ordner konnte nicht in den Papierkorb verschoben werden: {}", e))?;
     }
     Ok(LegacyInfo { exists: !apply, dir: old.to_string_lossy().to_string(), copied })
+}
+
+// ================================================================== Datenblätter aller Quellen eines Bauteils
+// Legt temp\datasheets\<Symbol> neu an und sammelt darin die Datenblätter der Hauptquelle und der 2. / 3. Quelle:
+// Dateien werden kopiert, Webadressen heruntergeladen. Ist eine heruntergeladene Datei keine PDF (z. B. eine
+// Webseite) oder schlägt der Download fehl, liegt stattdessen eine Internetverknüpfung (.url) im Ordner.
+#[derive(Serialize)]
+pub struct DatasheetFolder {
+    pub folder: String,
+    pub errors: Vec<String>,
+}
+
+fn safe_name(s: &str) -> String {
+    let t: String = s.chars().map(|c| if "\\/:*?\"<>|".contains(c) || c.is_control() { '_' } else { c }).collect();
+    let t = t.trim().trim_end_matches('.').to_string();
+    if t.is_empty() { "Datenblatt".to_string() } else { t }
+}
+
+fn write_url_shortcut(path: &Path, url: &str) -> std::io::Result<()> {
+    fs::write(path.with_extension("url"), format!("[InternetShortcut]\r\nURL={}\r\n", url))
+}
+
+pub fn collect_datasheets(name: &str, items: &[(String, String)]) -> Result<DatasheetFolder, String> {
+    let dir = env::work_dir().join("temp").join("datasheets").join(safe_name(name));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {}", dir.to_string_lossy(), e))?;
+    let mut errors = Vec::new();
+    let mut downloads: Vec<(String, PathBuf)> = Vec::new();
+    for (file, src) in items {
+        let mut fname = safe_name(file);
+        let lower = src.to_lowercase();
+        let is_url = lower.starts_with("http://") || lower.starts_with("https://");
+        let ext = if is_url {
+            ".pdf".to_string()
+        } else {
+            Path::new(src).extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_else(|| ".pdf".into())
+        };
+        if !fname.to_lowercase().ends_with(&ext.to_lowercase()) {
+            fname.push_str(&ext);
+        }
+        let target = dir.join(fname);
+        if is_url {
+            downloads.push((src.clone(), target));
+        } else if let Err(e) = fs::copy(src, &target) {
+            errors.push(format!("{}: {}", src, e));
+        }
+    }
+    if !downloads.is_empty() {
+        let list = downloads.iter().map(|(u, f)| format!("{}\t{}", u, f.to_string_lossy())).collect::<Vec<_>>().join("\n");
+        let script = r#"
+$ErrorActionPreference = 'Continue'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+foreach ($l in ($env:KED_LIST -split "`n")) {
+    $x = $l -split "`t", 2
+    if ($x.Count -lt 2) { continue }
+    try { Invoke-WebRequest -Uri $x[0] -OutFile $x[1] -UserAgent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' -UseBasicParsing -TimeoutSec 60 }
+    catch { [Console]::Out.WriteLine('FEHLER ' + $x[0] + ': ' + $_.Exception.Message) }
+}
+"#;
+        match env::run_ps_capture(script, &[("KED_LIST", list)]) {
+            Ok(out) => {
+                for l in out.lines() {
+                    if let Some(e) = l.strip_prefix("FEHLER ") {
+                        errors.push(e.to_string());
+                    }
+                }
+            }
+            Err(e) => errors.push(e),
+        }
+        // keine PDF (oder nicht geladen): Verknüpfung zur Webadresse statt einer kaputten Datei
+        for (url, f) in &downloads {
+            let ok = fs::read(f).map(|b| b.starts_with(b"%PDF")).unwrap_or(false);
+            if !ok {
+                let _ = fs::remove_file(f);
+                let _ = write_url_shortcut(f, url);
+            }
+        }
+    }
+    Ok(DatasheetFolder { folder: dir.to_string_lossy().to_string(), errors })
 }

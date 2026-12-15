@@ -101,7 +101,7 @@ const Tools = {
       pkgFormat: (await g('TauriPkgFormat', 'JLCPCB')) === 'Standard' ? 'Standard' : 'JLCPCB', pkgDrc: true, pkgStep: true, pkgOpen: true,
       pcbCost: parseFloat(await g('TauriPcbCost', '0')) || 0, asmCost: parseFloat(await g('TauriAsmCost', '0')) || 0, chkOwn: true,
       mouser: (await g('UseMouser', '1')) !== '0',
-      nurBericht: false, keinBrowser: false,
+      nurBericht: false, browser: true,
       kiVer: '',
     };
     let last = await g('SelectedTool', TOOL_ORDER[0]);
@@ -297,7 +297,7 @@ const Tools = {
       this.row('Mouser:', this.check('mouser', 'zusätzlich abfragen', v => { Settings.set('UseMouser', v ? '1' : '0'); App.useMouser = v; Overview.render(); }), keyBtn),
       this.section('Ausgabe', 3),
       nur,
-      this.check('keinBrowser', 'Bericht danach nicht im Browser öffnen'),
+      this.check('browser', 'Bericht danach im Browser öffnen'),
       this.runBtn('Preise & Lager prüfen', () => this.doPrices()));
     upd();
   },
@@ -479,7 +479,7 @@ const Tools = {
       if (r === 'yes') extra.push(['-Ja']); else nicht = true;
     }
     const a = [['-LibraryRoot', App.lib], ['-Menge', String(this.v.menge)], ['-LagerMin', String(this.v.lagerMin)]];
-    if (this.v.keinBrowser) a.push(['-KeinBrowser']);
+    if (!this.v.browser) a.push(['-KeinBrowser']);
     if (nicht) a.push(['-NichtEintragen']);
     a.push(...extra);
     const envs = {};
@@ -599,9 +599,9 @@ const Tools = {
     if (this.running) return;
     App.go('tools');
     this.show('Preise & Lager prüfen');
-    const kb = this.v.keinBrowser;
-    this.v.keinBrowser = true;
-    try { await this.doPrices(); } finally { this.v.keinBrowser = kb; }
+    const kb = this.v.browser;
+    this.v.browser = false;
+    try { await this.doPrices(); } finally { this.v.browser = kb; }
   },
 
   setRunning(r) {

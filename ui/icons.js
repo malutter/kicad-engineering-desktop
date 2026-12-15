@@ -2,6 +2,8 @@
 const ICONS = {
   home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h5v-6h3v6h5V10"/>',
   wrench: '<path d="M14.5 6.5a4.2 4.2 0 0 0-5.6 5.3L3.5 17.2a1.8 1.8 0 0 0 2.6 2.6l5.4-5.4a4.2 4.2 0 0 0 5.3-5.6l-2.6 2.6-2.4-.6-.6-2.4z"/>',
+  back: '<path d="M19 12H5"/><path d="m11 6-6 6 6 6"/>',
+  forward: '<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>',
   chip: '<rect x="6.5" y="6.5" width="11" height="11" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx=".8"/><path d="M10 3v3.5M14 3v3.5M10 17.5V21M14 17.5V21M3 10h3.5M3 14h3.5M17.5 10H21M17.5 14H21"/>',
   chart: '<path d="M6 3h8.5L19 7.5V21H6z"/><path d="M14 3v5h5"/><path d="M9.5 17.5v-3M12.5 17.5v-6M15.5 17.5v-4"/>',
   book: '<path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19"/><path d="M9 7.5h6"/>',
@@ -62,6 +64,12 @@ const ICONS = {
 function icon(name, cls) {
   const body = ICONS[name] || ICONS[{ edit: 'pencil' }[name]] || ICONS.file;
   return `<svg class="ico${cls ? ' ' + cls : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+}
+
+// Programmlogo: „K“ aus Leiterbahnen mit zwei Lötaugen (weiß, auf dem blau-roten Verlauf des Logos)
+function brandMark() {
+  return `<svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#fff" stroke-width="6.2" stroke-linecap="round">`
+    + `<path d="M21 17v30M22.5 32l15-10M22.5 32l15 10"/></g><g fill="#fff"><circle cx="42" cy="19" r="6.2"/><circle cx="42" cy="45" r="6.2"/></g></svg>`;
 }
 
 function applyIcons(root) {

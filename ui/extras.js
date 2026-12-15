@@ -50,7 +50,26 @@ function niceStep(raw) {
   const m = raw / p;
   return Math.max(1, (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p);
 }
-function stockChart(box, points, key) {
+// Gesamtlager eines Berichtspunkts: LCSC + Mouser der Hauptquelle und (ab 0.2.3 im Bericht) der weiteren Quellen
+function histTotal(x) {
+  let t = -1;
+  [x.stock, x.mstock, ...Object.values(x.alt || {}).flatMap(a => [a.l, a.m])].forEach(v => { if (v >= 0) t = (t < 0 ? 0 : t) + v; });
+  return t;
+}
+// Aufschlüsselung eines Berichtspunkts nach Bauteil und Distributor (für den Tooltip des Lagerverlaufs)
+function histBreakdownHtml(x, srcs) {
+  const val = v => v >= 0 ? nf0.format(v) : '–';
+  const rows = srcs.map(s => {
+    const a = s.n === 1 ? { l: x.stock, m: x.mstock } : (x.alt || {})[s.n] || { l: -1, m: -1 };
+    return `<tr><td>${esc(s.label)}<div class="muted">${esc(s.part)}</div></td><td class="num">${val(a.l)}</td><td class="num">${val(a.m)}</td></tr>`;
+  }).join('');
+  const old = srcs.length > 1 && !x.alt ? '<div class="muted">Bericht ohne Lager der weiteren Quellen (vor Version 0.2.3)</div>' : '';
+  return `<table class="sc-tip-t"><thead><tr><th></th><th>LCSC</th><th>Mouser</th></tr></thead><tbody>${rows}</tbody></table>${old}`;
+}
+
+// opts.tip(punkt) liefert zusätzliches HTML für den Tooltip (z. B. die Aufschlüsselung des Gesamtlagers)
+function stockChart(box, points, key, opts) {
+  opts = opts || {};
   const pts = points.filter(p => !isNaN(p[key]) && p[key] >= 0);
   if (!pts.length) { box.innerHTML = '<div class="muted small">keine Daten</div>'; return; }
   box.classList.add('stock-chart');
@@ -99,6 +118,7 @@ function stockChart(box, points, key) {
       const prev = i > 0 ? p[key] - pts[i - 1][key] : null;
       tip.innerHTML = `<div class="muted">${esc(fmtDate(p.t))}</div><b>${nf0.format(p[key])} Stück</b>`
         + (prev != null ? `<div class="${prev < 0 ? 'down' : prev > 0 ? 'up' : 'muted'}">${prev > 0 ? '+' : ''}${nf0.format(prev)} seit dem Bericht davor</div>` : '')
+        + (opts.tip ? opts.tip(p) : '')
         + (pinned === i ? '<div class="muted">festgehalten – erneut klicken zum Lösen</div>' : '');
       tip.hidden = false;
       const tw = tip.offsetWidth, th = tip.offsetHeight;
@@ -152,9 +172,17 @@ const Hist = {
             const td = [...tr.children].map(x => x.textContent.trim());
             if (!td[iS]) return;
             const key = (iB >= 0 ? td[iB] : '') + ':' + td[iS];
+            // Lager der weiteren Quellen (data-l2 / data-m2 / data-l3 / data-m3, ab Version 0.2.3)
+            let alt = null;
+            [2, 3].forEach(n => {
+              const l = tr.getAttribute('data-l' + n), mm = tr.getAttribute('data-m' + n);
+              if (l == null && mm == null) return;
+              (alt = alt || {})[n] = { l: l != null ? +l : -1, m: mm != null ? +mm : -1 };
+            });
+            if (!alt && tr.hasAttribute('data-alt')) alt = {};
             (map[key] = map[key] || []).push({
               t, price: iP >= 0 ? deNum(td[iP]) : NaN, stock: iSt >= 0 ? deStock(td[iSt]) : -1,
-              mprice: iMP >= 0 ? deNum(td[iMP]) : NaN, mstock: iMS >= 0 ? deStock(td[iMS]) : -1,
+              mprice: iMP >= 0 ? deNum(td[iMP]) : NaN, mstock: iMS >= 0 ? deStock(td[iMS]) : -1, alt,
             });
           });
         }
@@ -362,11 +390,27 @@ const SettingsPage = {
       day.disabled = d;                 // täglich: Wochentag nur anzeigen
       day.title = d ? 'Bei „täglich“ ohne Bedeutung' : '';
     };
-    $$('button', freq).forEach(b => b.onclick = () => setFreq(b.dataset.k === 'daily'));
+    $$('button', freq).forEach(b => b.onclick = () => { setFreq(b.dataset.k === 'daily'); updBtns(); });
     setFreq(daily);
     const next = cfg.on ? AutoPrices.nextDue(cfg) : null;
     const state = h(`<span class="pill ${cfg.on ? 'ok' : ''}">${cfg.on ? 'eingeschaltet' : 'aus'}</span>`);
     const nextTxt = h(`<span class="muted small">${next ? 'nächste Prüfung: ' + esc(AutoPrices.fmt(next)) : ''}</span>`);
+    // blau ist immer nur der Knopf, der gerade etwas bewirkt: „Einschalten“ bei ausgeschalteter Prüfung,
+    // „Zeit übernehmen“ nur bei einer anderen als der gespeicherten Zeit, „Ausschalten“ bei eingeschalteter Prüfung
+    const onBtn = btn('check', cfg.on ? 'Zeit übernehmen' : 'Einschalten', () => apply(true));
+    const offBtn = btn('x', 'Ausschalten', () => apply(false));
+    const changed = () => daily !== !!cfg.daily || (time.value || '07:30') !== cfg.time || (!daily && day.value !== cfg.day);
+    const updBtns = () => {
+      const act = !cfg.on || changed();
+      onBtn.classList.toggle('primary', act);
+      onBtn.disabled = !act;
+      offBtn.classList.toggle('primary', !!cfg.on);
+      offBtn.disabled = !cfg.on;
+    };
+    day.addEventListener('change', updBtns);
+    time.addEventListener('input', updBtns);
+    time.addEventListener('change', updBtns);
+    updBtns();
     const apply = async on => {
       await AutoPrices.save({ on, daily, day: day.value, time: time.value || '07:30' });
       toast(on ? 'Automatische Preisprüfung eingeschaltet' : 'Automatische Preisprüfung ausgeschaltet');
@@ -376,7 +420,7 @@ const SettingsPage = {
       row('Status:', state, nextTxt),
       row('Häufigkeit:', freq),
       row('Wann:', day, time),
-      row('', btn('check', cfg.on ? 'Zeit übernehmen' : 'Einschalten', () => apply(true), 'primary'), btn('x', 'Ausschalten', () => apply(false))),
+      row('', onBtn, offBtn),
       h('<div class="hint-text">Ist das Programm zur geplanten Zeit geöffnet, startet die Prüfung von selbst im Reiter Werkzeuge. War es geschlossen, fragt es beim nächsten Start, ob die Preise jetzt aktualisiert werden sollen. Wird das Fenster während der Prüfung geschlossen, wird sie verworfen – in der Bibliothek ändert sich dann nichts.</div>'),
     ]);
 

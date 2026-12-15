@@ -16,7 +16,7 @@ function isAutoField(k) {
   return /^(Price|Stock)\b/.test(k) || /^Price Mouser\b/.test(k) || /^Lifecycle( [23]| Auto)?( Source)?$/.test(k) || k === 'Part Status' || k === 'Datasheet URL';
 }
 function isEditorField(k) {
-  return ED_GENERAL.some(x => x[0] === k) || ED_MAIN.some(x => x[0] === k) || ALT_N.some(n => ALT_KEYS.some(a => k === a + ' ' + n)) || k === 'ki_fp_filters' || k === 'ki_description';
+  return ED_GENERAL.some(x => x[0] === k) || ED_MAIN.some(x => x[0] === k) || ALT_N.some(n => ALT_FIELDS.some(a => k === a + ' ' + n)) || k === 'ki_fp_filters' || k === 'ki_description';
 }
 function lcLabel(st) { return st ? LIFECYCLE[st].label : 'unbekannt'; }
 function todayStr() { return today(); }
@@ -333,7 +333,9 @@ const LibDesk = {
     });
     // Buchungen
     const log = StockMeta.log.slice(0, 8);
-    $('#lhLog').innerHTML = log.length ? `<div class="lh-log">${log.map(e => this.logLine(e)).join('')}</div>` : '<div class="muted small">Noch keine Buchungen. Bestände bucht man unter „Lager“.</div>';
+    $('#lhLog').innerHTML = log.length ? `<div class="lh-log lh-log-jump">${log.map((e, i) => this.logLine(e, i)).join('')}</div>` : '<div class="muted small">Noch keine Buchungen. Bestände bucht man unter „Lager“.</div>';
+    // Doppelklick auf eine Buchung: in den Reiter Lager springen und das Bauteil markieren
+    $$('#lhLog .lh-lg[data-i]').forEach(x => { x.ondblclick = () => this.jumpToStock(log[+x.dataset.i]); });
     // Papierkorb
     const tr = LibTrash.items;
     $('#lhTrashSub').textContent = tr.length ? `${tr.length} gelöschte Bauteile` : '';
@@ -349,11 +351,32 @@ const LibDesk = {
     };
   },
 
-  logLine(e) {
+  // Buchung aus „Zuletzt gebucht“ im Reiter Lager zeigen – nur, wenn das Bauteil noch existiert und noch erfasst ist
+  jumpToStock(e) {
+    if (!e) return;
+    const p = this.find(e.part);
+    if (!p || p._np) { toast('Dieses Bauteil gibt es nicht mehr in der Bibliothek.'); return; }
+    if (Lager.get(p) < 0) { toast(`${p.symbol} wird nicht mehr im Lager erfasst.`); return; }
+    this.stock.sel = partKey(p);
+    this.stock.search = '';
+    this.stock.onlyLow = false;
+    App.go('libstock');
+    // Tabelle wird beim Öffnen des Reiters neu aufgebaut: danach die markierte Zeile sichtbar machen
+    let tries = 0;
+    const show = () => {
+      const tr = $('#lsBody tr.item.sel');
+      if (tr && App.page === 'libstock') { tr.scrollIntoView({ block: 'center' }); $('#lsWrap').focus({ preventScroll: true }); return; }
+      if (++tries < 40) setTimeout(show, 50);
+    };
+    setTimeout(show, 30);
+  },
+
+  logLine(e, idx) {
     const p = this.find(e.part);
     const name = p ? p.symbol : e.part;
     const d = e.d == null ? 'nicht mehr erfasst' : (e.d > 0 ? '+' + nf0.format(e.d) : e.d < 0 ? '−' + nf0.format(-e.d) : '±0');
-    return `<div class="lh-lg"><span class="muted small">${esc(fmtDate(new Date(e.t).getTime()))}</span><span class="lh-lg-n">${esc(name)}</span><span class="lh-lg-d ${e.d > 0 ? 'ok-text' : e.d < 0 ? 'warn-text' : 'muted'}">${esc(d)}</span><span class="muted small">→ ${e.n < 0 ? '–' : nf0.format(e.n)}</span>${e.note ? `<span class="muted small lh-lg-note">${esc(e.note)}</span>` : ''}</div>`;
+    const jump = idx != null && p && !p._np && Lager.get(p) >= 0;
+    return `<div class="lh-lg${jump ? ' jump' : ''}"${idx != null ? ` data-i="${idx}"` : ''}${jump ? ' title="Doppelklick: im Reiter Lager zeigen"' : ''}><span class="muted small">${esc(fmtDate(new Date(e.t).getTime()))}</span><span class="lh-lg-n">${esc(name)}</span><span class="lh-lg-d ${e.d > 0 ? 'ok-text' : e.d < 0 ? 'warn-text' : 'muted'}">${esc(d)}</span><span class="muted small">→ ${e.n < 0 ? '–' : nf0.format(e.n)}</span>${e.note ? `<span class="muted small lh-lg-note">${esc(e.note)}</span>` : ''}</div>`;
   },
 
   showLib(l) { this.libFilter = l; this.search = ''; App.go('libparts'); const s = $('#lpSearch'); if (s) s.value = ''; },
@@ -641,7 +664,8 @@ const LibDesk = {
         ${inp('LCSC', 'LCSC-Nummer', { ph: 'z. B. C25744', btn: `<button class="icon-btn" data-act="lcsc" data-n="" title="Hersteller, MPN, Beschreibung, Gehäuse und Datenblatt von LCSC übernehmen">${icon('download')}</button>` })}${inp('Mouser', 'Mouser-Nummer', { btn: `<button class="icon-btn" data-act="mouser" data-n="" title="Hersteller, MPN, Beschreibung, Datenblatt und Status von Mouser übernehmen (Mouser-Nummer)">${icon('download')}</button>` })}
       </div>
       ${ALT_N.map(n => `<div class="ed-sec">${esc(altLabel(n))}${ALT_KEYS.some(k => prop(p, k + ' ' + n)) ? `<button class="btn small ghost" data-act="clearAlt" data-n="${n}">${icon('x')}Leeren</button>` : ''}</div>
-      <div class="ed-grid">${inp('Manufacturer ' + n, 'Hersteller')}${inp('MPN ' + n, 'Herstellernummer (MPN)')}${inp('LCSC ' + n, 'LCSC-Nummer', { ph: 'z. B. C25744', btn: `<button class="icon-btn" data-act="lcsc" data-n="${n}" title="Hersteller und MPN von LCSC übernehmen">${icon('download')}</button>` })}${inp('Mouser ' + n, 'Mouser-Nummer', { btn: `<button class="icon-btn" data-act="mouser" data-n="${n}" title="Hersteller, MPN und Status von Mouser übernehmen (Mouser-Nummer)">${icon('download')}</button>` })}</div>`).join('')}
+      <div class="ed-grid">${inp('Manufacturer ' + n, 'Hersteller')}${inp('MPN ' + n, 'Herstellernummer (MPN)')}${inp('LCSC ' + n, 'LCSC-Nummer', { ph: 'z. B. C25744', btn: `<button class="icon-btn" data-act="lcsc" data-n="${n}" title="Hersteller und MPN von LCSC übernehmen">${icon('download')}</button>` })}${inp('Mouser ' + n, 'Mouser-Nummer', { btn: `<button class="icon-btn" data-act="mouser" data-n="${n}" title="Hersteller, MPN und Status von Mouser übernehmen (Mouser-Nummer)">${icon('download')}</button>` })}
+        ${inp('Datasheet ' + n, 'Datenblatt (Datei oder Webadresse, leer = über die LCSC-Nummer)', { wide: true, btn: `<button class="icon-btn" data-act="dsPick" data-n="${n}" title="PDF aus dem Datenblattordner wählen …">${icon('folderOpen')}</button><button class="icon-btn" data-act="ds" data-n="${n}" title="Datenblatt öffnen">${icon('datasheet')}</button>` })}</div>`).join('')}
       <div class="ed-sec">Bauteilstatus</div>
       <div class="ed-grid">
         <label class="ed-f"><span>Status</span><select class="field" id="edSt"${p._np ? ' disabled title="Fiducials, Testpunkte und Programmierports sind keine Bauteile zum Bestücken und haben immer den Status Mass Production"' : ''}>${(p._np ? [['', 'Mass Production (fest)']] : [['', 'automatisch (aus „Preise & Lager prüfen“)'], ...LC_ORDER.map(s => [s, LIFECYCLE[s].label + ' – ' + LIFECYCLE[s].text])]).map(([v, t]) => `<option value="${esc(v)}"${(lcUser(p) ? st : '') === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
@@ -726,7 +750,7 @@ const LibDesk = {
     if (a === 'move') return this.moveSel([p]);
     if (a === 'del') return this.deleteSel([p]);
     if (a === 'ds') {
-      const ds = val('Datasheet');
+      const ds = val('Datasheet' + (b.dataset.n ? ' ' + b.dataset.n : ''));
       if (/^https?:/i.test(ds)) openPath(ds);
       else if (ds && ds !== '~') openPath(P.win(ds.replace('${KICAD_LIBRARY}', App.lib)));
       else msg.info('Kein Datenblatt eingetragen.');
@@ -736,7 +760,7 @@ const LibDesk = {
       const f = await pickDialog('pick_file', { title: 'Datenblatt wählen', filter: 'PDF', exts: ['pdf'], start: P.join(App.lib, 'datasheets') });
       if (!f) return;
       const rel = P.win(f).toLowerCase().startsWith(P.win(App.lib).toLowerCase() + '\\') ? '${KICAD_LIBRARY}/' + P.win(f).slice(P.win(App.lib).length + 1).replace(/\\/g, '/') : f;
-      $('input[data-k="Datasheet"]', el).value = rel;
+      $(`input[data-k="${CSS.escape('Datasheet' + (b.dataset.n ? ' ' + b.dataset.n : ''))}"]`, el).value = rel;
       if (!rel.startsWith('${KICAD_LIBRARY}')) toast('Hinweis: Die Datei liegt außerhalb der Bibliothek', true);
       this.markDirty();
       return;
@@ -769,6 +793,9 @@ const LibDesk = {
           if (!val('Package')) setv('Package', r.encapStandard);
           const pdf = r.pdfUrl || r.dataManualUrl;
           if (pdf && (!val('Datasheet') || val('Datasheet') === '~')) setv('Datasheet', pdf);
+        } else {
+          const pdf = r.pdfUrl || r.dataManualUrl;
+          if (pdf && !val('Datasheet' + sfx)) setv('Datasheet' + sfx, pdf);
         }
         this.markDirty();
         status(`LCSC ${code}: ${r.productModel || ''} übernommen`);
@@ -792,7 +819,7 @@ const LibDesk = {
         if (!n) {
           if (!val('Description')) setv('Description', r.description);
           if (r.datasheet && (!val('Datasheet') || val('Datasheet') === '~')) setv('Datasheet', r.datasheet);
-        }
+        } else if (r.datasheet && !val('Datasheet' + sfx)) setv('Datasheet' + sfx, r.datasheet);
         // Status der Quelle gleich mit merken (wird beim Speichern eingetragen)
         if (r.status) this.edLc = Object.assign(this.edLc || {}, { [n || '1']: { st: r.status, src: `Mouser (${todayStr()})` } });
         this.markDirty();
@@ -802,7 +829,7 @@ const LibDesk = {
       return;
     }
     if (a === 'clearAlt') {
-      ALT_KEYS.forEach(k => { const i = $(`input[data-k="${CSS.escape(k + ' ' + b.dataset.n)}"]`, el); if (i) i.value = ''; });
+      ALT_FIELDS.forEach(k => { const i = $(`input[data-k="${CSS.escape(k + ' ' + b.dataset.n)}"]`, el); if (i) i.value = ''; });
       this.markDirty();
       return;
     }
@@ -843,7 +870,7 @@ const LibDesk = {
     const props = [], remove = [];
     const old = k => prop(p, k);
     const val = k => { const i = $(`input[data-k="${CSS.escape(k)}"]`, el); return i ? i.value.trim().replace(/"/g, '\'') : old(k); };
-    const keys = [...ED_GENERAL.map(x => x[0]), ...ED_MAIN.map(x => x[0]), ...ALT_N.flatMap(n => ALT_KEYS.map(k => k + ' ' + n))];
+    const keys = [...ED_GENERAL.map(x => x[0]), ...ED_MAIN.map(x => x[0]), ...ALT_N.flatMap(n => ALT_FIELDS.map(k => k + ' ' + n))];
     const nv = {};
     keys.forEach(k => { nv[k] = val(k); });
     nv.LCSC = nv.LCSC.toUpperCase();
@@ -894,6 +921,7 @@ const LibDesk = {
     }
     const oldKey = Lager.key(p);
     try {
+      await ActionHistory.batch(`${p.symbol} gespeichert`, async () => {
       if (props.length || remove.length) await invoke('set_symbol_props', { lib: App.lib, items: [[p.library, p.symbol]], props, remove });
       // eigenes Lager (Schlüssel folgt der LCSC-Nummer)
       const newKey = nv.LCSC || partKey(p);
@@ -904,6 +932,7 @@ const LibDesk = {
       if (own !== Lager.get(q)) await StockMeta.book(q, { abs: own, note: 'im Editor geändert' });
       const minIn = $('#edMin', el).value.trim();
       await StockMeta.set(q, { min: minIn === '' ? null : Math.max(0, parseInt(minIn, 10)), loc: $('#edLoc', el).value.trim(), note: $('#edNote', el).value.trim() });
+      });
     } catch (e) { msg.warn('Das Bauteil konnte nicht gespeichert werden:\n' + e); return false; }
     delete Parts.svgCache['sym|' + partKey(p)];
     this.dirty = false;
@@ -984,7 +1013,7 @@ const LibDesk = {
     if (!mpn) remove.push('MPN');
     if (!props.some(x => x[0] === 'Manufacturer')) remove.push('Manufacturer');
     remove.push('Mouser');
-    ALT_N.forEach(n => { ALT_KEYS.forEach(k => remove.push(k + ' ' + n)); remove.push(`Price ${n} (EUR, `, `Stock ${n} (LCSC)`, `Price Mouser ${n} (EUR, `, `Stock ${n} (Mouser)`); });
+    ALT_N.forEach(n => { ALT_FIELDS.forEach(k => remove.push(k + ' ' + n)); remove.push(`Price ${n} (EUR, `, `Stock ${n} (LCSC)`, `Price Mouser ${n} (EUR, `, `Stock ${n} (Mouser)`); });
     try {
       await invoke('copy_symbol', { lib: App.lib, fromLibrary: tpl.library, symbol: tpl.symbol, toLibrary: v.lib, newName: name, props, remove, mv: false });
     } catch (e) { msg.warn('Das Bauteil konnte nicht angelegt werden:\n' + e); return; }
@@ -1006,7 +1035,7 @@ const LibDesk = {
     });
     if (!v) return;
     const remove = v.keep ? [] : ['LCSC', 'MPN', 'Mouser', 'Price (EUR, ', 'Stock (LCSC)', 'Price Mouser (EUR, ', 'Stock (Mouser)', 'Lifecycle', 'Lifecycle Source',
-      ...ALT_N.flatMap(m => [...ALT_KEYS.map(k => k + ' ' + m), `Price ${m} (EUR, `, `Stock ${m} (LCSC)`, `Price Mouser ${m} (EUR, `, `Stock ${m} (Mouser)`])];
+      ...ALT_N.flatMap(m => [...ALT_FIELDS.map(k => k + ' ' + m), `Price ${m} (EUR, `, `Stock ${m} (LCSC)`, `Price Mouser ${m} (EUR, `, `Stock ${m} (Mouser)`])];
     try { await invoke('copy_symbol', { lib: App.lib, fromLibrary: p.library, symbol: p.symbol, toLibrary: v.lib, newName: v.name.trim(), props: [], remove, mv: false }); }
     catch (e) { msg.warn('Das Bauteil konnte nicht dupliziert werden:\n' + e); return; }
     await this.afterChange(`${p.symbol} dupliziert als ${v.name.trim()}`, v.lib + ':' + v.name.trim());
@@ -1035,8 +1064,17 @@ const LibDesk = {
     if (!await this.usageWarn([p], 'Umbenennen')) return;
     const name = v.name.trim();
     try {
-      await invoke('rename_symbol', { lib: App.lib, library: p.library, old: p.symbol, new: name });
-      if (v.val) await invoke('set_symbol_props', { lib: App.lib, items: [[p.library, name]], props: [['Value', name]] });
+      await ActionHistory.batch(`${p.symbol} umbenannt in ${name}`, async () => {
+        await invoke('rename_symbol', { lib: App.lib, library: p.library, old: p.symbol, new: name });
+        if (v.val) {
+          // Wert gehört zum umbenannten Symbol: für Zurück den alten Wert merken
+          const oldVal = prop(p, 'Value');
+          await ActionHistory.silent(() => invoke('set_symbol_props', { lib: App.lib, items: [[p.library, name]], props: [['Value', name]] }));
+          ActionHistory.push({ label: 'Wert', data: true,
+            undo: () => invoke('set_symbol_props', { lib: App.lib, items: [[p.library, name]], props: [['Value', oldVal]] }),
+            redo: () => invoke('set_symbol_props', { lib: App.lib, items: [[p.library, name]], props: [['Value', name]] }) });
+        }
+      });
     } catch (e) { msg.warn('Das Bauteil konnte nicht umbenannt werden:\n' + e); return; }
     if (!prop(p, 'LCSC')) await StockMeta.rekey(partKey(p), p.library + ':' + name);
     await this.afterChange(`${p.symbol} umbenannt in ${name}`, p.library + ':' + name);
@@ -1411,9 +1449,14 @@ const LibDesk = {
         e.preventDefault();
         const l = [...this.status.sel].map(k => this.find(k)).filter(Boolean);
         const r = this.status.results[partKey(p)];
+        const hasRes = q => { const x = this.status.results[partKey(q)]; return !!x && !q._np && (!!x.status || Object.values(x.alt || {}).some(y => y && y.status)); };
+        // mehrere markiert: die Ergebnisse aller markierten Bauteile übernehmen, nicht nur das angeklickte
+        const withRes = l.filter(hasRes);
         contextMenu(e.clientX, e.clientY, [
           { label: l.length > 1 ? `${l.length} Bauteile abfragen` : 'Jetzt abfragen', icon: 'refresh', bold: true, action: () => this.queryStatus(l) },
-          { label: r && r.status ? `Ergebnis übernehmen (${lcLabel(r.status)})` : 'Ergebnis übernehmen', icon: 'check', disabled: !(r && (r.status || Object.values(r.alt || {}).some(x => x && x.status))), action: () => this.applyQueried(p, r) },
+          l.length > 1
+            ? { label: `Ergebnisse übernehmen (${withRes.length} von ${l.length} Bauteilen)`, icon: 'check', disabled: !withRes.length, action: () => this.applyAll(withRes) }
+            : { label: r && r.status ? `Ergebnis übernehmen (${lcLabel(r.status)})` : 'Ergebnis übernehmen', icon: 'check', disabled: !hasRes(p), action: () => this.applyQueried(p, r) },
           '-', { header: 'Von Hand setzen' },
           ...LC_ORDER.map(s => ({ label: LIFECYCLE[s].label, icon: LIFECYCLE[s].ic, action: () => this.setStatus(l, s) })),
           { label: 'Zurück auf automatisch', icon: 'auto', action: () => this.setStatus(l, '') },
@@ -1524,10 +1567,12 @@ const LibDesk = {
     await this.afterChange(`${p.symbol}: Status ${lcLabel(r.status || lcMain(p))}${r.from ? ' (' + r.from + ')' : ''}`, App.page === 'libparts' ? partKey(p) : null);
   },
 
-  async applyAll() {
-    const list = this.diffList();
+  // abweichende Abfrageergebnisse übernehmen: alle (Knopf) oder die markierten Bauteile (Rechtsklick)
+  async applyAll(only) {
+    const list = only ? only.filter(p => !p._np && this.status.results[partKey(p)]) : this.diffList();
     if (!list.length) return;
     const user = list.filter(p => lcUser(p) && this.status.results[partKey(p)].status && this.status.results[partKey(p)].status !== lcMain(p));
+    if (only && list.length === 1) { await this.applyQueried(list[0], this.status.results[partKey(list[0])]); return; }
     let skipUser = false;
     if (user.length) {
       const r = await dialog({ kind: 'question', title: 'Ergebnisse übernehmen', text: `${list.length} Bauteile bekommen den abgefragten Status.\n\n${user.length} davon haben einen von Hand gesetzten Status (${user.slice(0, 4).map(p => p.symbol).join(', ')}${user.length > 4 ? ' …' : ''}). Diese auch überschreiben?`,
@@ -1537,12 +1582,14 @@ const LibDesk = {
     }
     let n = 0;
     try {
-      for (const p of list) {
-        const props = this.resultProps(p, this.status.results[partKey(p)], !skipUser);
-        if (!props.length) continue;
-        await invoke('set_symbol_props', { lib: App.lib, items: [[p.library, p.symbol]], props });
-        n++;
-      }
+      await ActionHistory.batch(`Abfrageergebnisse übernommen (${list.length} Bauteile)`, async () => {
+        for (const p of list) {
+          const props = this.resultProps(p, this.status.results[partKey(p)], !skipUser);
+          if (!props.length) continue;
+          await invoke('set_symbol_props', { lib: App.lib, items: [[p.library, p.symbol]], props });
+          n++;
+        }
+      });
     } catch (e) { msg.warn('Der Status konnte nicht gespeichert werden:\n' + e); }
     await this.afterChange(`Status bei ${n} Bauteilen übernommen`);
   },
@@ -1576,7 +1623,9 @@ const LibDesk = {
         groups.get(k).items.push([p.library, p.symbol]);
         n++;
       }
-      for (const g of groups.values()) await invoke('set_symbol_props', { lib: App.lib, items: g.items, props: g.props });
+      await ActionHistory.batch(`Bauteilstatus von ${list.length === 1 ? list[0].symbol : list.length + ' Bauteilen'}`, async () => {
+        for (const g of groups.values()) await invoke('set_symbol_props', { lib: App.lib, items: g.items, props: g.props });
+      });
     } catch (e) { msg.warn('Der Status konnte nicht gespeichert werden:\n' + e); return; }
     await this.afterChange(`${list.length === 1 ? list[0].symbol : list.length + ' Bauteile'}: Status ${st ? LIFECYCLE[st].label : 'automatisch (letzter bekannter Status)'}`, list.length === 1 && App.page === 'libparts' ? partKey(list[0]) : null);
   },

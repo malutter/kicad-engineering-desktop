@@ -42,6 +42,23 @@ function Get-KedStatusText([string]$st) {
     }
 }
 
+# wirksamer Status eines Symbolblocks: von Hand gesetzt ("Lifecycle Source" beginnt mit "Benutzer") gilt immer,
+# sonst der beste Status aus Hauptquelle ("Lifecycle") und weiteren Quellen ("Lifecycle 2" / "Lifecycle 3")
+function Get-KedEffectiveStatus([string]$Blk) {
+    $st = ConvertTo-KedLifecycle ([regex]::Match($Blk, '\(property "Lifecycle" "([^"]*)"').Groups[1].Value)
+    $src = [regex]::Match($Blk, '\(property "Lifecycle Source" "([^"]*)"').Groups[1].Value
+    if ($src.StartsWith("Benutzer")) { return [pscustomobject]@{ Status = $st; Quelle = $src } }
+    foreach ($n in 2, 3) {
+        if (-not ([regex]::IsMatch($Blk, '\(property "(Manufacturer|MPN|LCSC|Mouser) ' + $n + '" "[^"]+"'))) { continue }
+        $a = ConvertTo-KedLifecycle ([regex]::Match($Blk, '\(property "Lifecycle ' + $n + '" "([^"]*)"').Groups[1].Value)
+        if ($a -and (-not $st -or $script:KedStatusRank[$a] -lt $script:KedStatusRank[$st])) {
+            $st = $a
+            $src = "$n. Quelle"
+        }
+    }
+    return [pscustomobject]@{ Status = $st; Quelle = $src }
+}
+
 # "Bibliothek:Symbol" -> Status aus symbols\*.kicad_sym
 function Get-LibStatusMap([string]$LibraryRoot) {
     $map = @{}
@@ -51,17 +68,14 @@ function Get-LibStatusMap([string]$LibraryRoot) {
     if (-not (Test-Path -LiteralPath $symDir)) { return $map }
     foreach ($f in Get-ChildItem -LiteralPath $symDir -Filter "*.kicad_sym") {
         $txt = [IO.File]::ReadAllText($f.FullName, [Text.Encoding]::UTF8)
-        if (-not $txt.Contains('(property "Lifecycle"') -and -not $txt.Contains('(property "Part Status"')) { continue }
+        if (-not $txt.Contains('(property "Lifecycle')) { continue }
         $heads = [regex]::Matches($txt, '(?m)^\t\(symbol "([^"]+)"')
         for ($k = 0; $k -lt $heads.Count; $k++) {
             $end = if ($k + 1 -lt $heads.Count) { $heads[$k + 1].Index } else { $txt.Length }
             $blk = $txt.Substring($heads[$k].Index, $end - $heads[$k].Index)
-            # "Part Status" = wirksamer Status (auch von einer besseren 2./3. Quelle), sonst "Lifecycle"
-            $m = [regex]::Match($blk, '\(property "Part Status" "([^"]*)"')
-            if (-not $m.Success -or -not (ConvertTo-KedLifecycle $m.Groups[1].Value)) { $m = [regex]::Match($blk, '\(property "Lifecycle" "([^"]*)"') }
-            if (-not $m.Success) { continue }
-            $src = [regex]::Match($blk, '\(property "Lifecycle Source" "([^"]*)"').Groups[1].Value
-            $map[$f.BaseName + ":" + $heads[$k].Groups[1].Value] = [pscustomobject]@{ Status = (ConvertTo-KedLifecycle $m.Groups[1].Value); Quelle = $src }
+            $e = Get-KedEffectiveStatus $blk
+            if (-not $e.Status) { continue }
+            $map[$f.BaseName + ":" + $heads[$k].Groups[1].Value] = $e
         }
     }
     return $map
@@ -92,9 +106,8 @@ function Get-PartStatusIssues([string]$LibraryRoot, [string]$Schematic) {
             $st = ""; $src = ""
             if ($lib.ContainsKey($libId)) { $st = $lib[$libId].Status; $src = $lib[$libId].Quelle }
             else {
-                $pm = [regex]::Match($b, '\(property "Part Status" "([^"]*)"')
-                if (-not $pm.Success -or -not (ConvertTo-KedLifecycle $pm.Groups[1].Value)) { $pm = [regex]::Match($b, '\(property "Lifecycle" "([^"]*)"') }
-                if ($pm.Success) { $st = ConvertTo-KedLifecycle $pm.Groups[1].Value; $src = "Schaltplan" }
+                $e = Get-KedEffectiveStatus $b
+                if ($e.Status) { $st = $e.Status; $src = "Schaltplan" }
             }
             if (-not $st -or $st -eq "Mass Production") { continue }
             foreach ($r in $refs) {

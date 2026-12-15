@@ -33,7 +33,11 @@ const App = {
     applyIcons();
     $$('#nav .nav-item').forEach(b => b.onclick = () => this.go(b.dataset.page));
     $('#modeSwitch').onclick = () => this.setMode(this.mode === 'lib' ? 'eng' : 'lib');
-    this.applyMode((await Settings.get('AppMode').catch(() => null)) === 'lib' ? 'lib' : 'eng');
+    // das Programm startet immer im Engineering Desktop
+    this.applyMode('eng');
+    $('#brandLogo').innerHTML = brandMark();
+    Grain.init();
+    ActionHistory.init();
     $$('#themeSwitch button').forEach(b => b.onclick = () => this.setTheme(b.dataset.themeMode));
     $('#btnRefresh').onclick = () => this.refreshCurrent();
     document.addEventListener('keydown', e => {
@@ -117,14 +121,18 @@ const App = {
     $('#libPath').textContent = this.lib ? 'Bibliothek: ' + this.lib : 'kein Bibliotheksordner gewählt';
   },
 
+  // liefert ein Promise, das erfüllt ist, wenn die Seite sichtbar und eingelesen ist
   go(page) {
     // ungespeicherte Änderungen im Bauteil-Editor des Library Desktop
     if (this.page === 'libparts' && page !== 'libparts' && LibDesk.dirty) {
-      LibDesk.confirmLeave().then(ok => { if (ok) this.go(page); });
-      return;
+      return LibDesk.confirmLeave().then(ok => { if (ok) return this.go(page); });
     }
-    // Seite gehört zum anderen Programmbereich: dorthin wechseln
-    if (!MODE_PAGES[this.mode].includes(page)) this.applyMode(LIB_PAGES.includes(page) ? 'lib' : 'eng');
+    // Seite gehört zum anderen Programmbereich: mit Überblendung dorthin wechseln
+    if (!MODE_PAGES[this.mode].includes(page)) {
+      if (this.ready) return this.setMode(LIB_PAGES.includes(page) ? 'lib' : 'eng', page);
+      this.applyMode(LIB_PAGES.includes(page) ? 'lib' : 'eng');
+    }
+    if (this.ready) ActionHistory.nav(this.page, page);
     this.page = page;
     $$('#nav .nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === page));
     $$('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + page));
@@ -133,12 +141,18 @@ const App = {
     closeMenus();
     if (page === 'tools') Tools.syncProject();
     // beim Öffnen eines Reiters dessen Daten neu einlesen
-    if (this.ready) this.refreshOnShow(page).catch(e => console.warn(e));
-    else if (page === 'settings') SettingsPage.build().catch(e => msg.warn(String(e)));
+    if (this.ready) return this.refreshOnShow(page).catch(e => console.warn(e));
+    if (page === 'settings') return SettingsPage.build().catch(e => msg.warn(String(e)));
+    return Promise.resolve();
   },
 
   async refreshOnShow(page) {
-    if (!this.lib || this._refreshing === page) return;
+    if (!this.lib) return;
+    if (this._refreshing === page) return this._refreshP;
+    const p = this._refreshP = this.refreshPage(page);
+    return p;
+  },
+  async refreshPage(page) {
     this._refreshing = page;
     try {
       if (page === 'overview') { await this.refreshOverview(); await Projects.reload(); }
@@ -164,7 +178,6 @@ const App = {
     document.documentElement.dataset.mode = this.mode;
     $$('#nav .nav-eng').forEach(b => { b.hidden = lib; });
     $$('#nav .nav-lib').forEach(b => { b.hidden = !lib; });
-    $('#brandLogo').innerHTML = icon(lib ? 'library' : 'chip');
     $('#brandSub').textContent = MODE_NAMES[this.mode];
     const other = lib ? 'eng' : 'lib';
     $('#msLogo').className = 'ms-logo ms-' + other;
@@ -172,40 +185,58 @@ const App = {
     $('#msName').textContent = MODE_NAMES[other];
     $('#modeSwitch').title = `Wechseln zu KiCad ${MODE_NAMES[other]} (Strg+Umschalt+L)`;
     document.title = 'KiCad ' + MODE_NAMES[this.mode];
-    Settings.set('AppMode', this.mode);
   },
   async setMode(mode, page) {
+    // läuft gerade eine Überblendung, wird der Wechsel danach ausgeführt (nicht ohne Animation)
+    if (this._fading) { this._pendingMode = [mode, page]; return this._fading; }
     if (this.mode === 'lib' && mode !== 'lib' && !await LibDesk.confirmLeave()) return;
     LibDesk.dirty = false;
     const target = mode === 'lib' ? 'lib' : 'eng';
     const swap = () => {
       this.applyMode(target);
       // gemeinsame Seiten (Dokumentation, Einstellungen) bleiben offen
-      this.go(page || (['docs', 'settings'].includes(this.page) ? this.page : MODE_PAGES[this.mode][0]));
+      return this.go(page || (['docs', 'settings'].includes(this.page) ? this.page : MODE_PAGES[this.mode][0]));
     };
-    if (target === this.mode) { swap(); return; }
+    if (target === this.mode) { await swap(); return; }
     await this.modeFade(target, swap);
+    const next = this._pendingMode;
+    this._pendingMode = null;
+    if (next) await this.setMode(next[0], next[1]);
   },
   // Überblendung beim Wechsel zwischen Engineering und Library Desktop: ein Schleier in der Farbe des
-  // Zielbereichs blendet ein, darunter wird umgeschaltet, dann blendet er mit dem Logo wieder aus
-  async modeFade(target, swap) {
+  // Zielbereichs blendet ein, darunter wird umgeschaltet und die Seite fertig aufgebaut, dann blendet er wieder aus.
+  // Der Schleier wird erst gezeigt, wenn er sicher gezeichnet ist (zwei Frames), und die Seite wird erst
+  // aufgebaut, wenn er ganz deckt – so ist die Animation bei jedem Wechsel zu sehen, auch wenn das Einlesen dauert.
+  modeFade(target, swap) {
     const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduce || this._fading) { swap(); return; }
-    this._fading = true;
-    const veil = document.createElement('div');
-    veil.className = 'mode-veil mv-' + target;
-    veil.innerHTML = `<div class="mv-logo">${icon(target === 'lib' ? 'library' : 'chip')}</div><div class="mv-name">${esc(MODE_NAMES[target])}</div>`;
-    document.body.appendChild(veil);
-    const wait = ms => new Promise(r => setTimeout(r, ms));
-    try {
-      await veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: 'ease-out', fill: 'forwards' }).finished.catch(() => {});
-      swap();
-      await wait(140);
-      await veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 380, easing: 'ease-in-out', fill: 'forwards' }).finished.catch(() => {});
-    } finally {
-      veil.remove();
-      this._fading = false;
-    }
+    if (reduce) return Promise.resolve(swap());
+    const run = async () => {
+      const veil = document.createElement('div');
+      veil.className = 'mode-veil mv-' + target;
+      veil.innerHTML = `<div class="mv-grain"></div><div class="mv-logo">${icon(target === 'lib' ? 'library' : 'chip')}</div><div class="mv-name">${esc(MODE_NAMES[target])}</div>`;
+      document.body.appendChild(veil);
+      const wait = ms => new Promise(r => setTimeout(r, ms));
+      const frame = () => new Promise(r => requestAnimationFrame(() => r()));
+      const anim = (from, to, ms, easing) => {
+        const a = veil.animate([{ opacity: from }, { opacity: to }], { duration: ms, easing, fill: 'forwards' });
+        // Sicherheitsnetz: endet die Animation nicht (z. B. Fenster verdeckt), nach der Dauer weitermachen
+        return Promise.race([a.finished.catch(() => {}), wait(ms + 250)]);
+      };
+      try {
+        await frame(); await frame();
+        await anim(0, 1, 260, 'cubic-bezier(.4, 0, .2, 1)');
+        veil.style.opacity = '1';
+        // Seite des Zielbereichs aufbauen, solange der Schleier deckt (höchstens 1,5 s warten)
+        await Promise.race([Promise.resolve(swap()).catch(e => console.warn(e)), wait(1500)]);
+        await frame(); await frame();
+        await wait(120);
+        await anim(1, 0, 420, 'cubic-bezier(.4, 0, .2, 1)');
+      } finally {
+        veil.remove();
+      }
+    };
+    const p = this._fading = run().finally(() => { this._fading = null; });
+    return p;
   },
 
   // ------------------------------------------------------------ Darstellung
@@ -354,7 +385,8 @@ const App = {
         <table class="grid" id="rpTable"><colgroup><col><col><col><col></colgroup>
         <thead><tr><th>Datei</th><th>Art</th><th>Datum</th><th style="text-align:right">Größe</th></tr></thead><tbody id="rpBody"></tbody></table>
       </div></div>`));
-    this.reportSel = null;
+    this.reportSel = null;          // zuletzt angeklickter Bericht (Anker für Umschalt-Klick)
+    this.reportSet = new Set();     // markierte Berichte (Strg-/Umschalt-Klick, Strg+A)
     // Spaltenbreiten per Ziehen, gespeichert
     Settings.get('TauriReportCols3').then(v => {
       let w = [340, 160, 150, 90];
@@ -363,7 +395,9 @@ const App = {
     });
     $('#rpOpen').onclick = () => this.openReport();
     $('#rpExplorer').onclick = () => {
-      if (this.reportSel) showInExplorer(this.reportSel);
+      const sel = this.selectedReports();
+      if (sel.length) showInExplorer(sel[0].path);
+      else if (this.reportSel) showInExplorer(this.reportSel);
       else if (this.reports && this.reports.length) showInExplorer(this.reports[0].path);
       else if (this.logDir) showInExplorer(this.logDir);
     };
@@ -373,9 +407,11 @@ const App = {
     };
     $('#rpWrap').addEventListener('keydown', e => {
       if (e.key === 'Enter') this.openReport();
-      if (e.key === 'Delete' && this.reportSel) {
-        const r = (this.reports || []).find(x => P.same(x.path, this.reportSel));
-        if (r) this.deleteReport(r, r.name.toLowerCase() === 'last_query.txt');
+      if (e.key === 'Delete') { const sel = this.selectedReports(); if (sel.length) this.deleteReports(sel); }
+      if (e.ctrlKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        this.reportSet = new Set((this.reports || []).map(r => r.path));
+        this.markReports();
       }
     });
   },
@@ -410,25 +446,66 @@ const App = {
     };
     $('#rpBody').innerHTML = this.reports.map((r, i) => {
       const [ic, k] = kind(r.name);
-      return `<tr class="item${P.same(r.path, this.reportSel) ? ' sel' : ''}" data-i="${i}"><td><div class="fname">${icon(ic)}<span>${esc(r.name)}</span></div></td>
+      return `<tr class="item" data-i="${i}"><td><div class="fname">${icon(ic)}<span>${esc(r.name)}</span></div></td>
         <td>${esc(k)}</td><td>${esc(fmtDate(r.mtime))}</td><td class="num">${nf0.format(Math.max(1, Math.round(r.size / 1024)))} KB</td></tr>`;
     }).join('') || '<tr><td colspan="4" class="empty" style="max-width:none">Noch keine Berichte</td></tr>';
+    // nicht mehr vorhandene Berichte aus der Markierung nehmen
+    const have = new Set(this.reports.map(r => r.path));
+    this.reportSet = new Set([...this.reportSet].filter(p => have.has(p)));
+    if (this.reportSel && !have.has(this.reportSel)) this.reportSel = null;
+    this.markReports();
     $$('#rpBody tr.item').forEach(tr => {
-      const r = this.reports[+tr.dataset.i];
-      tr.onmousedown = () => { this.reportSel = r.path; $$('#rpBody tr').forEach(x => x.classList.remove('sel')); tr.classList.add('sel'); };
+      const i = +tr.dataset.i, r = this.reports[i];
+      tr.onmousedown = e => {
+        if (e.button === 2 && this.reportSet.has(r.path)) return;   // Rechtsklick in die Markierung: Markierung bleibt
+        if (e.button > 2) return;
+        if (e.shiftKey && this.reportSel) {
+          const a = this.reports.findIndex(x => P.same(x.path, this.reportSel));
+          const [lo, hi] = a < 0 ? [i, i] : [Math.min(a, i), Math.max(a, i)];
+          if (!e.ctrlKey) this.reportSet.clear();
+          this.reports.slice(lo, hi + 1).forEach(x => this.reportSet.add(x.path));
+        } else if (e.ctrlKey) {
+          if (this.reportSet.has(r.path)) this.reportSet.delete(r.path); else this.reportSet.add(r.path);
+          this.reportSel = r.path;
+        } else {
+          this.reportSet = new Set([r.path]);
+          this.reportSel = r.path;
+        }
+        this.markReports();
+      };
       tr.ondblclick = () => openPath(r.path);
       tr.oncontextmenu = e => {
         e.preventDefault();
-        tr.onmousedown();
+        if (!this.reportSet.has(r.path)) { this.reportSet = new Set([r.path]); this.reportSel = r.path; this.markReports(); }
         this.reportMenu(r, e.clientX, e.clientY);
       };
     });
   },
 
+  // Markierung der Berichtsliste anzeigen
+  markReports() {
+    $$('#rpBody tr.item').forEach(tr => {
+      const r = (this.reports || [])[+tr.dataset.i];
+      tr.classList.toggle('sel', !!r && this.reportSet.has(r.path));
+    });
+  },
+  selectedReports() { return (this.reports || []).filter(r => this.reportSet.has(r.path)); },
+
   // Rechtsklickmenü einer Berichtsdatei
   reportMenu(r, x, y) {
     const x2 = P.ext(r.name);
-    const isState = r.name.toLowerCase() === 'last_query.txt';
+    const sel = this.selectedReports();
+    if (sel.length > 1) {
+      contextMenu(x, y, [
+        { header: `${sel.length} Berichte markiert` },
+        { label: `${sel.length} Berichte löschen (Papierkorb)`, icon: 'trash', key: 'Entf', danger: true, action: () => this.deleteReports(sel) },
+        '-',
+        { label: 'Pfade kopieren', icon: 'clipboard', action: async () => { if (await copyText(sel.map(q => q.path).join('\r\n'))) toast(`${sel.length} Pfade kopiert`); } },
+        '-',
+        { label: 'Aktualisieren', icon: 'refresh', key: 'F5', action: async () => { await this.fillReports(); status('Berichte aktualisiert'); } },
+      ]);
+      return;
+    }
     contextMenu(x, y, [
       { label: x2 === '.html' ? 'Im Browser öffnen' : 'Öffnen', icon: x2 === '.html' ? 'chart' : 'external', bold: true, key: 'Eingabe', action: () => openPath(r.path) },
       { label: 'Im Explorer zeigen', icon: 'folder', action: () => showInExplorer(r.path) },
@@ -436,27 +513,30 @@ const App = {
       { label: 'Pfad kopieren', icon: 'clipboard', action: async () => { if (await copyText(r.path)) toast('Pfad kopiert'); } },
       { label: 'Dateiname kopieren', icon: 'clipboard', action: async () => { if (await copyText(r.name)) toast('Dateiname kopiert'); } },
       '-',
-      { label: 'Löschen (Papierkorb)', icon: 'trash', key: 'Entf', danger: true, action: () => this.deleteReport(r, isState) },
+      { label: 'Löschen (Papierkorb)', icon: 'trash', key: 'Entf', danger: true, action: () => this.deleteReports([r]) },
       '-',
       { label: 'Aktualisieren', icon: 'refresh', key: 'F5', action: async () => { await this.fillReports(); status('Berichte aktualisiert'); } },
     ]);
   },
 
-  async deleteReport(r, isState) {
-    const text = isState
-      ? '„' + r.name + '“ merkt sich, wann die Preise zuletzt abgefragt wurden und mit welcher Preisstaffel. Ohne diese Datei zeigt das Programm den Stand nur noch aus den Lagerfeldern an.\n\nTrotzdem in den Papierkorb verschieben?'
-      : '„' + r.name + '“ in den Papierkorb verschieben?';
-    if (!await msg.ask(text, { kind: isState ? 'warning' : 'question', defaultNo: isState, yes: 'In den Papierkorb' })) return;
-    const errors = await invoke('delete_paths', { paths: [r.path] });
-    if (errors.length) { msg.warn('Löschen nicht möglich:\n' + errors.join('\n')); return; }
-    if (P.same(this.reportSel, r.path)) this.reportSel = null;
+  // markierte Berichte in den Papierkorb (mit Rückfrage)
+  async deleteReports(list) {
+    if (!list.length) return;
+    const text = list.length === 1 ? '„' + list[0].name + '“ in den Papierkorb verschieben?' : `${list.length} Berichte in den Papierkorb verschieben?`;
+    if (!await msg.ask(text, { kind: 'question', yes: 'In den Papierkorb' })) return;
+    const errors = await invoke('delete_paths', { paths: list.map(r => r.path) });
+    if (errors.length) msg.warn('Löschen nicht möglich:\n' + errors.join('\n'));
+    list.forEach(r => this.reportSet.delete(r.path));
+    if (list.some(r => P.same(this.reportSel, r.path))) this.reportSel = null;
+    Hist.data = null;
     await this.fillReports();
-    if (isState) await this.refreshOverview();
-    status('Gelöscht: ' + r.name);
+    status(list.length === 1 ? 'Gelöscht: ' + list[0].name : `${list.length - errors.length} Berichte gelöscht`);
   },
 
   openReport() {
-    if (this.reportSel) openPath(this.reportSel);
+    const sel = this.selectedReports();
+    if (sel.length) openPath(sel[0].path);
+    else if (this.reportSel) openPath(this.reportSel);
     else if (this.reports && this.reports.length) openPath(this.reports[0].path);
   },
 
@@ -520,6 +600,27 @@ const App = {
       const f = ok(e.payload && e.payload.paths);
       if (f) Tools.takeBom(f);
     });
+  },
+};
+
+// Feines Rauschen gegen sichtbare Farbstufen (Banding) in den weichen Verläufen: Hintergrundlicht der Seitenleiste,
+// Logo und Überblendung. Graue Pixel um 50 % mit dem Mischmodus „overlay“ verändern helle und dunkle Flächen nur um
+// etwa eine Farbstufe – genug, um die Stufenkanten aufzulösen, ohne dass das Rauschen sichtbar wird.
+const Grain = {
+  init() {
+    try {
+      const n = 128, c = document.createElement('canvas');
+      c.width = c.height = n;
+      const g = c.getContext('2d'), img = g.createImageData(n, n);
+      for (let i = 0; i < n * n; i++) {
+        // dreieckförmig verteiltes Rauschen (Summe zweier Zufallszahlen) ist gleichmäßiger als gleichverteiltes
+        const v = 128 + Math.round((Math.random() + Math.random() - 1) * 11);
+        img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v;
+        img.data[i * 4 + 3] = 255;
+      }
+      g.putImageData(img, 0, 0);
+      document.documentElement.style.setProperty('--grain', `url(${c.toDataURL('image/png')})`);
+    } catch (e) { console.warn(e); }
   },
 };
 

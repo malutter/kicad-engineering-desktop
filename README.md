@@ -44,10 +44,14 @@ kicad-engineering-desktop/
 Double-click the .exe or the Start menu shortcut. Only one instance runs at a time; starting it again brings the
 existing window to the front. If an earlier instance got stuck while closing (still listed in the Task Manager but
 without a window), a new start ends it after a few seconds and opens the program normally. When the window is closed,
-the process ends within a few seconds at the latest, even if something hangs while shutting down.
+the process ends within a few seconds at the latest, even if something hangs while shutting down. The program always
+starts in the **Engineering Desktop**.
 
-**Program icon:** the program file, its shortcuts and the setup use a neutral grey icon; inside the program the logo
-keeps its colors (blue for the Engineering Desktop, red for the Library Desktop). The minimum window width is 1000
+**Program logo:** a minimal "K" drawn as two circuit traces with round pads on a rounded square whose color fades
+diagonally from the blue of the Engineering Desktop (top left) to the red of the Library Desktop (bottom right), so
+both areas are visible in one logo. It is used for the program file, its shortcuts, the setup and at the top of the
+sidebar; there the visible part of the gradient slowly moves towards blue or red depending on the current area. The
+switch button and the overlay when changing areas keep the area's own symbol (blue chip / red library). The minimum window width is 1000
 pixels, so the project explorer on the *Overview* page always has room for the folder name. Requirements: Windows 10/11 with PowerShell 5 and WebView2 (both standard); KiCad is
 needed for BOM, Gerber and setup (`kicad-cli` is found automatically).
 
@@ -68,12 +72,37 @@ button *Switch to Library Desktop* (Ctrl+Shift+L; in the Library Desktop *Switch
 (Settings → Personalization → Colors) and changes immediately with it. Switching between Engineering Desktop and
 Library Desktop fades smoothly through a short overlay with the logo of the target area.
 
+Switching areas always shows the overlay: it first fades in completely, the target area is built underneath it, and only
+then does it fade out again, so the animation is visible even when loading takes a moment (also when switching via the
+quick search, *Back* / *Forward* or a link into the other area, and when the switch is pressed again during a fade).
+
 **Calm motion:** two soft color glows drift slowly behind the sidebar, the logo "breathes" gently and pages fade in
 when opened. The motion is deliberately slow and subtle; with Windows' *Show animations* turned off
-(reduced motion) everything stays still.
+(reduced motion) everything stays still. To avoid visible color steps (banding) in these very soft gradients – also on
+10-bit monitors, since the window itself is drawn with 8 bits per color – the glows and the overlay use many color
+stops interpolated in the OKLab color space instead of a blur filter, and a very fine, invisible grain (dithering,
+about one brightness step) lies over the sidebar, the logo and the overlay.
 
-**Header:** *Search* (quick search, Ctrl+F everywhere in the program: parts, projects,
-tools, reports, pages), *Refresh* (F5) and, at the far right, the **DE / EN** language switch.
+**Header:** **Back / Forward** arrows (see [Back and forward](#back-and-forward)), *Search* (quick search, Ctrl+F
+everywhere in the program: parts, projects, tools, reports, pages), *Refresh* (F5) and, at the far right, the
+**DE / EN** language switch.
+
+### Back and forward
+
+The two arrows left of *Search* undo the last action or redo an undone one – like *Back* and *Forward* in a browser.
+The side buttons of the mouse (*Back* / *Forward*, usually the 4th and 5th button, called XButton1 / XButton2 in
+Windows), Alt+Left / Alt+Right and, outside input fields, Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) do the same. The tooltip of
+each arrow says which action it would undo or redo. Recorded are:
+
+- changing the page (e.g. from *Library* to *Settings*) and switching between Engineering and Library Desktop
+- changes to parts in the Library Desktop: saving in the part editor, setting or applying a part status (single or
+  several parts at once), setting a field for several parts, renaming, deleting (undo restores the parts and takes them
+  out of the recycle bin) and restoring from the recycle bin
+- own stock: receipts, withdrawals, stocktaking, *Not tracked anymore* (undo books the previous quantity back with the
+  note "zurückgenommen") and storage location / reorder level
+
+A new action after *Back* discards the *Forward* steps, as in a browser. The history lasts until the program is
+closed. Files deleted to the Windows Recycle Bin (reports, project files) and runs of the tools are not undone.
 
 **Language:** English is the default; the choice is saved (`Language` in `settings.txt`) and applies immediately,
 including open dialogs and the Windows file dialogs. The script output in the log, the HTML reports and
@@ -86,10 +115,10 @@ translation.
 |---|---|
 | Overview | Key figures (parts, low stock – below the critical stock level at all distributors and in own stock –, last price report); **General**: library folder (green when KiCad's `KICAD_LIBRARY` points to it, otherwise a hint to run *Set up KiCad*), project folder, number of parts, stock, prices; buttons *Start KiCad*, *Open library folder*, *Open project folder*. **Projects**: folder tree and file list with a toolbar of equally sized square symbol buttons (the tooltip says what each one does): New project, New revision, Open project/schematic/layout (if the layout is missing it is created with layer count, thickness, surface finish, solder mask and outline), Show in Explorer, Check, Manufacturing package, Board image (3D view, always labelled *Top* / *Bottom*), *Clean up project* (same as in the right-click menu); toolbar for up one level, refresh, new folder, rename (F2), duplicate (Ctrl+D), delete (Recycle Bin, Del), copy path (Ctrl+Shift+C), back up as ZIP. Right-click in the tree or file list → *Collapse all folders* closes all folders down to the project level, so the tree shows the list of project folders. The program warns before renaming or deleting KiCad files, project and revision folders. Right-click on a project: Export BOM, Gerber files, pick & place, manufacturing package, check project, *Clean up project …* (see [Clean up project](#clean-up-project)) and more. The file list always keeps at least 500 pixels, so the folder name at the right of its toolbar stays readable; only very long names are shortened with "…" (full path as tooltip). |
 | Tools | tools on the left, options and the colored log on the right; running tools can be cancelled, and a dialog reports the result at the end. See [Tools](#tools) |
-| Parts | toolbar with equally sized symbol buttons (datasheet, LCSC page, Mouser page, expand/collapse all, categories on/off, columns, details); hovering a button for a moment shows a tooltip next to the mouse pointer that says what it does. All parts of all libraries with status, value, manufacturer, MPN, LCSC and Mouser price and stock, own stock, package, description; search across all fields, sort by column header, show/hide, resize and reorder columns (drag a column header to the left or right; *Reset column order* in the column menu), *Categories on/off* (grouped by library or flat list); stock below the threshold is red. Parts with a 2nd or 3rd source (see [Additional sources](#additional-sources-2nd--3rd-source)) carry a small *+1* / *+2* badge and can be expanded with the arrow in front of the symbol name (or the Right/Left arrow keys); the sub-rows show manufacturer, MPN, LCSC number, LCSC and Mouser price and stock of that source in the same columns. Detail pane (Space): symbol and footprint preview (the height of each preview can be changed by dragging the grip below it, double-click = default; the height is remembered), data incl. additional sources, *Additional sources* (read-only here; parts are changed only in the Library Desktop), stock history from the price reports as a chart per distributor with axes (x = date of the price report, y = stock in pieces) – hovering any point shows a single tooltip with its date, stock and the change since the previous report, a click pins the value –, *Where used* in the projects, alternatives at LCSC/Mouser. Right-click: datasheet, details, alternatives, LCSC/Mouser page (also of the additional sources), copy numbers and more. If the status comes from a 2nd or 3rd source, the detail pane shows *Status applies to* with that source's part. Fiducials, test points and programming ports are not listed (see [Fiducials, test points and programming ports](#fiducials-test-points-and-programming-ports)). |
-| Reports | only the price reports from `%APPDATA%\KiCadEngineeringDesktop\log` (log files are not listed) and an info line with the changes since the previous price report (number of parts more expensive, cheaper, stock changed significantly) and, in small print, the dates of the two compared reports |
+| Parts | toolbar with equally sized symbol buttons (datasheet, LCSC page, Mouser page, expand/collapse all, categories on/off, columns, details); hovering a button for a moment shows a tooltip next to the mouse pointer that says what it does. All parts of all libraries with status, value, manufacturer, MPN, LCSC and Mouser price and stock, own stock, package, description; search across all fields, sort by column header, show/hide, resize and reorder columns (drag a column header to the left or right; *Reset column order* in the column menu), *Categories on/off* (grouped by library or flat list); stock below the threshold is red. Parts with a 2nd or 3rd source (see [Additional sources](#additional-sources-2nd--3rd-source)) carry a small *+1* / *+2* badge and can be expanded with the arrow in front of the symbol name (or the Right/Left arrow keys); the sub-rows show manufacturer, MPN, LCSC number, LCSC and Mouser price and stock of that source in the same columns. Detail pane (Space): symbol and footprint preview (the height of each preview can be changed by dragging the grip below it, double-click = default; the height is remembered); *Data* (status, value, package, footprint, description); **Sources** – one card per approved part (main source *H*, 2nd and 3rd source; read-only here, parts are changed only in the Library Desktop) with manufacturer and MPN, the status of that source and, for LCSC and Mouser, order number, price and stock (the cheapest price is green, stock below the critical level red); **Stock** – the **total stock at the distributors** (LCSC + Mouser of the main source and all additional sources added up; hovering it shows the breakdown), a table with LCSC, Mouser and the sum per part, and the own stock; **Stock history** of this total from the price reports as a chart with axes (x = date of the price report, y = stock in pieces) – hovering any point shows a single tooltip with its date, total, the change since the previous report and the breakdown by part and distributor, a click pins the value (reports created before version 0.2.3 do not contain the stock of the additional sources, so for those only the main source is counted) –; *Where used* in the projects, alternatives at LCSC/Mouser. **Datasheet** (button, Enter or right-click): for a part with a 2nd or 3rd source a folder opens that contains the datasheets of all approved parts of this article (see [Additional sources](#additional-sources-2nd--3rd-source)). Right-click: datasheet, details, alternatives, LCSC/Mouser page (also of the additional sources), copy numbers and more. If the status comes from a 2nd or 3rd source, the detail pane shows *Status applies to* with that source's part. Fiducials, test points and programming ports are not listed (see [Fiducials, test points and programming ports](#fiducials-test-points-and-programming-ports)). |
+| Reports | only the price reports from `%APPDATA%\KiCadEngineeringDesktop\log` (log files are not listed) and an info line with the changes since the previous price report (number of parts more expensive, cheaper, stock changed significantly) and, in small print, the dates of the two compared reports. Several reports can be selected with Ctrl-click, Shift-click or Ctrl+A (as on *Manage parts* in the Library Desktop); right-click → *Delete … reports (Recycle Bin)* or Del deletes all selected reports after one question |
 | Documentation | this README (`README.md` in the program folder, copied there by the setup and by `build.cmd`; if it is missing, the copy embedded in the .exe is shown) with a table of contents |
-| Settings | folders (long paths wrap only between folder names), appearance, prices and stock (*Critical stock level* – parts below it are shown red; a new value only takes effect with the *Apply* button to the right of it, directly above *Mouser API key …*, which stays greyed out until a different value is entered. *Apply* refreshes all views and re-colors all saved price reports to the new value, keeping their dates –, *Query Mouser data during “Check prices & stock”*, Mouser API key), automatic price check, version (this version, latest version on GitHub, check at start; below: *Check for updates* and, if a newer version exists, *Install update …*) |
+| Settings | folders (long paths wrap only between folder names), appearance, prices and stock (*Critical stock level* – parts below it are shown red; a new value only takes effect with the *Apply* button to the right of it, directly above *Mouser API key …*, which stays greyed out until a different value is entered. *Apply* refreshes all views and re-colors all saved price reports to the new value, keeping their dates –, *Query Mouser data during “Check prices & stock”*, Mouser API key), automatic price check (only the button that currently does something is blue: *Switch on* while the check is off, *Apply time* only when a different time, frequency or weekday than the saved one is selected, *Switch off* while the check is on; buttons without effect are greyed out), version (this version, latest version on GitHub, check at start; below: *Check for updates* and, if a newer version exists, *Install update …*) |
 
 **Project structure:** new projects (*New project …*, template "Standard") and new revisions have the layout
 `<Project>\<Revision>\` with `cad-data` (KiCad project), `cam-data` (Gerber and drill files), `production`
@@ -113,7 +142,7 @@ program; questions (e.g. "KiCad is open") are asked by the program itself.
 
 The Library Desktop is the second area of the program, for the people who maintain the library. It is shown in red;
 the button above the *Light / Automatic / Dark* switch (or Ctrl+Shift+L) switches between Engineering Desktop and
-Library Desktop. The program remembers the last area. *Documentation* and *Settings* are the same in both areas.
+Library Desktop. The program always starts in the Engineering Desktop. *Documentation* and *Settings* are the same in both areas.
 
 **Tables:** the tables on the pages *Library* (list of libraries, columns only, no categories), *Manage parts*, *Stock*,
 *Part status* and *Check library* work like the parts table of the Engineering Desktop: the same symbol buttons (expand/collapse all categories, categories on/off – grouped
@@ -125,10 +154,10 @@ Pages (Ctrl+1 … Ctrl+7):
 
 | Page | Contents |
 |---|---|
-| Library | key figures (parts, status, own stock, parts with additional sources; a click opens the matching page), table of all symbol libraries with parts, footprints, 3D models, datasheets and EOL / blocked parts, buttons *New part*, *New library*, *Query part status*, *Own stock*, *Check library*, *Open library folder*; *Recent bookings* of the own stock; **Recycle bin** with the deleted parts (*Restore*, *Remove permanently*, *Empty recycle bin*) |
+| Library | key figures (parts, status, own stock, parts with additional sources; a click opens the matching page), table of all symbol libraries with parts, footprints, 3D models, datasheets and EOL / blocked parts, buttons *New part*, *New library*, *Query part status*, *Own stock*, *Check library*, *Open library folder*; *Recent bookings* of the own stock (double-click a booking to jump to the *Stock* page with that part selected – only if the part still exists and is still tracked, i.e. not marked *not tracked anymore*); **Recycle bin** with the deleted parts (*Restore*, *Remove permanently*, *Empty recycle bin*) |
 | Manage parts | list of all parts (search, library and status filter; Ctrl/Shift-click or Ctrl+A select several); parts with a 2nd or 3rd source can be expanded with the arrow in front of the symbol name (or Right/Left arrow keys) like on the *Parts* page, the sub-rows show manufacturer, MPN, LCSC and Mouser number and the status of that source and the **part editor** on the right (width adjustable). Toolbar: *New part*, *Duplicate* (Ctrl+D), *Rename* (F2), *Move to another library*, *Delete* (Del), *Query part status*, *Open datasheet*, *KiCad* (starts KiCad for editing graphics and pins in the Symbol Editor; the symbol name is copied to the clipboard). With several parts selected: query or set status, set a field for all, move, delete |
 | Stock | own stock of all parts (without fiducials, test points and programming ports) with storage location, reorder level and stock; *Receipt*, *Withdrawal*, *Stocktaking* (also per row and via right-click), *Location and reorder level …*; filter *recorded only* / *below reorder level only*; bookings on the right (all or of the selected part); footer with number of parts, pieces and value at the LCSC price; *Import …* / *Export …* as CSV |
-| Part status | all parts with status and source; filter chips (Mass Production, NRND, EOL, Gesperrt, unknown, set manually, query differs); *Query selected* / *Query all shown* asks LCSC (by LCSC number) and Mouser (by MPN, with the API key) for each part and its 2nd / 3rd source and shows the answers and the resulting status; *Apply results* writes the queried status (asks whether manually set values are overwritten); *Set manually* sets a status for the selected parts |
+| Part status | all parts with status and source; filter chips (Mass Production, NRND, EOL, Gesperrt, unknown, set manually, query differs); *Query selected* / *Query all shown* asks LCSC (by LCSC number) and Mouser (by MPN, with the API key) for each part and its 2nd / 3rd source and shows the answers and the resulting status; *Apply results* writes the queried status (asks whether manually set values are overwritten); right-click → *Apply results* applies the query results of **all selected parts** (Ctrl/Shift-click), not only the clicked one; *Set manually* sets a status for the selected parts |
 | Check library | checks every part: footprint missing or without library prefix, 3D model missing, datasheet missing, no source, missing manufacturer / MPN, invalid or duplicate LCSC numbers, duplicate MPNs, missing description, unknown status, EOL / blocked / NRND parts (marked as error when used in a project), not available anywhere without a 2nd source, own stock below the reorder level, optionally parts not used in any project. Filter by severity or category; double-click opens the part in the editor |
 
 **Part editor** (page *Manage parts*): symbol and footprint preview side by side (mouse wheel = zoom, drag = pan,
@@ -257,7 +286,9 @@ Compares all parts that have an LCSC number with the current state at LCSC (and 
   re-entered and the fields renamed
 
 Options: 1 price break, 2 suppliers (Mouser on/off), 3 output (*Report only* – library stays unchanged –,
-*Do not open the report in the browser*). The stock threshold is no longer set here; it is the *Critical stock level*
+*Open the report in the browser afterwards*, ticked by default; the automatic price check never opens it). Each row of
+the report also stores the LCSC and Mouser stock of the part's 2nd and 3rd source (as hidden data, not as a column) for
+the stock history on the *Parts* page. The stock threshold is no longer set here; it is the *Critical stock level*
 on the *Settings* page.
 
 **Additional sources:** 2nd and 3rd sources of a part are queried as well (LCSC via `LCSC 2`, Mouser via `MPN 2`,
@@ -277,9 +308,17 @@ minute and 1,000 per day; the script queries up to 10 part numbers per request.
 A part can have up to two additional sources, e.g. a compatible part from another manufacturer. They are shown
 read-only on the *Parts* page of the Engineering Desktop and are entered only in the part editor of the Library
 Desktop (*Manage parts*):
-manufacturer, manufacturer part number (MPN), LCSC number and Mouser number for each source. If only the LCSC number
+manufacturer, manufacturer part number (MPN), LCSC number, Mouser number and optionally a datasheet (file or web
+address; the LCSC and Mouser buttons fill it in) for each source. If only the LCSC number
 is given, manufacturer and MPN are fetched from LCSC when saving. The values are stored as fields in the symbol
-(`Manufacturer 2`, `MPN 2`, `LCSC 2`, `Mouser 2`, and the same with 3), so they are also visible in KiCad. Clearing all
+(`Manufacturer 2`, `MPN 2`, `LCSC 2`, `Mouser 2`, `Datasheet 2`, and the same with 3), so they are also visible in KiCad
+(symbol properties) and anyone can see which parts are approved as additional sources.
+
+**Datasheets:** opening the datasheet of a part with a 2nd or 3rd source opens a folder
+(`temp\datasheets\<symbol>` in the program folder, recreated each time) with the datasheets of all approved parts of
+this article, named `1 Hauptquelle - <manufacturer MPN>.pdf`, `2. Quelle - … .pdf` and so on. Local files are copied,
+web addresses downloaded; a source without a datasheet field gets the datasheet LCSC lists for its LCSC number. If a
+download is not a PDF (e.g. a web page) or fails, an internet shortcut to the address is placed in the folder instead. Clearing all
 fields of a source removes it from the symbol; if an LCSC or Mouser number changes, the old price and stock of that
 source are removed until the next *Check prices & stock*.
 
@@ -302,10 +341,13 @@ first column. The data is kept in symbol fields:
 
 | Field | Contents |
 |---|---|
-| `Part Status` | the status in effect, in English: `Mass Production`, `NRND`, `EOL`, `Blocked` or `Unknown`. This field is **visible in the schematic** and colored (green, yellow, red, dark red, grey). It is placed below the value when it is created; a position moved in KiCad is kept. The program keeps it up to date in every symbol after each change and each library scan. Schematics keep their copy: use *Tools → Update Symbols from Library* in KiCad to refresh it. |
 | `Lifecycle`, `Lifecycle Source` | status of the main source and where it came from (`Mouser`/`LCSC (<date>)` or `Benutzer (<date>)` when set by hand) |
 | `Lifecycle Auto`, `Lifecycle Auto Source` | the last status determined automatically from the internet for the main source, also while a status set by hand is in effect |
 | `Lifecycle 2`, `Lifecycle 3` (+ `Source`) | status of the 2nd / 3rd source |
+
+The visible, colored field `Part Status` of version 0.2.2 is no longer used, because `Lifecycle` already holds the
+status: the program removes it from every symbol of the library when it reads the library. Schematics keep their copy
+of the symbol until *Tools → Update Symbols from Library* is run in KiCad.
 
 - **Best source wins:** if the 2nd or 3rd source has a better status than the main source, that status applies to the
   part (e.g. main source NRND, 2nd source Mass Production → Mass Production). The detail pane (*Status applies to*),
@@ -364,6 +406,11 @@ file, library tables and project libraries are never touched; everything removed
 the finished .exe is copied to `%LOCALAPPDATA%\Programs\KiCadEngineeringDesktop`. The
 first build downloads the Rust packages and takes a few minutes. The .exe contains the UI and the scripts and runs
 on any Windows 10/11; the C runtime is linked statically.
+
+**Building on Linux (cross-build):** `build/build_gnu.sh` builds the program and the setup for 64-bit Windows with the
+Rust target `x86_64-pc-windows-gnu` and MinGW-w64 (no Windows and no C++ Build Tools needed). The WebView2 loader is
+linked statically as with MSVC (`build/wv2shim/` supplies the few runtime functions it needs), so the .exe needs no
+extra DLL. Older setup files in `setup/` are deleted.
 
 Options of `build.cmd`: `/warten` (wait up to 60 s for the program to exit), `/neustart` (start the new version
 afterwards), `/imlaufenden` (rename and replace the running .exe), `/ohnepause` (no pause at the end).

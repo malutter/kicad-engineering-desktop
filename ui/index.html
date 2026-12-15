@@ -10,8 +10,9 @@
   <div id="app">
     <!-- Seitenleiste -->
     <aside id="sidebar">
+      <div class="side-grain"></div>
       <div class="brand">
-        <div class="brand-logo" id="brandLogo"></div>
+        <div class="brand-logo" id="brandLogo" title="KiCad Engineering Desktop · KiCad Library Desktop"></div>
         <div class="brand-text">
           <div class="brand-title">KiCad</div>
           <div class="brand-sub" id="brandSub">Engineering Desktop</div>
@@ -52,6 +53,10 @@
           <div class="top-sub" id="libPath"></div>
         </div>
         <div class="top-actions">
+          <div class="hist-nav" role="group">
+            <button class="icon-btn" id="btnBack" title="Zurück" disabled><span data-icon="back"></span></button>
+            <button class="icon-btn" id="btnFwd" title="Vor" disabled><span data-icon="forward"></span></button>
+          </div>
           <button class="btn ghost" id="btnPalette" title="Schnellsuche (Strg+F)"><span data-icon="search"></span><span class="lbl">Suchen</span><kbd class="lbl">Strg+F</kbd></button>
           <button class="icon-btn" id="btnRefresh" title="Aktualisieren (F5)"><span data-icon="refresh"></span></button>
           <div class="lang-switch" id="langSwitch" role="radiogroup" title="Language / Sprache" data-no-i18n>
@@ -97,6 +102,7 @@
   <script src="parts.js"></script>
   <script src="extras.js"></script>
   <script src="library.js"></script>
+  <script src="history.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

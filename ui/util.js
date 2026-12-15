@@ -1,6 +1,10 @@
 // Hilfsfunktionen: Aufrufe ins Rust-Backend, Dialoge, Menüs, Formatierung
 const T = window.__TAURI__;
-const invoke = (cmd, args) => T.core.invoke(cmd, args || {});
+// Aufrufe, die Bibliotheksdaten ändern, zeichnet ActionHistory (history.js) für Zurück / Vor auf
+const invoke = (cmd, args) => {
+  const run = () => T.core.invoke(cmd, args || {});
+  return typeof ActionHistory !== 'undefined' ? ActionHistory.around(cmd, args || {}, run) : run();
+};
 const listen = (ev, fn) => T.event.listen(ev, fn);
 
 const $ = (sel, root) => (root || document).querySelector(sel);
