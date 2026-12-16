@@ -1,4 +1,4 @@
-// Zurück / Vor: Verlauf der Aktionen (Seitenwechsel, Wechsel Engineering / Library Desktop, Änderungen an Bauteilen,
+// Zurück / Vor: Verlauf der Aktionen (Seitenwechsel, Ordnerwechsel im Projektbereich, Wechsel Engineering / Library Desktop, Änderungen an Bauteilen,
 // Lagerbuchungen, Lagerort/Meldebestand). Pfeile oben links neben dem Suchfeld, die Maustasten „Zurück“ / „Vor“
 // (Seitentasten der Maus, wie im Browser), Alt+Links / Alt+Rechts sowie Strg+Z / Strg+Y außerhalb von Eingabefeldern.
 const ActionHistory = {
@@ -12,15 +12,19 @@ const ActionHistory = {
   init() {
     $('#btnBack').onclick = () => this.undo();
     $('#btnFwd').onclick = () => this.redo();
-    // Maustasten „Zurück“ (Taste 4, XButton1) und „Vor“ (Taste 5, XButton2); das Standardverhalten der WebView
-    // (Navigation im Seitenverlauf) wird unterdrückt
+    // Maustasten „Zurück“ (Taste 4, XButton1) und „Vor“ (Taste 5, XButton2). Je nach WebView2-Version kommen sie
+    // als Mausereignis in der Seite an oder werden von der WebView selbst als Navigation im Seitenverlauf
+    // ausgeführt. Beides wird abgefangen: die Mausereignisse direkt, die Navigation über drei feste
+    // Verlaufseinträge (Zurück | Mitte | Vor), auf deren mittlerem das Programm immer steht.
     const side = e => e.button === 3 || e.button === 4;
-    ['mousedown', 'auxclick', 'pointerdown'].forEach(t => document.addEventListener(t, e => { if (side(e)) { e.preventDefault(); e.stopPropagation(); } }, true));
+    ['mousedown', 'auxclick', 'pointerdown', 'pointerup'].forEach(t => document.addEventListener(t, e => { if (side(e)) { e.preventDefault(); e.stopPropagation(); } }, true));
     document.addEventListener('mouseup', e => {
       if (!side(e)) return;
       e.preventDefault(); e.stopPropagation();
+      this.mouseAt = Date.now();
       if (e.button === 3) this.undo(); else this.redo();
     }, true);
+    this.armBrowserHistory();
     document.addEventListener('keydown', e => {
       if (e.altKey && !e.ctrlKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         e.preventDefault();
@@ -35,6 +39,30 @@ const ActionHistory = {
     });
     this.hookStock();
     this.update();
+  },
+
+  // Verlauf der WebView: [ked-back] [ked-mid] [ked-fwd]; das Programm steht auf „ked-mid“. Führt die WebView die
+  // Maustaste „Zurück“ / „Vor“ selbst als Navigation aus, landet sie auf dem Nachbareintrag (popstate) – das wird
+  // als Zurück bzw. Vor ausgeführt und danach wieder auf den mittleren Eintrag gesprungen.
+  armBrowserHistory() {
+    try {
+      history.replaceState({ ked: 'back' }, '');
+      history.pushState({ ked: 'mid' }, '');
+      history.pushState({ ked: 'fwd' }, '');
+      this.skipPop = 1;
+      history.back();
+    } catch (e) { return; }
+    window.addEventListener('popstate', ev => {
+      const k = ev.state && ev.state.ked;
+      if (this.skipPop > 0) { this.skipPop--; if (k === 'mid') return; }
+      if (k !== 'back' && k !== 'fwd') return;
+      // zurück auf den mittleren Eintrag
+      this.skipPop++;
+      if (k === 'back') history.forward(); else history.back();
+      // dieselbe Maustaste wurde schon als Mausereignis ausgeführt
+      if (Date.now() - (this.mouseAt || 0) < 600) return;
+      if (k === 'back') this.undo(); else this.redo();
+    });
   },
 
   // Eintrag: { label, undo: async fn, redo: async fn, data: true, page }
@@ -257,6 +285,21 @@ const ActionHistory = {
         redo: async () => { await set(q, full(after)); },
       });
     };
+  },
+
+  // ------------------------------------------------------------ Ordnerwechsel im Projektbereich (Übersicht)
+  // Zurück öffnet wieder den vorherigen Ordner (und dafür die Übersicht), Vor den Ordner danach
+  folder(from, to) {
+    if (this.busy || this.quiet || !from || !to || P.same(from, to)) return;
+    const open = async dir => {
+      if (App.page !== 'overview') await App.go('overview');
+      await Projects.selectFolder(dir);
+    };
+    this.push({
+      label: `Ordner „${P.name(to) || to}“`, nav: true,
+      undo: () => open(from),
+      redo: () => open(to),
+    });
   },
 
   // ------------------------------------------------------------ Seitenwechsel

@@ -70,7 +70,7 @@ pub fn base64(data: &[u8]) -> String {
 // Ordner, die beim Durchsuchen von Projekten übersprungen werden
 fn skip_dir(name: &str) -> bool {
     let l = name.to_lowercase();
-    l.starts_with('.') || l.ends_with("-backups") || l == "fertigung" || l == "production" || l == "cam-data" || l == "layout" || l == "revisionen" || l == "bom" || l == "node_modules"
+    l.starts_with('.') || l.ends_with("-backups") || l == "fertigung" || l == "production" || l == "cam-data" || l == "layout" || l == "revisionen" || l == "bom" || l == "documents" || l == "node_modules"
 }
 
 fn walk_files(dir: &Path, ext: &str, depth: u32, out: &mut Vec<PathBuf>) {
@@ -987,12 +987,14 @@ pub fn start_build(lib: Option<&Path>, restart: bool) -> Result<(), String> {
     c.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
-// ================================================================== Projektstruktur <Projekt>\<01>\{cad-data, cam-data, production, .misc}
+// ================================================================== Projektstruktur <Projekt>\<01>\{cad-data, cam-data, production, documents, .misc}
 // cad-data:   KiCad-Projekt (Projekt, Schaltpläne, Layout, Bibliothekstabellen, lokale Historie)
 // cam-data:   Gerber- und Bohrdaten
 // production: Bestückungsdaten, BOM, Fertigungspakete
+// documents:  Hilfsdateien für das Design (spezielle Datenblätter, Guidelines, Application Notes …)
 // .misc:      alles andere (Prüfberichte, PDFs, Sicherungen …)
-pub(crate) const PROJECT_SUBDIRS: [&str; 4] = ["cad-data", "cam-data", "production", ".misc"];
+pub(crate) const PROJECT_SUBDIRS: [&str; 5] = ["cad-data", "cam-data", "production", "documents", ".misc"];
+pub(crate) const DOCS_DIR: &str = "documents";
 pub(crate) const CAD_DIR: &str = "cad-data";
 
 pub(crate) fn is_rev_name(n: &str) -> bool {
@@ -1199,6 +1201,45 @@ pub fn new_revision_folder(path: &str, date: &str) -> Result<NewRev, String> {
     Ok(NewRev { from: info.latest, to: info.next.clone(), dir: dst.to_string_lossy().to_string(), pro, files, updated })
 }
 
+// In allen Revisionsordnern (<Projekt>\<01>\ mit cad-data) unterhalb von root fehlende Ordner „documents“
+// anlegen, damit auch bestehende Projekte die vollständige Struktur haben. Liefert die angelegten Ordner.
+pub fn ensure_docs_dirs(root: &str) -> Vec<String> {
+    fn walk(d: &Path, depth: u32, out: &mut Vec<String>) {
+        if depth > 5 {
+            return;
+        }
+        let rd = match fs::read_dir(d) {
+            Ok(r) => r,
+            Err(_) => return,
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if !p.is_dir() {
+                continue;
+            }
+            let n = name_of(&p);
+            let l = n.to_lowercase();
+            if is_rev_name(&n) && has_pro(&p.join(CAD_DIR)) {
+                let docs = p.join(DOCS_DIR);
+                if !docs.exists() && fs::create_dir(&docs).is_ok() {
+                    out.push(docs.to_string_lossy().to_string());
+                }
+                continue;
+            }
+            if skip_dir(&n) || l == CAD_DIR || is_rev_name(&n) {
+                continue;
+            }
+            walk(&p, depth + 1, out);
+        }
+    }
+    let mut out = Vec::new();
+    let r = Path::new(root);
+    if r.is_dir() {
+        walk(r, 0, &mut out);
+    }
+    out
+}
+
 // ------------------------------------------------------------------ Projekte umstellen
 #[derive(Serialize)]
 pub struct Restructure {
@@ -1291,7 +1332,7 @@ fn restructure_plan(src: &Path, in_place: bool, keep: &[String]) -> Vec<(String,
         if is_dir {
             match l.as_str() {
                 "cad-data" | "cam-data" => continue,
-                ".misc" if in_place => continue,
+                ".misc" | "documents" if in_place => continue,
                 "fertigung" | "production" => {
                     for (c, cd) in children(&n) {
                         let t = prod_child_target(&c, cd);
@@ -1322,6 +1363,8 @@ fn restructure_plan(src: &Path, in_place: bool, keep: &[String]) -> Vec<(String,
             format!("production/{}", n)
         } else if l == ".misc" {
             ".misc".to_string()
+        } else if l == DOCS_DIR && is_dir {
+            DOCS_DIR.to_string()
         } else {
             format!(".misc/{}", n)
         };
@@ -1332,7 +1375,7 @@ fn restructure_plan(src: &Path, in_place: bool, keep: &[String]) -> Vec<(String,
     moves
 }
 
-// Projekt auf <Projekt>\<Rev>\{cad-data, cam-data, production, .misc} umstellen.
+// Projekt auf <Projekt>\<Rev>\{cad-data, cam-data, production, documents, .misc} umstellen.
 // dir = Ordner mit der .kicad_pro: entweder der Projektordner (alte Ablage, alles direkt darin)
 // oder ein Revisionsordner der älteren Struktur (<Projekt>\01\<Name>.kicad_pro). apply = false: nur Plan.
 pub fn restructure_project(dir: &str, apply: bool, date: &str) -> Result<Restructure, String> {
@@ -1386,7 +1429,7 @@ pub fn restructure_project(dir: &str, apply: bool, date: &str) -> Result<Restruc
     for sub in PROJECT_SUBDIRS {
         let _ = fs::create_dir_all(rdir.join(sub));
     }
-    let mut log = format!("Umstellung auf <Projekt>\\<Revision>\\{{cad-data, cam-data, production, .misc}}  ({})\r\n\r\n", date);
+    let mut log = format!("Umstellung auf <Projekt>\\<Revision>\\{{cad-data, cam-data, production, documents, .misc}}  ({})\r\n\r\n", date);
     let mut emptied: Vec<PathBuf> = Vec::new();
     for (from, to) in &moves {
         let src = from.split('/').fold(d.clone(), |p, c| p.join(c));

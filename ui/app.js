@@ -35,7 +35,6 @@ const App = {
     $('#modeSwitch').onclick = () => this.setMode(this.mode === 'lib' ? 'eng' : 'lib');
     // das Programm startet immer im Engineering Desktop
     this.applyMode('eng');
-    $('#brandLogo').innerHTML = brandMark();
     Grain.init();
     ActionHistory.init();
     $$('#themeSwitch button').forEach(b => b.onclick = () => this.setTheme(b.dataset.themeMode));
@@ -178,6 +177,7 @@ const App = {
     document.documentElement.dataset.mode = this.mode;
     $$('#nav .nav-eng').forEach(b => { b.hidden = lib; });
     $$('#nav .nav-lib').forEach(b => { b.hidden = !lib; });
+    $('#brandLogo').innerHTML = icon(lib ? 'library' : 'chip');
     $('#brandSub').textContent = MODE_NAMES[this.mode];
     const other = lib ? 'eng' : 'lib';
     $('#msLogo').className = 'ms-logo ms-' + other;

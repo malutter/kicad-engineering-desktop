@@ -402,7 +402,7 @@ pub fn new_project(parent: &str, name: &str, template_dir: Option<&str>, today: 
     if pdir.exists() {
         return Err(format!("Der Ordner „{}“ existiert bereits.", name));
     }
-    // Struktur: <Projekt>\01\{cad-data (Projektdateien), cam-data, production, .misc}
+    // Struktur: <Projekt>\01\{cad-data (Projektdateien), cam-data, production, documents, .misc}
     let rev = pdir.join("01");
     for sub in crate::extra::PROJECT_SUBDIRS {
         fs::create_dir_all(rev.join(sub)).map_err(|e| e.to_string())?;

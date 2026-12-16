@@ -293,15 +293,15 @@ async function prodDir(dir) {
   return !pi.exists && fi.exists ? f : p;
 }
 
-// Ausgabeordner zu einem Projektdatei-Ordner: neue Struktur <Rev>\cad-data -> <Rev>\cam-data, production, .misc;
+// Ausgabeordner zu einem Projektdatei-Ordner: neue Struktur <Rev>\cad-data -> <Rev>\cam-data, production, documents, .misc;
 // alte Projekte: alles in production bzw. fertigung neben den KiCad-Dateien
 async function outDirs(proDir) {
   if (P.name(proDir).toLowerCase() === 'cad-data') {
     const r = P.dir(proDir);
-    return { cam: P.join(r, 'cam-data'), prod: P.join(r, 'production'), misc: P.join(r, '.misc'), rev: r };
+    return { cam: P.join(r, 'cam-data'), prod: P.join(r, 'production'), docs: P.join(r, 'documents'), misc: P.join(r, '.misc'), rev: r };
   }
   const f = await prodDir(proDir);
-  return { cam: f, prod: f, misc: f, rev: null };
+  return { cam: f, prod: f, docs: null, misc: f, rev: null };
 }
 
 // ---------------------------------------------------------------- Trennlinie zum Ziehen (Breite eines Bereichs)

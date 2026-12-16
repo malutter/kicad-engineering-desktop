@@ -48,10 +48,6 @@ function totalStock(srcs) {
   srcs.forEach(s => [s.stock, s.mstock].forEach(v => { if (v >= 0) t = (t < 0 ? 0 : t) + v; }));
   return t;
 }
-// Aufschlüsselung des Gesamtlagers (Text für Tooltips): je Bauteil, wie viel bei LCSC und Mouser liegt
-function stockBreakdownText(srcs) {
-  return srcs.map(s => `${tr(s.label)} (${s.part}): LCSC ${s.stock >= 0 ? nf0.format(s.stock) : '–'} · Mouser ${s.mstock >= 0 ? nf0.format(s.mstock) : '–'}`).join('\n');
-}
 // alle Lieferanten-Lagerzahlen eines Bauteils (Hauptquelle und weitere Quellen), -1 = unbekannt
 function distStocks(p) {
   const v = [prop(p, 'LCSC') ? p._stock : -1, prop(p, 'Mouser') ? p._mstock : -1];
@@ -556,26 +552,18 @@ const Parts = {
     if (!p) { el.innerHTML = '<div class="empty">Bauteil in der Liste markieren</div>'; return; }
     const fp = prop(p, 'Footprint').trim();
     const own = Lager.get(p);
-    const srcs = partSources(p), total = totalStock(srcs), min = this.lagerMin();
+    const srcs = partSources(p);
     const field = (k, v) => v ? `<div class="k">${esc(k)}</div><div class="v selectable">${esc(v)}</div>` : '';
     el.innerHTML = `<div class="pd-head"><div class="pd-t">${esc(p.symbol)}</div><div class="muted small">${esc(p.library)}</div></div>
       <div class="pd-prev"><div class="pd-img" id="pdSym"><span class="muted small">Symbol wird gezeichnet …</span></div><div class="pd-grip" data-k="sym"></div>
         <div class="pd-img" id="pdFp">${fp ? '<span class="muted small">Footprint wird gezeichnet …</span>' : '<span class="muted small">kein Footprint</span>'}</div><div class="pd-grip" data-k="fp"></div></div>
       <div class="pd-sec">Daten</div>
       <div class="d-info pd-info"><div class="k">Status</div><div class="v pd-lc">${lcIcon(lcOf(p), lcSrc(p))}<span>${esc(lcOf(p) ? LIFECYCLE[lcOf(p)].label + ' – ' + LIFECYCLE[lcOf(p)].text : 'unbekannt')}</span>${lcSrc(p) ? `<span class="muted small">${esc(lcSrc(p))}</span>` : ''}</div>${lcStatusFor(p)}${field('Wert', prop(p, 'Value'))}${field('Gehäuse', prop(p, 'Package'))}${field('Footprint', fp)}${field('Beschreibung', partDesc(p))}</div>
-      <div class="pd-sec">Bezugsquellen${srcs.length > 1 ? `<span class="pd-sec-n">${srcs.length}</span>` : ''}</div>
+      <div class="pd-sec">Lager${srcs.length > 1 ? `<span class="pd-sec-n">${srcs.length}</span>` : ''}</div>
       <div class="pd-srcs">${srcs.map(sr => this.sourceHtml(sr, srcs)).join('')}</div>
       ${p._alt.length ? '' : '<div class="muted small">Keine 2. oder 3. Quelle eingetragen (wird im Library Desktop gepflegt).</div>'}
-      <div class="pd-sec">Lager</div>
-      <div class="pd-stock">
-        <div class="pd-total" title="${esc(stockBreakdownText(srcs))}"><span>Gesamt bei den Distributoren</span><b>${total >= 0 ? nf0.format(total) + ' Stück' : '–'}</b>
-          <span class="muted small">${srcs.length > 1 ? `Summe aus LCSC und Mouser über ${srcs.length} freigegebene Bauteile` : 'Summe aus LCSC und Mouser'}</span></div>
-        <table class="pd-stab"><thead><tr><th>Bauteil</th><th>LCSC</th><th>Mouser</th><th>Summe</th></tr></thead><tbody>
-          ${srcs.map(sr => { const t = totalStock([sr]); return `<tr title="${esc(sr.label + ': ' + sr.part)}"><td><span class="pd-stab-c"><span class="pd-src-n n${sr.n}">${sr.n === 1 ? 'H' : sr.n}</span><span class="pd-stab-p">${esc(sr.part)}</span></span></td>
-            <td class="num${sr.stock >= 0 && sr.stock < min ? ' low' : ''}">${sr.stock >= 0 ? nf0.format(sr.stock) : '–'}</td><td class="num${sr.mstock >= 0 && sr.mstock < min ? ' low' : ''}">${sr.mstock >= 0 ? nf0.format(sr.mstock) : '–'}</td><td class="num"><b>${t >= 0 ? nf0.format(t) : '–'}</b></td></tr>`; }).join('')}
-          ${srcs.length > 1 ? `<tr class="sum"><td>Summe</td><td class="num">${(x => x >= 0 ? nf0.format(x) : '–')(totalStock(srcs.map(sr => ({ stock: sr.stock, mstock: -1 }))))}</td><td class="num">${(x => x >= 0 ? nf0.format(x) : '–')(totalStock(srcs.map(sr => ({ stock: -1, mstock: sr.mstock }))))}</td><td class="num"><b>${total >= 0 ? nf0.format(total) : '–'}</b></td></tr>` : ''}
-        </tbody></table>
-        <div class="d-info pd-info"><div class="k">Eigenes Lager</div><div class="v">${own >= 0 ? nf0.format(own) + ' Stück' : '<span class="muted">nicht erfasst</span>'}</div></div>
+      <div class="pd-own"><div class="pd-own-t">Eigenes Lager</div>
+        <div class="d-info pd-info"><div class="k">Bestand</div><div class="v">${own >= 0 ? nf0.format(own) + ' Stück' : '<span class="muted">nicht erfasst</span>'}</div></div>
       </div>
       <div class="pd-sec">Lagerverlauf</div><div id="pdHist"><span class="muted small">wird aus den Berichten gelesen …</span></div>
       <div class="pd-sec">Wo verwendet</div><div id="pdUse"><span class="muted small">Projekte werden durchsucht …</span></div>

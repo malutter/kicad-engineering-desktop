@@ -8,7 +8,7 @@ const projLabel = d => isRevName(P.name(d)) ? P.name(P.dir(d)) + '\\' + P.name(d
 
 function typeName(e) {
   if (e.dir) {
-    const sub = { 'cad-data': 'KiCad-Projektdateien', 'cam-data': 'Gerber- und Bohrdaten', production: 'Fertigung (Bestückung, BOM)', '.misc': 'Sonstiges' }[e.name.toLowerCase()];
+    const sub = { 'cad-data': 'KiCad-Projektdateien', 'cam-data': 'Gerber- und Bohrdaten', production: 'Fertigung (Bestückung, BOM)', documents: 'Dokumente (Datenblätter, Guidelines)', '.misc': 'Sonstiges' }[e.name.toLowerCase()];
     if (sub) return sub;
     return e.project ? (isRevName(e.name) ? 'Revision' : 'Projektordner') : 'Ordner';
   }
@@ -176,6 +176,16 @@ const Projects = {
     this.renderTree();
     await this.selectFolder(dir, true);
     this.checkMigration();
+    this.ensureDocs();
+  },
+
+  // fehlende Ordner „documents“ in den Revisionsordnern bestehender Projekte anlegen
+  async ensureDocs() {
+    if (!this.root) return;
+    const made = await invoke('ensure_docs_dirs', { root: this.root }).catch(() => []);
+    if (!made.length) return;
+    for (const d of new Set(made.map(m => P.dir(m)))) await this.refreshNode(d).catch(() => {});
+    if (this.curDir && made.some(m => P.same(P.dir(m), this.curDir))) await this.loadList();
   },
 
   async reload() {
@@ -240,12 +250,15 @@ const Projects = {
     if (!this.tree) return;
     let n = this.tree;
     const target = P.win(dir).replace(/\\+$/, '');
+    const prev = this.curDir;
     while (n && !P.same(n.path, target)) {
       if (!n.children) await this.loadChildren(n);
       n.expanded = true;
       n = n.children.find(c => target.toLowerCase().startsWith(c.path.toLowerCase() + '\\') || P.same(c.path, target)) || null;
     }
     await this.showFolder(n ? n.path : dir, quiet);
+    // Ordnerwechsel für Zurück / Vor merken (nicht beim stillen Neuaufbau)
+    if (!quiet && typeof ActionHistory !== 'undefined') ActionHistory.folder(prev, this.curDir);
     this.treeSel = n ? n.path : null;
     this.sel.clear();
     this.renderTree();
@@ -797,7 +810,7 @@ const Projects = {
     el.hidden = !old.length;
     if (!old.length) return;
     el.innerHTML = `${icon('alert')}<div><b>${old.length === 1 ? '1 Projekt hat' : old.length + ' Projekte haben'} noch die alte Ordnerstruktur</b>
-      <div class="muted small">Neu: Projekt\\01\\ mit cad-data, cam-data, production und .misc. ${esc(old.map(projLabel).join(', '))}</div></div>
+      <div class="muted small">Neu: Projekt\\01\\ mit cad-data, cam-data, production, documents und .misc. ${esc(old.map(projLabel).join(', '))}</div></div>
       <button class="btn primary" id="prMigBtn">Umstellen …</button>`;
     $('#prMigBtn', el).onclick = () => this.migrate();
   },
@@ -818,8 +831,8 @@ const Projects = {
     const ok = plans.filter(p => !p.error);
     const r = await dialog({
       kind: 'info', title: 'Projekte auf die neue Ordnerstruktur umstellen', wide: true,
-      html: `Im Revisionsordner (01, 02 …) entstehen vier Ordner: <b>cad-data</b> (KiCad-Projekt mit Schaltplan, Layout, Bibliothekstabellen und lokaler Historie),
-        <b>cam-data</b> (Gerber- und Bohrdaten), <b>production</b> (Bestückungsdaten, BOM, Fertigungspakete) und <b>.misc</b> (alles andere).
+      html: `Im Revisionsordner (01, 02 …) entstehen fünf Ordner: <b>cad-data</b> (KiCad-Projekt mit Schaltplan, Layout, Bibliothekstabellen und lokaler Historie),
+        <b>cam-data</b> (Gerber- und Bohrdaten), <b>production</b> (Bestückungsdaten, BOM, Fertigungspakete), <b>documents</b> (Hilfsdateien für das Design wie spezielle Datenblätter und Guidelines) und <b>.misc</b> (alles andere).
         Ordner, auf die das Projekt über \${KIPRJMOD} verweist, kommen mit nach cad-data.
         <div class="mig-list">${plans.map(row).join('')}</div>
         <label class="check" style="margin-top:10px"><input type="checkbox" id="migZip" checked><span>Vorher jedes Projekt als ZIP sichern (unter „_Sicherung_Umstellung“ im Projektordner)</span></label>`.replace(/\n\s*/g, ' '),
@@ -881,7 +894,7 @@ const Projects = {
       ok: 'Anlegen',
       fields: [
         { id: 'name', label: 'Projektname', value: '', placeholder: 'z. B. Netzteil_24V' },
-        { id: 'note', type: 'note', label: 'Angelegt wird <Name>\\01\\ mit den Ordnern cad-data (Projektdatei und leerer Schaltplan aus der Vorlage „Standard“: Zeichnungsrahmen, Textgrößen, Schriftfeld mit Titel, Datum und Revision 01), cam-data (Gerber), production (Bestückung, BOM) und .misc.' },
+        { id: 'note', type: 'note', label: 'Angelegt wird <Name>\\01\\ mit den Ordnern cad-data (Projektdatei und leerer Schaltplan aus der Vorlage „Standard“: Zeichnungsrahmen, Textgrößen, Schriftfeld mit Titel, Datum und Revision 01), cam-data (Gerber), production (Bestückung, BOM), documents (Hilfsdateien wie spezielle Datenblätter und Guidelines) und .misc.' },
         { id: 'open', type: 'check', label: 'Danach in KiCad öffnen', value: true },
       ],
       validate: async v => {
@@ -914,11 +927,12 @@ const Projects = {
         : `„${oldName}“ ist ein Revisionsordner. Revisionen erkennt das Programm nur an Ordnernamen aus Ziffern (01, 02 …).\n\nHeißt der Ordner „${newName}“, ist er für das Programm keine Revision mehr:\n• „Neue Revision“, die Revisionsauswahl und die Werkzeuge finden das Projekt darin nicht mehr\n• der Ordner erscheint unter „Umstellen …“ als Projekt mit alter Struktur\n• die Unterordner cad-data, cam-data und production werden nicht mehr zugeordnet\n\nDer Ordner ist damit für das Programm praktisch unbrauchbar. Trotzdem umbenennen?`;
       return msg.ask(text, { kind: 'warning', defaultNo: true });
     }
-    if (isRevName(P.name(parent)) && ['cad-data', 'cam-data', 'production', '.misc'].includes(low)) {
+    if (isRevName(P.name(parent)) && ['cad-data', 'cam-data', 'production', 'documents', '.misc'].includes(low)) {
       const what = {
         'cad-data': '• das KiCad-Projekt dieser Revision wird nicht mehr gefunden: Projekt/Schaltplan/Layout öffnen, „Neue Revision“, „Prüfen“, „Fertigungspaket“ und alle Werkzeuge funktionieren für diese Revision nicht mehr\n• die Revision wird unter „Umstellen …“ als alte Struktur angezeigt',
         'cam-data': '• Gerber- und Bohrdaten werden nicht mehr gefunden („Projekt prüfen“ meldet fehlende Gerber-Daten, das Fertigungspaket erzeugt sie neu)\n• beim nächsten Erzeugen legt das Programm wieder einen Ordner „cam-data“ an',
         production: '• Bestückungsdaten, Stücklisten und Fertigungspakete werden nicht mehr gefunden\n• beim nächsten Erzeugen legt das Programm wieder einen Ordner „production“ an',
+        documents: '• die Hilfsdateien (Datenblätter, Guidelines) liegen nicht mehr im Ordner „documents“ der Revision\n• beim nächsten Start legt das Programm wieder einen leeren Ordner „documents“ an',
         '.misc': '• Prüfberichte (HTML) werden nicht mehr gefunden\n• beim nächsten „Projekt prüfen“ legt das Programm wieder einen Ordner „.misc“ an',
       }[low];
       return msg.ask(`„${oldName}“ gehört zur festen Ordnerstruktur der Revision ${P.name(parent)}. Nach dem Umbenennen in „${newName}“:\n\n${what}\n\nTrotzdem umbenennen?`, { kind: 'warning', defaultNo: true });

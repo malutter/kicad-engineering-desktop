@@ -655,6 +655,11 @@ async fn new_revision_folder(path: String, date: String) -> Result<extra::NewRev
 }
 
 #[tauri::command]
+async fn ensure_docs_dirs(root: String) -> Vec<String> {
+    extra::ensure_docs_dirs(&root)
+}
+
+#[tauri::command]
 async fn restructure_project(dir: String, apply: bool, date: String) -> Result<extra::Restructure, String> {
     extra::restructure_project(&dir, apply, &date)
 }
@@ -1047,6 +1052,7 @@ fn main() {
             legacy_app,
             new_revision_folder,
             restructure_project,
+            ensure_docs_dirs,
             old_style_projects,
             open_path,
             show_in_explorer,

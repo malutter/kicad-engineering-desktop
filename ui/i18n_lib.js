@@ -268,7 +268,7 @@ I18N.build({
   'Zurück: {0} (Alt+Links, Maustaste „Zurück“)': 'Back: {0} (Alt+Left, mouse button “Back”)', 'Vor: {0} (Alt+Rechts, Maustaste „Vor“)': 'Forward: {0} (Alt+Right, mouse button “Forward”)',
   'Zurückgenommen: {0}': 'Undone: {0}', 'Wiederholt: {0}': 'Redone: {0}',
   'Konnte nicht zurückgenommen werden': 'Could not be undone', 'Konnte nicht wiederholt werden': 'Could not be redone',
-  'Seite „{0}“': 'Page “{0}”', 'Bauteilstatus von {0}': 'Part status of {0}', 'Bauteilstatus von {0} Bauteilen': 'Part status of {0} parts',
+  'Seite „{0}“': 'Page “{0}”', 'Ordner „{0}“': 'Folder “{0}”', 'Bauteilstatus von {0}': 'Part status of {0}', 'Bauteilstatus von {0} Bauteilen': 'Part status of {0} parts',
   'Feld „{0}“ von {1}': 'Field “{0}” of {1}', 'Änderung an {0}': 'Change to {0}', '{0} Bauteilen': '{0} parts',
   '{0} gelöscht': '{0} deleted', '{0} Bauteile gelöscht': '{0} parts deleted',
   'Lagerbuchung {0} ({1} → {2})': 'Stock booking {0} ({1} → {2})', 'Lagerort / Meldebestand von {0}': 'Location / reorder level of {0}',

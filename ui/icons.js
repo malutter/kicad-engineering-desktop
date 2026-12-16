@@ -66,12 +66,6 @@ function icon(name, cls) {
   return `<svg class="ico${cls ? ' ' + cls : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 }
 
-// Programmlogo: „K“ aus Leiterbahnen mit zwei Lötaugen (weiß, auf dem blau-roten Verlauf des Logos)
-function brandMark() {
-  return `<svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#fff" stroke-width="6.2" stroke-linecap="round">`
-    + `<path d="M21 17v30M22.5 32l15-10M22.5 32l15 10"/></g><g fill="#fff"><circle cx="42" cy="19" r="6.2"/><circle cx="42" cy="45" r="6.2"/></g></svg>`;
-}
-
 function applyIcons(root) {
   (root || document).querySelectorAll('[data-icon]').forEach(el => {
     if (el.dataset.iconDone) return;
