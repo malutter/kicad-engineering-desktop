@@ -703,8 +703,8 @@ const AutoPrices = {
 // ================================================================== Skalierung der Oberfläche (wie der Zoom im Browser)
 // Strg + / Strg − / Strg 0 und Strg + Mausrad, Schieberegler unter Einstellungen → Darstellung. Gespeichert als UiZoom (Prozent).
 const Zoom = {
-  MIN: 50, MAX: 150,
-  STEPS: [50, 67, 75, 80, 90, 100, 110, 125, 150],
+  MIN: 75, MAX: 150,
+  STEPS: [75, 80, 90, 100, 110, 125, 150],
   value: 100,
   async init() {
     const v = parseInt(await Settings.get('UiZoom').catch(() => null), 10);
@@ -751,9 +751,9 @@ const Zoom = {
     i.style.setProperty('--p', ((i.value - this.MIN) / (this.MAX - this.MIN) * 100) + '%');
     c.classList.toggle('at100', +i.value === 100);
   },
-  // Regler 50 … 150 %, 100 % genau in der Mitte mit Markierung; übernommen wird beim Loslassen
+  // Regler 75 … 150 %, Markierung bei 100 %; übernommen wird beim Loslassen
   control() {
-    const c = h(`<div class="zoom-ctl" data-no-i18n>
+    const c = h(`<div class="zoom-ctl" data-no-i18n style="--m:${((100 - this.MIN) / (this.MAX - this.MIN)).toFixed(4)}">
         <div class="zoom-track">
           <input type="range" min="${this.MIN}" max="${this.MAX}" step="5" value="${this.value}" aria-label="Skalierung">
           <div class="zoom-marks"><span class="zm-l">${this.MIN} %</span><span class="zm-mid">100 %</span><span class="zm-r">${this.MAX} %</span></div>

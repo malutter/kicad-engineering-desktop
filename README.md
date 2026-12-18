@@ -12,14 +12,11 @@ Switch with the button at the bottom left or **Ctrl+Shift+L**. The current versi
 
 ![Typical workflow](ui/docs/workflow.svg)
 
-## What's new in 0.2.5
+## What's new in 0.2.6
 
-- Sidebar background: diagonal PCB traces with a small current pulse, in the color of the current area.
-- **Scaling** like in a browser: Ctrl + / Ctrl − / Ctrl 0, Ctrl + mouse wheel, or *Settings → Appearance*.
-- **Update ready** button at the bottom left. The update question appears only once per new version.
-- Mouse side buttons *Back* / *Forward* are now caught by Windows itself, so they work with every mouse driver.
-- *Export BOM* is now called **Generate BOM**; *Manufacturing package* is first in the tool list.
-- Shorter texts on the *Overview*, in *Set up KiCad* and in the setup; page titles without the library path.
+- Sidebar background now looks like a real circuit board: chips and small parts as blocks, traces in all directions
+  with 45° bends, more vias and a fainter bottom layer. The current pulse is slower and appears less often.
+- **Scaling** now goes from 75 % to 150 %.
 
 ## Getting started
 
@@ -51,7 +48,7 @@ Requirements: Windows 10/11, KiCad installed.
 **Back / Forward** covers page changes, folder changes in the project explorer, part changes and stock bookings.
 
 **Scaling:** Ctrl + / Ctrl − / Ctrl 0 or Ctrl + mouse wheel, or the slider under *Settings → Appearance*
-(50 – 150 %, 100 % is marked in the middle).
+(75 – 150 %, 100 % is marked).
 
 ## Engineering Desktop
 

@@ -128,10 +128,10 @@ fn same_path_buf(a: &Path, b: &Path) -> bool {
     env::same_path(&s(a), &s(b))
 }
 
-// Skalierung der Oberfläche (wie der Zoom im Browser), 50 … 200 %
+// Skalierung der Oberfläche (wie der Zoom im Browser), 75 … 200 %
 #[tauri::command]
 fn set_zoom(window: WebviewWindow, factor: f64) -> Result<(), String> {
-    let f = if factor.is_finite() { factor.clamp(0.5, 2.0) } else { 1.0 };
+    let f = if factor.is_finite() { factor.clamp(0.75, 2.0) } else { 1.0 };
     window.set_zoom(f).map_err(|e| e.to_string())
 }
 

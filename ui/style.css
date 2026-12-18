@@ -954,28 +954,35 @@ body.row-resizing, body.row-resizing * { cursor: row-resize !important; user-sel
 @keyframes mvIn { from { opacity: 0; transform: translateY(6px) scale(.94); } }
 
 /* ------------------------------------------------------------ ruhige Bewegung im Hintergrund */
-/* Leiterbahnen einer Platine (pcb.js) in der Farbe des Programmbereichs; ab und zu schießt ein Lichtblitz durch eine
-   Bahn. Darüber liegt ein feines Rauschen (--grain). */
-#sidebar { position: relative; overflow: hidden; isolation: isolate; --pcb-a: 9%; --pcb-v: 13%; }
-[data-theme="dark"] #sidebar { --pcb-a: 13%; --pcb-v: 18%; }
+/* Schematische Platine (pcb.js) in der Farbe des Programmbereichs: Bausteine als Blöcke mit Pads, Bahnen auf Ober- und
+   Unterseite (Unterseite blasser), Durchkontaktierungen. Ab und zu läuft langsam ein Lichtpunkt eine Verbindung entlang.
+   Darüber liegt ein feines Rauschen (--grain). */
+#sidebar { position: relative; overflow: hidden; isolation: isolate; --pcb-a: 9%; --pcb-b: 5%; --pcb-v: 13%; --pcb-p: 5%; }
+[data-theme="dark"] #sidebar { --pcb-a: 13%; --pcb-b: 7%; --pcb-v: 18%; --pcb-p: 6%; }
 .side-pcb { position: absolute; inset: 0; z-index: -2; pointer-events: none; overflow: hidden; }
-.side-pcb path, .side-pcb circle { transition: stroke .6s, fill .6s; }
+.side-pcb path, .side-pcb circle, .side-pcb rect { transition: stroke .6s, fill .6s; }
 .pcb-traces path { fill: none; stroke: color-mix(in oklab, var(--accent) var(--pcb-a), transparent); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
-.pcb-vias circle { fill: var(--bg-2); stroke: color-mix(in oklab, var(--accent) var(--pcb-v), transparent); stroke-width: 1.8; }
-.pcb-pulses { filter: drop-shadow(0 0 3px color-mix(in oklab, var(--accent) 70%, transparent)); }
+.pcb-traces.bot path { stroke: color-mix(in oklab, var(--accent) var(--pcb-b), transparent); stroke-width: 1.8; }
+.pcb-parts rect { fill: color-mix(in oklab, var(--accent) var(--pcb-p), transparent); stroke: color-mix(in oklab, var(--accent) var(--pcb-v), transparent); stroke-width: 1.2; }
+.pcb-parts .pcb-silk { fill: none; }
+.pcb-parts .pcb-pin1 { fill: color-mix(in oklab, var(--accent) var(--pcb-v), transparent); stroke: none; }
+.pcb-pads rect, .pcb-pads circle { fill: color-mix(in oklab, var(--accent) var(--pcb-v), transparent); }
+.pcb-pads .pcb-thpad { fill: var(--bg-2); stroke: color-mix(in oklab, var(--accent) var(--pcb-v), transparent); stroke-width: 1.8; }
+.pcb-vias circle { fill: var(--bg-2); stroke: color-mix(in oklab, var(--accent) var(--pcb-v), transparent); stroke-width: 1.6; }
+.pcb-pulses { filter: drop-shadow(0 0 3px color-mix(in oklab, var(--accent) 60%, transparent)); }
 .pcb-pulses path {
-  fill: none; stroke: color-mix(in oklab, var(--accent) 75%, #fff); stroke-width: 2.2; stroke-linecap: round;
-  stroke-dasharray: 9 300; stroke-dashoffset: 9; opacity: 0;
-  animation: pcbPulse 10s linear infinite;
+  fill: none; stroke: color-mix(in oklab, var(--accent) 70%, #fff); stroke-width: 2.2; stroke-linecap: round;
+  stroke-dasharray: 14px var(--l); stroke-dashoffset: 14px; opacity: 0;
+  animation: pcbPulse 20s linear infinite;
 }
-[data-theme="dark"] .pcb-pulses path { stroke: color-mix(in oklab, var(--accent) 65%, #fff); }
-/* der Blitz läuft im ersten Fünftel durch die Bahn, danach ist Pause */
+[data-theme="dark"] .pcb-pulses path { stroke: color-mix(in oklab, var(--accent) 60%, #fff); }
+/* der Lichtpunkt läuft gleichmäßig im ersten Drittel durch die Verbindung, danach ist Pause */
 @keyframes pcbPulse {
-  0% { stroke-dashoffset: 9; opacity: 0; }
-  2% { opacity: .85; }
-  16% { opacity: .85; }
-  19% { stroke-dashoffset: -100; opacity: 0; }
-  100% { stroke-dashoffset: -100; opacity: 0; }
+  0% { stroke-dashoffset: 14px; opacity: 0; }
+  3% { opacity: .7; }
+  32% { opacity: .7; }
+  35% { stroke-dashoffset: calc(-1 * var(--l)); opacity: 0; }
+  100% { stroke-dashoffset: calc(-1 * var(--l)); opacity: 0; }
 }
 .side-grain { position: absolute; inset: 0; z-index: -1; pointer-events: none; background: var(--grain); mix-blend-mode: overlay; }
 /* das Logo atmet ganz leicht */
@@ -1076,16 +1083,16 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
   border: 2px solid var(--accent); box-shadow: var(--shadow-sm); position: relative; z-index: 2;
 }
 .zoom-track input[type=range]:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 4px; }
-/* Markierung bei 100 % genau in der Mitte des Reglers */
+/* Markierung bei 100 %: Lage aus --m (Anteil 0 … 1), bezogen auf den Weg der Reglermitte (Knopf 18 px) */
 .zoom-track::before {
-  content: ""; position: absolute; left: 50%; top: -1px; width: 2px; height: 16px; margin-left: -1px; border-radius: 1px;
+  content: ""; position: absolute; left: calc(9px + (100% - 18px) * var(--m, .5)); top: -1px; width: 2px; height: 16px; margin-left: -1px; border-radius: 1px;
   background: var(--text); opacity: .55; pointer-events: none; z-index: 1;
 }
 .zoom-marks { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; font-size: 11px; color: var(--faint); pointer-events: none; }
 .zoom-marks span { position: absolute; top: 0; white-space: nowrap; }
 .zoom-marks .zm-l { left: 0; }
 .zoom-marks .zm-r { right: 0; }
-.zoom-marks .zm-mid { left: 50%; transform: translateX(-50%); font-weight: 650; color: var(--text); }
+.zoom-marks .zm-mid { left: calc(9px + (100% - 18px) * var(--m, .5)); transform: translateX(-50%); font-weight: 650; color: var(--text); }
 .zoom-ctl.at100 .zm-mid { color: var(--accent); }
 .zoom-val { min-width: 54px; justify-content: center; font-variant-numeric: tabular-nums; }
 .markdown .md-img { display: block; max-width: 100%; height: auto; margin: 10px 0; }
