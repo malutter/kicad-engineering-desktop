@@ -12,11 +12,12 @@ Switch with the button at the bottom left or **Ctrl+Shift+L**. The current versi
 
 ![Typical workflow](ui/docs/workflow.svg)
 
-## What's new in 0.2.6
+## What's new in 0.2.7
 
-- Sidebar background now looks like a real circuit board: chips and small parts as blocks, traces in all directions
-  with 45° bends, more vias and a fainter bottom layer. The current pulse is slower and appears less often.
-- **Scaling** now goes from 75 % to 150 %.
+- **Four sidebar animations** to choose from under *Settings → Appearance → Animation*: *Circuit board*,
+  *Oscilloscope*, *Network* and *Data rain*, or *Off*.
+- The circuit board animation shows fewer parts and looks calmer.
+- The hint text below the scaling slider is gone.
 
 ## Getting started
 
@@ -49,6 +50,9 @@ Requirements: Windows 10/11, KiCad installed.
 
 **Scaling:** Ctrl + / Ctrl − / Ctrl 0 or Ctrl + mouse wheel, or the slider under *Settings → Appearance*
 (75 – 150 %, 100 % is marked).
+
+**Animation:** the sidebar background can show a circuit board, an oscilloscope, a network or data rain, or
+nothing. Choose under *Settings → Appearance → Animation*. The color follows the current area.
 
 ## Engineering Desktop
 
@@ -113,7 +117,7 @@ Tips:
 | Section | Contents |
 |---|---|
 | Folders | Library and project folder |
-| Appearance | Light / Auto / Dark, scaling |
+| Appearance | Light / Auto / Dark, scaling, sidebar animation |
 | Prices and stock | Critical stock level (red below it), Mouser on/off, Mouser API key |
 | Automatic price check | Daily or weekly at a set time |
 | Version | Installed and latest version, check at start, *Check for updates* |

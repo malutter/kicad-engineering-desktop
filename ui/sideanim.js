@@ -1,0 +1,272 @@
+// Hintergrund-Animation der Seitenleiste: Auswahl unter Einstellungen → Darstellung → Animation.
+//   pcb    Platine (pcb.js, SVG mit CSS-Animation)
+//   scope  Oszilloskop: Messraster, mehrere Kanäle laufen langsam durch, der Strahl hinterlässt eine Nachleuchtspur
+//   net    Netzwerk: Knoten treiben langsam, nahe Knoten sind verbunden, ab und zu läuft ein Signal über eine Kante
+//   rain   Datenregen: Spalten aus Hex-Zeichen fallen langsam, das vorderste Zeichen leuchtet
+//   off    keine Animation
+// Die Canvas-Animationen zeichnen mit ca. 30 Bildern/s, pausieren bei verdecktem Fenster und zeigen bei
+// „Bewegung reduzieren“ (Windows) nur ein ruhendes Bild. Farbe = Farbe des Programmbereichs (--accent),
+// beim Wechsel des Bereichs gleitet sie weich über.
+const SideAnim = {
+  MODES: ['pcb', 'scope', 'net', 'rain', 'off'],
+  NAMES: { pcb: 'Platine', scope: 'Oszilloskop', net: 'Netzwerk', rain: 'Datenregen', off: 'Aus' },
+  mode: 'pcb',
+  cv: null, g: null, w: 0, h: 0, dpr: 1,
+  raf: 0, last: 0, t: 0, st: null,
+  col: null,          // aktuelle Farbe [r, g, b] (gleitet zur Zielfarbe)
+  reduce: false,
+
+  async init() {
+    const side = $('#sidebar');
+    if (!side) return;
+    PcbBackdrop.init();
+    this.cv = document.createElement('canvas');
+    this.cv.className = 'side-anim';
+    this.cv.setAttribute('aria-hidden', 'true');
+    side.prepend(this.cv);
+    this.g = this.cv.getContext('2d');
+    const mq = matchMedia('(prefers-reduced-motion: reduce)');
+    this.reduce = mq.matches;
+    mq.addEventListener('change', e => { this.reduce = e.matches; this.restart(); });
+    new ResizeObserver(() => this.resize()).observe(side);
+    document.addEventListener('visibilitychange', () => this.restart());
+    const v = await Settings.get('SideAnimation').catch(() => null);
+    this.set(this.MODES.includes(v) ? v : 'pcb', false);
+  },
+
+  set(mode, save = true) {
+    if (!this.MODES.includes(mode)) mode = 'pcb';
+    this.mode = mode;
+    if (save) Settings.set('SideAnimation', mode);
+    PcbBackdrop.show(mode === 'pcb');
+    const canvas = mode !== 'pcb' && mode !== 'off';
+    if (this.cv) this.cv.style.display = canvas ? '' : 'none';
+    this.st = null;
+    this.resize(true);
+  },
+
+  // Auswahl für die Einstellungen
+  control() {
+    const c = h(`<div class="seg anim-seg">${this.MODES.map(k => `<button data-k="${k}" class="${this.mode === k ? 'on' : ''}">${this.NAMES[k]}</button>`).join('')}</div>`);
+    $$('button', c).forEach(b => b.onclick = () => { this.set(b.dataset.k); $$('button', c).forEach(x => x.classList.toggle('on', x === b)); });
+    return c;
+  },
+
+  resize(force) {
+    if (!this.cv) return;
+    const side = $('#sidebar');
+    const w = Math.ceil(side.clientWidth), h = Math.ceil(side.clientHeight), dpr = window.devicePixelRatio || 1;
+    if (!force && w === this.w && h === this.h && dpr === this.dpr) return;
+    this.w = w; this.h = h; this.dpr = dpr;
+    this.cv.width = Math.max(1, Math.round(w * dpr));
+    this.cv.height = Math.max(1, Math.round(h * dpr));
+    this.cv.style.width = w + 'px';
+    this.cv.style.height = h + 'px';
+    this.st = null;
+    this.restart();
+  },
+
+  restart() {
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    if (!this.cv || this.cv.style.display === 'none' || !this.w || !this.h) return;
+    this.last = 0;
+    if (this.reduce || document.hidden) { this.frame(0, true); return; }
+    const loop = now => {
+      this.raf = requestAnimationFrame(loop);
+      if (now - this.last < 32) return;            // ca. 30 Bilder/s reichen für ruhige Bewegung
+      const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0;
+      this.last = now;
+      this.frame(dt, false);
+    };
+    this.raf = requestAnimationFrame(loop);
+  },
+
+  // Farbe des Programmbereichs als [r, g, b]
+  accent() {
+    const s = getComputedStyle($('#sidebar')).getPropertyValue('--accent').trim();
+    const m = /^#([0-9a-f]{6})$/i.exec(s);
+    if (m) { const n = parseInt(m[1], 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
+    const r = /rgba?\(\s*([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)/.exec(s);
+    return r ? [+r[1], +r[2], +r[3]] : [91, 140, 255];
+  },
+  rgba(a, mix = 0) {
+    const [r, g, b] = this.col.map(v => v + (255 - v) * mix);
+    return `rgba(${r | 0},${g | 0},${b | 0},${a.toFixed(3)})`;
+  },
+
+  frame(dt, still) {
+    const tgt = this.accent();
+    if (!this.col) this.col = tgt.slice();
+    const k = still ? 1 : Math.min(1, dt * 3);
+    this.col = this.col.map((v, i) => v + (tgt[i] - v) * k);
+    this.t += dt;
+    const g = this.g, dark = document.documentElement.dataset.theme === 'dark';
+    g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    g.clearRect(0, 0, this.w, this.h);
+    const f = this[this.mode];
+    if (typeof f === 'function') f.call(this, g, this.w, this.h, dt, dark ? 1.4 : 1);
+  },
+
+  rnd(seed) {
+    let s = seed >>> 0;
+    return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  },
+
+  // ---------------------------------------------------------------- Oszilloskop
+  scope(g, w, h, dt, L) {
+    if (!this.st) {
+      const r = this.rnd(7);
+      // Kanäle gleichmäßig über die Höhe; jeder hat eine eigene Signalform
+      const kinds = ['sine', 'square', 'am', 'saw'];
+      const n = Math.max(2, Math.min(4, Math.round(h / 220)));
+      this.st = {
+        ch: Array.from({ length: n }, (_, i) => ({ kind: kinds[i % kinds.length], y: h * (i + 0.5) / n, amp: Math.min(26, h / n * 0.28), f: 0.018 + r() * 0.02, ph: r() * 6 })),
+        sweep: 0,
+      };
+    }
+    const S = this.st, div = 36;
+    // Messraster mit feinen Teilstrichen auf den Mittellinien
+    g.lineWidth = 1;
+    g.strokeStyle = this.rgba(0.05 * L);
+    g.beginPath();
+    for (let x = (w % div) / 2; x <= w; x += div) { g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, h); }
+    for (let y = (h % div) / 2; y <= h; y += div) { g.moveTo(0, y + 0.5); g.lineTo(w, y + 0.5); }
+    g.stroke();
+    g.strokeStyle = this.rgba(0.07 * L);
+    g.beginPath();
+    for (const c of S.ch) for (let x = 0; x <= w; x += div / 5) { g.moveTo(x + 0.5, c.y - 2); g.lineTo(x + 0.5, c.y + 2); }
+    g.stroke();
+
+    // Strahl läuft von links nach rechts; hinter ihm verblasst die Spur
+    const period = 7;
+    S.sweep = (S.sweep + dt / period) % 1;
+    const sx = S.sweep * (w + 40) - 20;
+    const val = (c, x) => {
+      const p = x * c.f + c.ph + this.t * 0.25;
+      switch (c.kind) {
+        case 'square': { const s = Math.sin(p); return Math.tanh(s * 6); }
+        case 'am': return Math.sin(p * 2.2) * (0.35 + 0.65 * Math.abs(Math.sin(p * 0.18)));
+        case 'saw': { const q = (p / (Math.PI * 2)) % 1; return q < 0.85 ? q / 0.85 * 2 - 1 : 1 - (q - 0.85) / 0.15 * 2; }
+        default: return Math.sin(p) * 0.8 + Math.sin(p * 3.1) * 0.15;
+      }
+    };
+    g.lineWidth = 1.6;
+    g.lineJoin = 'round';
+    const step = 3, seg = 18;
+    for (const c of S.ch) {
+      // in kurzen Abschnitten zeichnen, damit die Helligkeit mit dem Abstand zum Strahl abnimmt
+      for (let x0 = 0; x0 < w; x0 += seg) {
+        let age = (sx - x0) / (w + 40);
+        if (age < 0) age += 1;
+        const a = (0.07 + 0.15 * Math.pow(1 - age, 2)) * L;
+        g.strokeStyle = this.rgba(a);
+        g.beginPath();
+        for (let x = x0; x <= Math.min(w, x0 + seg); x += step) {
+          const y = c.y - val(c, x) * c.amp;
+          x === x0 ? g.moveTo(x, y) : g.lineTo(x, y);
+        }
+        g.stroke();
+      }
+      // Leuchtpunkt am Strahl
+      if (sx >= 0 && sx <= w) {
+        const y = c.y - val(c, sx) * c.amp;
+        const gr = g.createRadialGradient(sx, y, 0, sx, y, 9);
+        gr.addColorStop(0, this.rgba(0.45 * L, 0.4));
+        gr.addColorStop(1, this.rgba(0));
+        g.fillStyle = gr;
+        g.fillRect(sx - 9, y - 9, 18, 18);
+      }
+    }
+  },
+
+  // ---------------------------------------------------------------- Netzwerk
+  net(g, w, h, dt, L) {
+    if (!this.st) {
+      const r = this.rnd(11);
+      const n = Math.max(10, Math.min(46, Math.round(w * h / 5200)));
+      this.st = {
+        nodes: Array.from({ length: n }, () => {
+          const a = r() * Math.PI * 2, v = 4 + r() * 7;
+          return { x: r() * w, y: r() * h, vx: Math.cos(a) * v, vy: Math.sin(a) * v, s: 1.2 + r() * 1.6 };
+        }),
+        sig: [], next: 1.5, r,
+      };
+    }
+    const S = this.st, R = Math.min(110, Math.max(70, w * 0.5));
+    for (const p of S.nodes) {
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      if (p.x < -10) p.x = w + 10; else if (p.x > w + 10) p.x = -10;
+      if (p.y < -10) p.y = h + 10; else if (p.y > h + 10) p.y = -10;
+    }
+    // Kanten
+    g.lineWidth = 1;
+    const N = S.nodes, edges = [];
+    for (let i = 0; i < N.length; i++) for (let j = i + 1; j < N.length; j++) {
+      const d = Math.hypot(N[i].x - N[j].x, N[i].y - N[j].y);
+      if (d > R) continue;
+      edges.push([i, j]);
+      g.strokeStyle = this.rgba(0.13 * L * (1 - d / R));
+      g.beginPath(); g.moveTo(N[i].x, N[i].y); g.lineTo(N[j].x, N[j].y); g.stroke();
+    }
+    // Knoten
+    g.fillStyle = this.rgba(0.2 * L);
+    for (const p of N) { g.beginPath(); g.arc(p.x, p.y, p.s, 0, Math.PI * 2); g.fill(); }
+    // ab und zu ein Signal, das über eine Kante läuft
+    S.next -= dt;
+    if (S.next <= 0 && edges.length) {
+      const [a, b] = edges[Math.floor(S.r() * edges.length)];
+      S.sig.push(S.r() < 0.5 ? { a, b, t: 0 } : { a: b, b: a, t: 0 });
+      S.next = 1.2 + S.r() * 2.5;
+    }
+    S.sig = S.sig.filter(s => (s.t += dt / 1.6) < 1);
+    for (const s of S.sig) {
+      const A = N[s.a], B = N[s.b];
+      if (Math.hypot(A.x - B.x, A.y - B.y) > R * 1.2) continue;
+      const x = A.x + (B.x - A.x) * s.t, y = A.y + (B.y - A.y) * s.t;
+      const al = Math.sin(s.t * Math.PI) * 0.55 * L;
+      const gr = g.createRadialGradient(x, y, 0, x, y, 7);
+      gr.addColorStop(0, this.rgba(al, 0.4));
+      gr.addColorStop(1, this.rgba(0));
+      g.fillStyle = gr;
+      g.fillRect(x - 7, y - 7, 14, 14);
+    }
+  },
+
+  // ---------------------------------------------------------------- Datenregen
+  rain(g, w, h, dt, L) {
+    const CW = 16, CH = 17, CHARS = '0123456789ABCDEF';
+    if (!this.st) {
+      const r = this.rnd(23);
+      const cols = Math.ceil(w / CW);
+      this.st = {
+        r,
+        cols: Array.from({ length: cols }, () => ({
+          y: r() * (h + 300) - 150, v: 14 + r() * 22, len: 6 + Math.floor(r() * 10),
+          ch: Array.from({ length: Math.ceil(h / CH) + 20 }, () => CHARS[Math.floor(r() * 16)]),
+        })),
+      };
+    }
+    const S = this.st;
+    S.font = S.font || `500 12px ${getComputedStyle(document.body).getPropertyValue('--mono').trim() || 'Consolas, monospace'}`;
+    g.font = S.font;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    S.cols.forEach((c, i) => {
+      c.y += c.v * dt;
+      if (c.y - c.len * CH > h) { c.y = -S.r() * 200; c.v = 14 + S.r() * 22; c.len = 6 + Math.floor(S.r() * 10); }
+      // ab und zu wechselt ein Zeichen
+      if (S.r() < dt * 1.5) c.ch[Math.floor(S.r() * c.ch.length)] = CHARS[Math.floor(S.r() * 16)];
+      const x = i * CW + CW / 2 + (w % CW) / 2 - CW / 2;
+      const head = Math.floor(c.y / CH);
+      for (let k = 0; k < c.len; k++) {
+        const row = head - k;
+        const y = row * CH + CH / 2;
+        if (y < -CH || y > h + CH) continue;
+        const a = (k === 0 ? 0.34 : 0.16 * (1 - k / c.len)) * L;
+        g.fillStyle = this.rgba(a, k === 0 ? 0.35 : 0);
+        g.fillText(c.ch[((row % c.ch.length) + c.ch.length) % c.ch.length], x, y);
+      }
+    });
+  },
+};

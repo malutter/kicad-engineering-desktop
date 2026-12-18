@@ -959,7 +959,8 @@ body.row-resizing, body.row-resizing * { cursor: row-resize !important; user-sel
    Darüber liegt ein feines Rauschen (--grain). */
 #sidebar { position: relative; overflow: hidden; isolation: isolate; --pcb-a: 9%; --pcb-b: 5%; --pcb-v: 13%; --pcb-p: 5%; }
 [data-theme="dark"] #sidebar { --pcb-a: 13%; --pcb-b: 7%; --pcb-v: 18%; --pcb-p: 6%; }
-.side-pcb { position: absolute; inset: 0; z-index: -2; pointer-events: none; overflow: hidden; }
+.side-pcb, .side-anim { position: absolute; inset: 0; z-index: -2; pointer-events: none; overflow: hidden; }
+.anim-seg { flex-wrap: wrap; }
 .side-pcb path, .side-pcb circle, .side-pcb rect { transition: stroke .6s, fill .6s; }
 .pcb-traces path { fill: none; stroke: color-mix(in oklab, var(--accent) var(--pcb-a), transparent); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
 .pcb-traces.bot path { stroke: color-mix(in oklab, var(--accent) var(--pcb-b), transparent); stroke-width: 1.8; }

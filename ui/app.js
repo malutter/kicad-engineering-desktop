@@ -36,7 +36,7 @@ const App = {
     // das Programm startet immer im Engineering Desktop
     this.applyMode('eng');
     Grain.init();
-    PcbBackdrop.init();
+    SideAnim.init();
     ActionHistory.init();
     Zoom.init();
     $$('#themeSwitch button').forEach(b => b.onclick = () => this.setTheme(b.dataset.themeMode));

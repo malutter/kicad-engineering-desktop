@@ -314,7 +314,7 @@ const I18N_EN = {
   'Alle Ordner zuklappen': 'Collapse all folders', 'Ist eine neuere Version da, erscheint unten links „Update bereit“. Das Programm wird dann aktualisiert und neu gestartet; Bibliothek, Einstellungen und Lager bleiben erhalten.': 'When a newer version is available, “Update ready” appears at the bottom left. The program is then updated and restarted; library, settings and stock are kept.',
   'Update bereit': 'Update ready',
   'Skalierung:': 'Scaling:', 'Skalierung: {0} %': 'Scaling: {0} %',
-  'Vergrößert oder verkleinert alles wie im Browser. Auch mit Strg + / Strg − / Strg 0 oder Strg + Mausrad.': 'Makes everything larger or smaller, like in a browser. Also with Ctrl + / Ctrl − / Ctrl 0 or Ctrl + mouse wheel.',
+  'Animation:': 'Animation:', 'Platine': 'Circuit board', 'Oszilloskop': 'Oscilloscope', 'Netzwerk': 'Network', 'Datenregen': 'Data rain', 'Aus': 'Off',
 'Kein Bibliotheksordner': 'Not a library folder', 'Ordner anlegen': 'Create folders', 'Anderen Ordner wählen': 'Choose another folder',
   'Im Ordner „{0}“ fehlen die Unterordner „symbols“ und „footprints“.': 'The folder “{0}” has no subfolders “symbols” and “footprints”.',
   'Sollen sie angelegt werden? Der Ordner wird dann als neue, leere Bibliothek verwendet.': 'Create them? The folder is then used as a new, empty library.',

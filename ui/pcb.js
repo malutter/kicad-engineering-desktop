@@ -24,6 +24,13 @@ const PcbBackdrop = {
     this.layout();
   },
 
+  // ein- und ausblenden (Auswahl unter Einstellungen → Darstellung → Animation)
+  show(on) {
+    if (!this.el) return;
+    this.el.style.display = on ? '' : 'none';
+    if (on) { this.w = 0; this.layout(); }
+  },
+
   // fester Zufall, damit das Muster bei gleicher Größe gleich bleibt
   rng(seed) {
     let s = seed >>> 0;
@@ -37,6 +44,7 @@ const PcbBackdrop = {
     const side = $('#sidebar');
     if (!side || !this.el) return;
     const w = Math.ceil(side.clientWidth), h = Math.ceil(side.clientHeight);
+    if (this.el.style.display === 'none') return;
     if (!w || !h || (Math.abs(w - this.w) < 2 && Math.abs(h - this.h) < 40)) return;
     this.w = w; this.h = h;
     const svg = this.el;
@@ -104,15 +112,15 @@ const PcbBackdrop = {
     };
 
     const area = w * h, narrow = w < 140;
-    const nIc = narrow ? Math.max(1, Math.round(h / 420)) : Math.max(2, Math.round(area / 38000));
+    const nIc = narrow ? Math.max(1, Math.round(h / 700)) : Math.max(1, Math.round(area / 70000));
     for (let k = 0; k < nIc; k++) {
       const quad = !narrow && r() < 0.45;
       const s = quad ? ri(5, 7) : ri(4, 7);
       const bw = quad ? s : ri(3, 4), bh = s;
       tryPlace(bw, bh, 2, quad ? 'lrtb' : 'lr', 'ic');
     }
-    if (!narrow && h > 500) tryPlace(0, ri(4, 6) * 2, 2, '', 'hdr');
-    const nRc = Math.max(3, Math.round(area / 9000));
+    if (!narrow && h > 700) tryPlace(0, ri(3, 5) * 2, 2, '', 'hdr');
+    const nRc = Math.max(2, Math.round(area / 20000));
     for (let k = 0; k < nRc; k++) {
       const horiz = r() < 0.6;
       tryPlace(horiz ? 1 : 0, horiz ? 0 : 1, 1, '', 'rc');
@@ -293,7 +301,7 @@ const PcbBackdrop = {
       }
     }
     // einzelne Durchkontaktierungen (Masse-Stitching) in freien Bereichen
-    const nStitch = Math.round(area / 10000);
+    const nStitch = Math.round(area / 22000);
     for (let k = 0, t = 0; k < nStitch && t < 200; t++) {
       const q = { i: ri(M + 1, NX - M - 2), j: ri(M + 1, NY - M - 2) };
       if (!okVia(q) || keep[idx(q.i, q.j)]) continue;

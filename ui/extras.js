@@ -349,7 +349,7 @@ const SettingsPage = {
     const th = h(`<div class="seg">${[['Light', 'Hell'], ['Auto', 'Automatisch'], ['Dark', 'Dunkel']].map(([k, t]) => `<button data-k="${k}" class="${App.themeMode === k ? 'on' : ''}">${t}</button>`).join('')}</div>`);
     $$('button', th).forEach(b => b.onclick = () => { App.setTheme(b.dataset.k); $$('button', th).forEach(x => x.classList.toggle('on', x === b)); });
     sec('Darstellung', '', [row('Farben:', th), h('<div class="hint-text">„Automatisch“ übernimmt die Windows-Einstellung (Einstellungen → Personalisierung → Farben → Hell/Dunkel) und wechselt mit ihr.</div>'),
-      row('Skalierung:', Zoom.control()), h('<div class="hint-text">Vergrößert oder verkleinert alles wie im Browser. Auch mit Strg + / Strg − / Strg 0 oder Strg + Mausrad.</div>')]);
+      row('Skalierung:', Zoom.control()), row('Animation:', SideAnim.control())]);
 
     // Preise und Lager
     // Kritischer Lagerbestand: erst mit „Übernehmen“ gültig (Knopf rechts, direkt über „Mouser-API-Key …“,
