@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 150" width="760" height="150" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <linearGradient id="eng" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b6cf6"/><stop offset="1" stop-color="#5b4cf0"/></linearGradient>
+    <linearGradient id="lib" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d32f45"/><stop offset="1" stop-color="#e8562e"/></linearGradient>
+    <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#8a93a6"/></marker>
+  </defs>
+  <rect x="1" y="1" width="758" height="148" rx="14" fill="#ffffff" stroke="#d5d9e2"/>
+  <g font-size="12" text-anchor="middle">
+    <rect x="18" y="30" width="128" height="78" rx="10" fill="url(#lib)"/>
+    <text x="82" y="58" fill="#fff" font-weight="700">1 Library</text>
+    <text x="82" y="76" fill="#fff" font-size="10.5">add and maintain</text><text x="82" y="90" fill="#fff" font-size="10.5">parts, own stock</text>
+    <rect x="166" y="30" width="128" height="78" rx="10" fill="url(#eng)"/>
+    <text x="230" y="58" fill="#fff" font-weight="700">2 Prices</text>
+    <text x="230" y="76" fill="#fff" font-size="10.5">Check prices &amp; stock</text><text x="230" y="90" fill="#fff" font-size="10.5">(LCSC, Mouser)</text>
+    <rect x="314" y="30" width="128" height="78" rx="10" fill="url(#eng)"/>
+    <text x="378" y="58" fill="#fff" font-weight="700">3 Design</text>
+    <text x="378" y="76" fill="#fff" font-size="10.5">new project / revision,</text><text x="378" y="90" fill="#fff" font-size="10.5">work in KiCad</text>
+    <rect x="462" y="30" width="128" height="78" rx="10" fill="url(#eng)"/>
+    <text x="526" y="58" fill="#fff" font-weight="700">4 Check</text>
+    <text x="526" y="76" fill="#fff" font-size="10.5">Check project:</text><text x="526" y="90" fill="#fff" font-size="10.5">ERC, DRC, stock, cost</text>
+    <rect x="610" y="30" width="132" height="78" rx="10" fill="url(#eng)"/>
+    <text x="676" y="58" fill="#fff" font-weight="700">5 Manufacture</text>
+    <text x="676" y="76" fill="#fff" font-size="10.5">Manufacturing package</text><text x="676" y="90" fill="#fff" font-size="10.5">or BOM / Gerber</text>
+  </g>
+  <g stroke="#8a93a6" stroke-width="2" marker-end="url(#a)">
+    <line x1="148" y1="69" x2="162" y2="69"/><line x1="296" y1="69" x2="310" y2="69"/><line x1="444" y1="69" x2="458" y2="69"/><line x1="592" y1="69" x2="606" y2="69"/>
+  </g>
+  <g font-size="10" fill="#6b7385" text-anchor="middle">
+    <text x="82" y="130">Library Desktop (red)</text><text x="452" y="130">Engineering Desktop (blue)</text>
+  </g>
+</svg>

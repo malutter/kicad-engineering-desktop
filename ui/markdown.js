@@ -1,4 +1,4 @@
-// kleiner Markdown-Leser für die README (Überschriften, Listen, Tabellen, Code, Zitate, Links)
+// kleiner Markdown-Leser für die README (Überschriften, Listen, Tabellen, Code, Zitate, Links, Abbildungen)
 const Markdown = (() => {
   function slug(s) {
     return s.toLowerCase().replace(/<[^>]+>/g, '').replace(/[`*_]/g, '').trim()
@@ -10,6 +10,9 @@ const Markdown = (() => {
     const codes = [];
     s = s.replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
     s = esc(s);
+    // Abbildungen der README (ui/docs/…): im Programm aus dem eingebetteten Ordner docs/ laden, nur relative Pfade
+    s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (all, t, u) => /^[\w./-]+$/.test(u) && !/^\/|\.\./.test(u)
+      ? `<img class="md-img" alt="${t}" src="${u.replace(/^ui\//, '')}">` : '');
     s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, t, u) => `<a href="${u}" data-href="${u}">${t}</a>`);
     s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     s = s.replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');

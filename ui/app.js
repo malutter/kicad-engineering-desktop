@@ -36,7 +36,9 @@ const App = {
     // das Programm startet immer im Engineering Desktop
     this.applyMode('eng');
     Grain.init();
+    PcbBackdrop.init();
     ActionHistory.init();
+    Zoom.init();
     $$('#themeSwitch button').forEach(b => b.onclick = () => this.setTheme(b.dataset.themeMode));
     $('#btnRefresh').onclick = () => this.refreshCurrent();
     document.addEventListener('keydown', e => {
@@ -117,7 +119,6 @@ const App = {
     this.scriptsDir = info.scripts_dir;
     this.scriptsEmbedded = info.scripts_embedded;
     this.scriptsError = info.scripts_error;
-    $('#libPath').textContent = this.lib ? 'Bibliothek: ' + this.lib : 'kein Bibliotheksordner gewählt';
   },
 
   // liefert ein Promise, das erfüllt ist, wenn die Seite sichtbar und eingelesen ist

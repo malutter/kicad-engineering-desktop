@@ -18,7 +18,7 @@
   - Bauteile mit "Nicht bestuecken" (DNP) oder "Von Stueckliste ausschliessen" werden weggelassen.
   - Gruppiert wird nach LCSC-Nummer, Wert und Footprint.
 
-  Aufruf:  KiCad Engineering Desktop -> Werkzeuge -> BOM exportieren
+  Aufruf:  KiCad Engineering Desktop -> Werkzeuge -> BOM erzeugen
            (oder Schaltplan/Projekt auf "KiCadEngineeringDesktop.exe" ziehen)
            Optionen: -Platinen 10  (Anzahl Platinen: Bestellmenge je Position = Menge pro Platine x Platinen)
                      -Dateien "LCSC,BOM,Mouser,JLCPCB"  (welche Listen; Standard LCSC,BOM)

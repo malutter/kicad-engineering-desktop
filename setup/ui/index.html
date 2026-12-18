@@ -173,9 +173,9 @@ const T = {
     title_uninstall: 'Remove KiCad Engineering Desktop',
     version: 'Version {v}',
     opt_user_b: 'Only for me',
-    opt_user_s: 'No administrator rights needed. Only the current Windows user can start the program.',
+    opt_user_s: 'No admin rights needed. Only for the current user.',
     opt_all_b: 'For all users of this PC',
-    opt_all_s: 'Administrator rights needed. Every user has their own settings and their own stock.',
+    opt_all_s: 'Admin rights needed. Settings and stock per user.',
     dir_label: 'Installation folder',
     browse: 'Browse …',
     startmenu: 'Start menu entry',
@@ -209,9 +209,9 @@ const T = {
     title_uninstall: 'KiCad Engineering Desktop entfernen',
     version: 'Version {v}',
     opt_user_b: 'Nur für mich',
-    opt_user_s: 'Keine Administratorrechte nötig. Nur der aktuelle Windows-Benutzer kann das Programm starten.',
+    opt_user_s: 'Ohne Adminrechte. Nur für den aktuellen Benutzer.',
     opt_all_b: 'Für alle Benutzer dieses PCs',
-    opt_all_s: 'Administratorrechte nötig. Jeder Benutzer hat eigene Einstellungen und ein eigenes Lager.',
+    opt_all_s: 'Mit Adminrechten. Einstellungen und Lager je Benutzer.',
     dir_label: 'Installationsordner',
     browse: 'Durchsuchen …',
     startmenu: 'Eintrag im Startmenü',
@@ -387,7 +387,7 @@ async function doInstall(dir, all) {
     dir, all, desktop: $('desktop').checked, startmenu: $('startmenu').checked, launch: $('launch').checked
   });
   $('dir').value = dir;
-  finish('done_installed', null, { v: info.version }, true, installedExe);
+  finish('done_installed', null, { v: info.version }, true);
 }
 
 $('update').onclick = async () => {

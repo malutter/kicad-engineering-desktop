@@ -231,7 +231,7 @@ const Lager = {
     const v = await formDialog({
       title: 'Eigener Bestand', text: p.symbol + (prop(p, 'LCSC') ? '  ·  ' + prop(p, 'LCSC') : ''), ok: 'Speichern', kind: 'info',
       fields: [{ id: 'n', label: 'Stück im eigenen Lager (leer = nicht erfasst)', type: 'number', value: cur >= 0 ? String(cur) : '' },
-        { id: 'note', type: 'note', label: 'Gespeichert in %APPDATA%\\KiCadEngineeringDesktop\\stock.json (neben settings.txt). „BOM exportieren“ und „Projekt prüfen“ ziehen den Bestand auf Wunsch von der Bestellmenge ab.' }],
+        { id: 'note', type: 'note', label: 'Gespeichert in %APPDATA%\\KiCadEngineeringDesktop\\stock.json (neben settings.txt). „BOM erzeugen“ und „Projekt prüfen“ ziehen den Bestand auf Wunsch von der Bestellmenge ab.' }],
       validate: v => v.n === '' || /^\d+$/.test(v.n.trim()) ? null : 'Bitte eine ganze Zahl eingeben.',
     });
     if (!v) return;
@@ -348,7 +348,8 @@ const SettingsPage = {
     // Darstellung
     const th = h(`<div class="seg">${[['Light', 'Hell'], ['Auto', 'Automatisch'], ['Dark', 'Dunkel']].map(([k, t]) => `<button data-k="${k}" class="${App.themeMode === k ? 'on' : ''}">${t}</button>`).join('')}</div>`);
     $$('button', th).forEach(b => b.onclick = () => { App.setTheme(b.dataset.k); $$('button', th).forEach(x => x.classList.toggle('on', x === b)); });
-    sec('Darstellung', '', [row('Farben:', th), h('<div class="hint-text">„Automatisch“ übernimmt die Windows-Einstellung (Einstellungen → Personalisierung → Farben → Hell/Dunkel) und wechselt mit ihr.</div>')]);
+    sec('Darstellung', '', [row('Farben:', th), h('<div class="hint-text">„Automatisch“ übernimmt die Windows-Einstellung (Einstellungen → Personalisierung → Farben → Hell/Dunkel) und wechselt mit ihr.</div>'),
+      row('Skalierung:', Zoom.control()), h('<div class="hint-text">Vergrößert oder verkleinert alles wie im Browser. Auch mit Strg + / Strg − / Strg 0 oder Strg + Mausrad.</div>')]);
 
     // Preise und Lager
     // Kritischer Lagerbestand: erst mit „Übernehmen“ gültig (Knopf rechts, direkt über „Mouser-API-Key …“,
@@ -439,7 +440,7 @@ const SettingsPage = {
       srow('Auf GitHub:', upd),
       srow('Updates:', chk('beim Start auf GitHub nach einer neueren Version suchen', auto, v => Settings.set('TauriUpdateCheck', v ? '1' : '0'))),
       btnRow = srow('', [checkBtn, updBtn]),
-      h('<div class="hint-text upd-hint">„Nach Updates suchen“ fragt das neueste Release auf GitHub ab. Ist eine neuere Version da, fragt „Update installieren …“ einmal nach; nach dem Bestätigen schließt sich das Programm, wird ohne weitere Fenster im selben Ordner aktualisiert und startet danach wieder. Bibliothek, Einstellungen und Lager bleiben erhalten.</div>'),
+      h('<div class="hint-text upd-hint">Ist eine neuere Version da, erscheint unten links „Update bereit“. Das Programm wird dann aktualisiert und neu gestartet; Bibliothek, Einstellungen und Lager bleiben erhalten.</div>'),
     ]);
     verCard.classList.add('folders');
     btnRow.classList.add('upd-row');
@@ -699,6 +700,81 @@ const AutoPrices = {
   },
 };
 
+// ================================================================== Skalierung der Oberfläche (wie der Zoom im Browser)
+// Strg + / Strg − / Strg 0 und Strg + Mausrad, Schieberegler unter Einstellungen → Darstellung. Gespeichert als UiZoom (Prozent).
+const Zoom = {
+  MIN: 50, MAX: 150,
+  STEPS: [50, 67, 75, 80, 90, 100, 110, 125, 150],
+  value: 100,
+  async init() {
+    const v = parseInt(await Settings.get('UiZoom').catch(() => null), 10);
+    this.value = isNaN(v) ? 100 : this.clamp(v);
+    if (this.value !== 100) this.apply();
+    document.addEventListener('keydown', e => {
+      if (!e.ctrlKey || e.altKey) return;
+      if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') { e.preventDefault(); this.step(1); }
+      else if (e.key === '-' || e.code === 'NumpadSubtract') { e.preventDefault(); this.step(-1); }
+      else if (e.key === '0' || e.code === 'Numpad0') { e.preventDefault(); this.set(100); }
+    });
+    let last = 0;
+    document.addEventListener('wheel', e => {
+      if (!e.ctrlKey || e.defaultPrevented) return;
+      e.preventDefault();
+      const now = Date.now();
+      if (now - last < 120 || !e.deltaY) return;
+      last = now;
+      this.step(e.deltaY < 0 ? 1 : -1);
+    }, { passive: false });
+  },
+  clamp(v) { return Math.max(this.MIN, Math.min(this.MAX, Math.round(v))); },
+  step(dir) {
+    const v = this.value;
+    const next = dir > 0 ? this.STEPS.find(s => s > v) : [...this.STEPS].reverse().find(s => s < v);
+    if (next != null) this.set(next);
+  },
+  set(v) {
+    v = this.clamp(v);
+    if (v === this.value) { this.sync(); return; }
+    this.value = v;
+    this.apply();
+    Settings.set('UiZoom', v);
+    this.sync();
+    status('Skalierung: ' + v + ' %');
+  },
+  apply() { invoke('set_zoom', { factor: this.value / 100 }).catch(e => console.warn(e)); },
+  // Schieberegler in den Einstellungen anpassen
+  sync() {
+    $$('.zoom-ctl').forEach(c => { $('input', c).value = this.value; $('.zoom-val', c).textContent = this.value + ' %'; this.fill(c); });
+  },
+  fill(c) {
+    const i = $('input', c);
+    i.style.setProperty('--p', ((i.value - this.MIN) / (this.MAX - this.MIN) * 100) + '%');
+    c.classList.toggle('at100', +i.value === 100);
+  },
+  // Regler 50 … 150 %, 100 % genau in der Mitte mit Markierung; übernommen wird beim Loslassen
+  control() {
+    const c = h(`<div class="zoom-ctl" data-no-i18n>
+        <div class="zoom-track">
+          <input type="range" min="${this.MIN}" max="${this.MAX}" step="5" value="${this.value}" aria-label="Skalierung">
+          <div class="zoom-marks"><span class="zm-l">${this.MIN} %</span><span class="zm-mid">100 %</span><span class="zm-r">${this.MAX} %</span></div>
+        </div>
+        <span class="pill info zoom-val">${this.value} %</span>
+        <button class="btn small-btn zoom-reset"><span class="lbl-both"><span lang="de">Zurücksetzen</span><span lang="en">Reset</span></span></button>
+      </div>`);
+    const i = $('input', c);
+    $('.zoom-reset', c).onclick = () => this.set(100);
+    i.addEventListener('input', () => {
+      // in der Nähe von 100 % einrasten
+      if (Math.abs(i.value - 100) <= 3) i.value = 100;
+      $('.zoom-val', c).textContent = i.value + ' %';
+      this.fill(c);
+    });
+    i.addEventListener('change', () => this.set(+i.value));
+    this.fill(c);
+    return c;
+  },
+};
+
 // ================================================================== Updates über GitHub
 const Updates = {
   DEFAULT_REPO: 'https://github.com/malutter/kicad-engineering-desktop',
@@ -723,14 +799,37 @@ const Updates = {
     r.remote_version = String(r.tag || '').replace(/^v/i, '') || null;
     r.newer = !!r.remote_version && this.cmp(r.remote_version, App.version) > 0;
     this.cache = { t: Date.now(), r };
+    // neuere Version gefunden (beim Start oder unter Einstellungen): Knopf unten links einblenden
+    if (r.newer && !this.prompting) this.showBadge(r);
     return r;
+  },
+  // Knopf „Update bereit“ über dem Umschalter Engineering / Library Desktop; erscheint mit einer sanften Überblendung
+  showBadge(r) {
+    const b = $('#updSwitch');
+    if (!b) return;
+    this.found = r;
+    $('#updName').textContent = 'Version ' + r.remote_version;
+    b.onclick = () => installUpdate(this.found);
+    if (!b.hidden) return;
+    b.hidden = false;
+    b.classList.remove('in');
+    void b.offsetWidth;
+    b.classList.add('in');
   },
   async check(manual) {
     if (manual) status('Suche nach Updates …');
     try {
-      const r = await this.info(manual);
+      this.prompting = true;
+      let r;
+      try { r = await this.info(manual); } finally { this.prompting = false; }
       if (r.newer) {
-        if (await confirmUpdate(r)) installUpdate(r, true);
+        // die Frage „Update installieren?“ kommt nur einmal je neuer Version; danach bleibt der Knopf unten links
+        const asked = await Settings.get('UpdatePromptVersion');
+        if (manual || asked !== r.remote_version) {
+          Settings.set('UpdatePromptVersion', r.remote_version);
+          if (await confirmUpdate(r)) { installUpdate(r, true); return; }
+        }
+        this.showBadge(r);
       } else if (manual) {
         msg.info(`Kein Update: Version ${App.version} ist aktuell.`);
       }

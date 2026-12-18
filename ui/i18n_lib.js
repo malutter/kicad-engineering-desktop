@@ -179,7 +179,7 @@ I18N.build({ '{0} · gelöscht {1}': '{0} · deleted {1}' });
 
 // Version 0.2.1: Stücklisten- und Gerber-Auswahl, Prüfbericht, Projekt bereinigen, Tabellen im Library Desktop, Fiducials/Testpunkte
 I18N.build({
-  // BOM exportieren
+  // BOM erzeugen
   'Erzeugt aus einem Schaltplan (.kicad_sch oder .kicad_pro) im Unterordner „bom“ die gewählten Stücklisten (CSV) für Bestellung, Kosten und Bestückung. Die Datei kann auch auf das Fenster gezogen werden.': 'Creates the selected BOMs (CSV) for ordering, costs and assembly from a schematic (.kicad_sch or .kicad_pro) in the “bom” subfolder. The file can also be dropped onto the window.',
   'Dateien:': 'Files:', 'LCSC-Bestellliste': 'LCSC order list', 'Kostenübersicht': 'Cost overview', 'Mouser-Bestellliste': 'Mouser order list', 'JLCPCB-Bestückungs-BOM': 'JLCPCB assembly BOM',
   '{0} (…{1})': '{0} (…{1})',

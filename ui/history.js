@@ -21,11 +21,18 @@ const ActionHistory = {
     document.addEventListener('mouseup', e => {
       if (!side(e)) return;
       e.preventDefault(); e.stopPropagation();
-      this.mouseAt = Date.now();
-      if (e.button === 3) this.undo(); else this.redo();
+      this.sideButton(e.button === 3 ? 'back' : 'forward');
     }, true);
+    // Hauptweg ab 0.2.5: das Programm fängt die Maustasten (und die Tasten „Browser zurück / vor“, die manche
+    // Maustreiber stattdessen senden) auf Windows-Ebene ab und meldet sie als Ereignis „mouse-nav“
+    listen('mouse-nav', e => this.sideButton(e.payload)).catch(() => {});
     this.armBrowserHistory();
     document.addEventListener('keydown', e => {
+      if (e.key === 'BrowserBack' || e.key === 'BrowserForward') {
+        e.preventDefault();
+        this.sideButton(e.key === 'BrowserBack' ? 'back' : 'forward');
+        return;
+      }
       if (e.altKey && !e.ctrlKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         e.preventDefault();
         if (e.key === 'ArrowLeft') this.undo(); else this.redo();
@@ -44,6 +51,14 @@ const ActionHistory = {
   // Verlauf der WebView: [ked-back] [ked-mid] [ked-fwd]; das Programm steht auf „ked-mid“. Führt die WebView die
   // Maustaste „Zurück“ / „Vor“ selbst als Navigation aus, landet sie auf dem Nachbareintrag (popstate) – das wird
   // als Zurück bzw. Vor ausgeführt und danach wieder auf den mittleren Eintrag gesprungen.
+  // Seitentaste der Maus; kommt dieselbe Taste auf mehreren Wegen an, zählt sie nur einmal
+  sideButton(dir) {
+    const now = Date.now();
+    if (now - (this.mouseAt || 0) < 200 && this.mouseDir === dir) return;
+    this.mouseAt = now; this.mouseDir = dir;
+    if (dir === 'back') this.undo(); else this.redo();
+  },
+
   armBrowserHistory() {
     try {
       history.replaceState({ ked: 'back' }, '');
@@ -59,9 +74,8 @@ const ActionHistory = {
       // zurück auf den mittleren Eintrag
       this.skipPop++;
       if (k === 'back') history.forward(); else history.back();
-      // dieselbe Maustaste wurde schon als Mausereignis ausgeführt
-      if (Date.now() - (this.mouseAt || 0) < 600) return;
-      if (k === 'back') this.undo(); else this.redo();
+      // dieselbe Maustaste wurde evtl. schon auf einem anderen Weg ausgeführt
+      this.sideButton(k === 'back' ? 'back' : 'forward');
     });
   },
 

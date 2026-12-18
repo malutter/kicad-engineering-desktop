@@ -9,6 +9,7 @@ mod files;
 mod libedit;
 mod library;
 mod runner;
+mod sidebuttons;
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -125,6 +126,19 @@ fn first_run_setup(state: State<AppState>, lib: String, projects: String) -> Res
 
 fn same_path_buf(a: &Path, b: &Path) -> bool {
     env::same_path(&s(a), &s(b))
+}
+
+// Skalierung der Oberfläche (wie der Zoom im Browser), 50 … 200 %
+#[tauri::command]
+fn set_zoom(window: WebviewWindow, factor: f64) -> Result<(), String> {
+    let f = if factor.is_finite() { factor.clamp(0.5, 2.0) } else { 1.0 };
+    window.set_zoom(f).map_err(|e| e.to_string())
+}
+
+// true: die Maustasten Zurück / Vor werden auf Windows-Ebene abgefangen (Ereignis „mouse-nav“)
+#[tauri::command]
+fn native_mouse_nav() -> bool {
+    sidebuttons::active()
 }
 
 // Fenster beim ersten Start so vergrößern, dass die Seite ohne Scrollbalken passt (dw/dh: fehlende Breite/Höhe
@@ -997,6 +1011,10 @@ fn main() {
                 let dir = env::work_dir().join("webview");
                 let w = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?.data_directory(dir).build()?;
                 restore_window(&w);
+                // Maustasten Zurück / Vor auf Windows-Ebene abfangen
+                if let Ok(h) = w.hwnd() {
+                    sidebuttons::start(app.handle().clone(), h.0 as isize);
+                }
             }
             Ok(())
         })
@@ -1097,6 +1115,8 @@ fn main() {
             restart_app,
             first_run_setup,
             fit_window,
+            set_zoom,
+            native_mouse_nav,
             quit_app
         ])
         .build(tauri::generate_context!())

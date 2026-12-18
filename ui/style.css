@@ -170,11 +170,10 @@ a:hover { text-decoration: underline; }
 #main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; }
 #topbar {
   display: flex; align-items: center; gap: 16px;
-  padding: 16px 24px 12px;
+  padding: 14px 24px;
 }
-.top-title { min-width: 0; flex: 1; }
-.top-title h1 { margin: 0; font: 650 21px/1.2 var(--font-display); letter-spacing: -.2px; }
-.top-sub { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; }
+.top-title { min-width: 0; flex: 1; display: flex; align-items: center; }
+.top-title h1 { margin: 0; font: 650 21px/1.2 var(--font-display); letter-spacing: -.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .top-actions { display: flex; gap: 8px; align-items: center; flex: none; }
 /* Zurück / Vor links neben dem Suchfeld */
 .hist-nav { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
@@ -269,6 +268,7 @@ input[type=number].field { width: 130px; }
 .pill.ok { background: var(--ok-soft); color: var(--ok); }
 .pill.warn { background: var(--warn-soft); color: var(--warn); }
 .pill.info { background: var(--accent-soft); color: var(--accent-text); }
+.pill.kv-pill { white-space: nowrap; padding: 4px 12px; font-size: 12px; }
 
 /* ------------------------------------------------------------ Übersicht */
 .ov-grid { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; }
@@ -815,6 +815,16 @@ body.row-resizing, body.row-resizing * { cursor: row-resize !important; user-sel
 .ms-small { font-size: 11px; color: var(--muted); }
 .ms-name { font-weight: 650; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nav-item[hidden] { display: none; }
+/* „Update bereit“: sieht aus wie der Umschalter, leuchtet leicht in der Farbe des Programmbereichs und blendet sanft ein */
+.upd-switch[hidden] { display: none; }
+.ms-logo.ms-upd { background: linear-gradient(135deg, var(--accent), var(--accent-2)); transition: background .6s; }
+.upd-switch { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); animation: updGlow 2.8s ease-in-out infinite; }
+.upd-switch.in { animation: updIn .7s cubic-bezier(.2, .7, .2, 1) both, updGlow 2.8s .7s ease-in-out infinite; }
+@keyframes updIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes updGlow {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent), var(--shadow-sm); }
+  50% { box-shadow: 0 0 14px 1px color-mix(in srgb, var(--accent) 38%, transparent), var(--shadow-sm); }
+}
 @media (max-width: 1050px) {
   .mode-switch { justify-content: center; padding: 6px 0; }
   .ms-text { display: none; }
@@ -944,32 +954,30 @@ body.row-resizing, body.row-resizing * { cursor: row-resize !important; user-sel
 @keyframes mvIn { from { opacity: 0; transform: translateY(6px) scale(.94); } }
 
 /* ------------------------------------------------------------ ruhige Bewegung im Hintergrund */
-/* weiches Licht in der Farbe des Programmbereichs, das sehr langsam durch die Seitenleiste wandert */
-#sidebar { position: relative; overflow: hidden; isolation: isolate; }
-/* Die Lichter sind weiche Verläufe mit vielen Stützstellen (statt Weichzeichner und Deckkraft, die bei so
-   geringen Farbunterschieden Stufen erzeugen); darüber liegt ein feines Rauschen (--grain), das verbleibende
-   Farbstufen auflöst. Die Stärke steckt direkt in den Farben (--glow-a, --glow-b). */
-#sidebar { --glow-a: 13%; --glow-b: 10%; }
-[data-theme="dark"] #sidebar { --glow-a: 17%; --glow-b: 13%; }
-#sidebar::before, #sidebar::after {
-  content: ""; position: absolute; z-index: -2; pointer-events: none; border-radius: 50%;
-  width: 440px; height: 440px;
-  --gc: var(--accent); --gs: var(--glow-a);
-  background: radial-gradient(circle closest-side,
-    color-mix(in oklab, var(--gc) var(--gs), transparent) 0%,
-    color-mix(in oklab, var(--gc) calc(var(--gs) * .82), transparent) 16%,
-    color-mix(in oklab, var(--gc) calc(var(--gs) * .55), transparent) 34%,
-    color-mix(in oklab, var(--gc) calc(var(--gs) * .30), transparent) 52%,
-    color-mix(in oklab, var(--gc) calc(var(--gs) * .12), transparent) 70%,
-    color-mix(in oklab, var(--gc) calc(var(--gs) * .03), transparent) 86%,
-    transparent 100%);
-  transition: background .6s;
+/* Leiterbahnen einer Platine (pcb.js) in der Farbe des Programmbereichs; ab und zu schießt ein Lichtblitz durch eine
+   Bahn. Darüber liegt ein feines Rauschen (--grain). */
+#sidebar { position: relative; overflow: hidden; isolation: isolate; --pcb-a: 9%; --pcb-v: 13%; }
+[data-theme="dark"] #sidebar { --pcb-a: 13%; --pcb-v: 18%; }
+.side-pcb { position: absolute; inset: 0; z-index: -2; pointer-events: none; overflow: hidden; }
+.side-pcb path, .side-pcb circle { transition: stroke .6s, fill .6s; }
+.pcb-traces path { fill: none; stroke: color-mix(in oklab, var(--accent) var(--pcb-a), transparent); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.pcb-vias circle { fill: var(--bg-2); stroke: color-mix(in oklab, var(--accent) var(--pcb-v), transparent); stroke-width: 1.8; }
+.pcb-pulses { filter: drop-shadow(0 0 3px color-mix(in oklab, var(--accent) 70%, transparent)); }
+.pcb-pulses path {
+  fill: none; stroke: color-mix(in oklab, var(--accent) 75%, #fff); stroke-width: 2.2; stroke-linecap: round;
+  stroke-dasharray: 9 300; stroke-dashoffset: 9; opacity: 0;
+  animation: pcbPulse 10s linear infinite;
 }
-#sidebar::before { left: -220px; top: 30%; animation: drift1 34s ease-in-out infinite alternate; }
-#sidebar::after { left: -30px; top: 60%; --gc: var(--accent-2); --gs: var(--glow-b); animation: drift2 46s ease-in-out infinite alternate; }
+[data-theme="dark"] .pcb-pulses path { stroke: color-mix(in oklab, var(--accent) 65%, #fff); }
+/* der Blitz läuft im ersten Fünftel durch die Bahn, danach ist Pause */
+@keyframes pcbPulse {
+  0% { stroke-dashoffset: 9; opacity: 0; }
+  2% { opacity: .85; }
+  16% { opacity: .85; }
+  19% { stroke-dashoffset: -100; opacity: 0; }
+  100% { stroke-dashoffset: -100; opacity: 0; }
+}
 .side-grain { position: absolute; inset: 0; z-index: -1; pointer-events: none; background: var(--grain); mix-blend-mode: overlay; }
-@keyframes drift1 { 0% { transform: translate(0, 0) scale(1); } 50% { transform: translate(90px, -60px) scale(1.12); } 100% { transform: translate(40px, 80px) scale(.95); } }
-@keyframes drift2 { 0% { transform: translate(0, 0) scale(1.05); } 50% { transform: translate(-80px, -90px) scale(.92); } 100% { transform: translate(-30px, 40px) scale(1.1); } }
 /* das Logo atmet ganz leicht */
 .brand-logo { animation: breathe 7s ease-in-out infinite; }
 @keyframes breathe { 0%, 100% { box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 30%, transparent); } 50% { box-shadow: 0 5px 22px color-mix(in srgb, var(--accent) 50%, transparent); } }
@@ -978,6 +986,8 @@ body.row-resizing, body.row-resizing * { cursor: row-resize !important; user-sel
 @keyframes pageIn { from { opacity: 0; transform: translateY(5px); } }
 @media (prefers-reduced-motion: reduce) {
   #sidebar::before, #sidebar::after, .brand-logo, .page.active, .mv-logo, .mv-name { animation: none !important; }
+  .pcb-pulses { display: none; }
+  .upd-switch, .upd-switch.in { animation: none !important; }
   .brand-logo, .brand-logo::before { transition: none; }
 }
 
@@ -1053,3 +1063,29 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 .sc-tip-t td:first-child { padding-left: 0; font-weight: 600; }
 .sc-tip-t td .muted { font-weight: 400; max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 .sc-tip-t td.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ------------------------------------------------------------ Skalierung (Einstellungen → Darstellung) */
+.zoom-ctl { display: flex; align-items: center; gap: 12px; width: 100%; max-width: 520px; }
+.zoom-track { position: relative; flex: 1; min-width: 200px; padding: 4px 0 18px; }
+.zoom-track input[type=range] {
+  -webkit-appearance: none; appearance: none; width: 100%; height: 6px; margin: 0; border-radius: 3px; cursor: pointer; display: block;
+  background: linear-gradient(to right, var(--accent) 0 var(--p, 50%), var(--surface-3) var(--p, 50%) 100%);
+}
+.zoom-track input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%; background: var(--surface);
+  border: 2px solid var(--accent); box-shadow: var(--shadow-sm); position: relative; z-index: 2;
+}
+.zoom-track input[type=range]:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 4px; }
+/* Markierung bei 100 % genau in der Mitte des Reglers */
+.zoom-track::before {
+  content: ""; position: absolute; left: 50%; top: -1px; width: 2px; height: 16px; margin-left: -1px; border-radius: 1px;
+  background: var(--text); opacity: .55; pointer-events: none; z-index: 1;
+}
+.zoom-marks { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; font-size: 11px; color: var(--faint); pointer-events: none; }
+.zoom-marks span { position: absolute; top: 0; white-space: nowrap; }
+.zoom-marks .zm-l { left: 0; }
+.zoom-marks .zm-r { right: 0; }
+.zoom-marks .zm-mid { left: 50%; transform: translateX(-50%); font-weight: 650; color: var(--text); }
+.zoom-ctl.at100 .zm-mid { color: var(--accent); }
+.zoom-val { min-width: 54px; justify-content: center; font-variant-numeric: tabular-nums; }
+.markdown .md-img { display: block; max-width: 100%; height: auto; margin: 10px 0; }

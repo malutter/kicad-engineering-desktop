@@ -1,5 +1,5 @@
 // Werkzeuge: Auswahl, Einstellungen je Werkzeug, Skriptstart mit farbigem Protokoll
-// Dateien von „BOM exportieren“ (Auswahl im Werkzeug, Schlüssel = Wert für -Dateien des Skripts)
+// Dateien von „BOM erzeugen“ (Auswahl im Werkzeug, Schlüssel = Wert für -Dateien des Skripts)
 const BOM_FILES = [
   { key: 'LCSC', file: '_LCSC.csv', label: 'LCSC-Bestellliste', desc: 'zum Hochladen im LCSC-BOM-Tool, Mengen für alle Platinen' },
   { key: 'BOM', file: '_BOM.csv', label: 'Kostenübersicht', desc: 'für Excel: Preise, Lager, Status und Summen' },
@@ -13,13 +13,13 @@ const GERBER_FORMATS = [
   { key: 'ODB', dir: 'odb', label: 'ODB++', desc: 'alle Fertigungsdaten in einer Datei (ODB++-Archiv)' },
   { key: 'IPC2581', dir: 'ipc2581', label: 'IPC-2581', desc: 'offener Standard: Lagen, Bohrungen, Bauteile und Stückliste in einer XML-Datei' },
 ];
-const TOOL_ORDER = ['BOM exportieren', 'Gerber-Daten erzeugen', 'Bestückungsdaten erzeugen', 'Fertigungspaket', 'Projekt prüfen', 'Preise & Lager prüfen', 'KiCad einrichten'];
+const TOOL_ORDER = ['Fertigungspaket', 'BOM erzeugen', 'Gerber-Daten erzeugen', 'Bestückungsdaten erzeugen', 'Projekt prüfen', 'Preise & Lager prüfen', 'KiCad einrichten'];
 const TOOL_ICONS = {
-  'BOM exportieren': 'cart', 'Gerber-Daten erzeugen': 'layers', 'Bestückungsdaten erzeugen': 'chip', 'Preise & Lager prüfen': 'chart',
+  'BOM erzeugen': 'cart', 'Gerber-Daten erzeugen': 'layers', 'Bestückungsdaten erzeugen': 'chip', 'Preise & Lager prüfen': 'chart',
   'KiCad einrichten': 'kicad', 'Fertigungspaket': 'archive', 'Projekt prüfen': 'check',
 };
 const TOOL_DESC = {
-  'BOM exportieren': 'Erzeugt aus einem Schaltplan (.kicad_sch oder .kicad_pro) im Unterordner „bom“ die gewählten Stücklisten (CSV) für Bestellung, Kosten und Bestückung. Die Datei kann auch auf das Fenster gezogen werden.',
+  'BOM erzeugen': 'Erzeugt aus einem Schaltplan (.kicad_sch oder .kicad_pro) im Unterordner „bom“ die gewählten Stücklisten (CSV) für Bestellung, Kosten und Bestückung. Die Datei kann auch auf das Fenster gezogen werden.',
   'Gerber-Daten erzeugen': 'Fertigungsdaten der Leiterplatte (.kicad_pcb) für den Leiterplattenhersteller – Gerber, ODB++ oder IPC-2581, jedes Format in einem eigenen Ordner.',
   'Bestückungsdaten erzeugen': 'Pick-&-Place-Daten aller Bauteile der Leiterplatte.',
   'Preise & Lager prüfen': 'Fragt Preis und Lagerbestand aller Bauteile ab, trägt sie in die Symbole ein und speichert einen Bericht (HTML) unter %APPDATA%\\KiCadEngineeringDesktop\\log.',
@@ -106,6 +106,7 @@ const Tools = {
     };
     let last = await g('SelectedTool', TOOL_ORDER[0]);
     if (last === 'Preise prüfen') last = 'Preise & Lager prüfen';   // Name bis 0.1.5
+    if (last === 'BOM exportieren') last = 'BOM erzeugen';           // Name bis 0.2.4
     this.show(TOOL_ORDER.includes(last) ? last : TOOL_ORDER[0]);
   },
 
@@ -121,7 +122,7 @@ const Tools = {
     const body = h('<div class="tool-body"></div>');
     card.appendChild(body);
     const fn = {
-      'BOM exportieren': this.formBom, 'Gerber-Daten erzeugen': this.formGerber, 'Bestückungsdaten erzeugen': this.formPos,
+      'BOM erzeugen': this.formBom, 'Gerber-Daten erzeugen': this.formGerber, 'Bestückungsdaten erzeugen': this.formPos,
       'Preise & Lager prüfen': this.formPrices, 'KiCad einrichten': this.formSetup,
       'Fertigungspaket': this.formPackage, 'Projekt prüfen': this.formCheck,
     }[title];
@@ -197,7 +198,7 @@ const Tools = {
       this.info('Für wie viele Platinen bestellt wird: Die Stückzahl jeder Position ist „Menge pro Platine × Anzahl Platinen“. Damit rechnen die Bestellmengen in der LCSC- und Mouser-Datei, die Kosten und die Lagerprüfung. Fiducials, Testpunkte und Programmierports stehen in keiner Stückliste.'),
       this.check('bomOwn', 'Eigenes Lager von der Bestellmenge abziehen', v => Settings.set('TauriBomOwn', v ? '1' : '0')),
       this.check('bomOpen', 'Ausgabeordner danach öffnen'),
-      this.runBtn('BOM exportieren', () => this.doBom()));
+      this.runBtn('BOM erzeugen', () => this.doBom()));
   },
 
   projectRow() {
@@ -323,7 +324,7 @@ const Tools = {
     const upd = () => { note.textContent = 'Einstellungsordner: ' + cfg(); };
     let ctl;
     if (!vs.length) ctl = h('<span class="warn-text">KiCad wurde nicht gefunden – bitte zuerst KiCad installieren.</span>');
-    else if (vs.length === 1) ctl = h(`<span class="pill info">KiCad ${esc(vs[0].v)} · automatisch erkannt</span>`);
+    else if (vs.length === 1) ctl = h(`<span class="pill info kv-pill">KiCad ${esc(vs[0].v)}</span>`);
     else { ctl = this.select('kiVer', vs.map((x, i) => [x.v, `KiCad ${x.v}${i === 0 ? '  (neueste)' : ''}`]), upd); ctl.style.flex = 'none'; ctl.style.width = '190px'; }
     upd();
     b.append(
@@ -339,7 +340,7 @@ const Tools = {
     const f = await pickDialog('pick_file', { title: 'KiCad-Schaltplan oder -Projekt wählen', filter: 'KiCad-Schaltplan/Projekt', exts: ['kicad_sch', 'kicad_pro'], start });
     if (!f) return false;
     this.v.bomPath = f;
-    if (this.current === 'BOM exportieren') this.show(this.current);
+    if (this.current === 'BOM erzeugen') this.show(this.current);
     return true;
   },
   async browseProject() {
@@ -359,8 +360,8 @@ const Tools = {
   takeBom(sch) {
     this.v.bomPath = sch;
     App.go('tools');
-    this.show('BOM exportieren');
-    status('Schaltplan übernommen – Anzahl Platinen prüfen und „BOM exportieren“ klicken');
+    this.show('BOM erzeugen');
+    status('Schaltplan übernommen – Anzahl Platinen prüfen und „BOM erzeugen“ klicken');
   },
   // beim Wechsel auf „Werkzeuge“: das in „Übersicht → Projekte“ gewählte Projekt übernehmen,
   // sofern sich die Auswahl dort seit dem letzten Mal geändert hat
@@ -403,7 +404,7 @@ const Tools = {
     const sel = BOM_FILES.filter(x => this.v.bomFiles.has(x.key));
     if (!sel.length) { msg.info('Bitte mindestens eine Datei wählen.'); return; }
     const has = k => this.v.bomFiles.has(k);
-    this.run('BOM exportieren', 'Export_BOM.ps1', [
+    this.run('BOM erzeugen', 'Export_BOM.ps1', [
       ['-Pfad', p], ['-Platinen', String(this.v.platinen || 1)], ['-LibraryRoot', App.lib], ['-Dateien', sel.map(x => x.key).join(',')],
     ].concat(this.v.bomOpen ? [] : [['-KeinOrdner']])
       .concat(this.v.bomOwn ? [['-EigenesLager', Lager.file()]] : []), () => Projects.reload(), null, async () => ({

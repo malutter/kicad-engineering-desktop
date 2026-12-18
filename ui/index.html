@@ -32,6 +32,10 @@
         <button class="nav-item" data-page="settings" title="Einstellungen"><span data-icon="gear"></span><span>Einstellungen</span></button>
       </nav>
       <div class="sidebar-foot">
+        <button class="mode-switch upd-switch" id="updSwitch" title="Update installieren …" hidden>
+          <span class="ms-logo ms-upd"><span data-icon="download"></span></span>
+          <span class="ms-text"><span class="ms-small">Update bereit</span><span class="ms-name" id="updName"></span></span>
+        </button>
         <button class="mode-switch" id="modeSwitch">
           <span class="ms-logo" id="msLogo"></span>
           <span class="ms-text"><span class="ms-small">Wechseln zu</span><span class="ms-name" id="msName">Library Desktop</span></span>
@@ -50,7 +54,6 @@
       <header id="topbar">
         <div class="top-title">
           <h1 id="pageTitle">Übersicht</h1>
-          <div class="top-sub" id="libPath"></div>
         </div>
         <div class="top-actions">
           <div class="hist-nav" role="group">
@@ -88,13 +91,14 @@
   <div id="menuLayer"></div>
   <div id="modalLayer"></div>
   <div id="toastLayer"></div>
-  <div id="dropHint" hidden><div><span data-icon="file"></span>Schaltplan oder Projekt hier ablegen – wird für „BOM exportieren“ übernommen</div></div>
+  <div id="dropHint" hidden><div><span data-icon="file"></span>Schaltplan oder Projekt hier ablegen – wird für „BOM erzeugen“ übernommen</div></div>
 
   <script src="icons.js"></script>
   <script src="util.js"></script>
   <script src="i18n.js"></script>
   <script src="i18n_lib.js"></script>
   <script src="markdown.js"></script>
+  <script src="pcb.js"></script>
   <script src="overview.js"></script>
   <script src="projects.js"></script>
   <script src="tools.js"></script>
