@@ -12,12 +12,14 @@ Switch with the button at the bottom left or **Ctrl+Shift+L**. The current versi
 
 ![Typical workflow](ui/docs/workflow.svg)
 
-## What's new in 0.2.7
+## What's new in 0.2.8
 
-- **Four sidebar animations** to choose from under *Settings → Appearance → Animation*: *Circuit board*,
-  *Oscilloscope*, *Network* and *Data rain*, or *Off*.
-- The circuit board animation shows fewer parts and looks calmer.
-- The hint text below the scaling slider is gone.
+- Switching the sidebar animation now **fades** smoothly from the old to the new one.
+- The animation is **blurred behind the page tabs** in the sidebar, so their text stays easy to read.
+- All sidebar animations run **a little slower**.
+- **Ctrl + mouse wheel** and Ctrl + / Ctrl − now change the scaling in **5 % steps**, like the slider.
+- The **Update ready** button only appears after the update question has been closed with *Cancel*.
+  If the update is installed right away, it does not appear at all.
 
 ## Getting started
 
@@ -38,7 +40,7 @@ Requirements: Windows 10/11, KiCad installed.
 | # | Element | What it does |
 |---|---|---|
 | 1 | Pages | Ctrl+1 … Ctrl+7 |
-| 2 | Update ready | Appears when a newer version is on GitHub. Click to update. |
+| 2 | Update ready | Appears when a newer version is on GitHub and the update question was cancelled. Click to update. |
 | 3 | Area switch | Engineering ↔ Library Desktop (Ctrl+Shift+L) |
 | 4 | Light / Auto / Dark | *Auto* follows Windows |
 | 5 | Back / Forward | Undo or redo the last step (also mouse side buttons, Alt+←/→, Ctrl+Z/Y) |
@@ -49,7 +51,7 @@ Requirements: Windows 10/11, KiCad installed.
 **Back / Forward** covers page changes, folder changes in the project explorer, part changes and stock bookings.
 
 **Scaling:** Ctrl + / Ctrl − / Ctrl 0 or Ctrl + mouse wheel, or the slider under *Settings → Appearance*
-(75 – 150 %, 100 % is marked).
+(75 – 150 % in 5 % steps, 100 % is marked).
 
 **Animation:** the sidebar background can show a circuit board, an oscilloscope, a network or data rain, or
 nothing. Choose under *Settings → Appearance → Animation*. The color follows the current area.

@@ -9,7 +9,7 @@ const PcbBackdrop = {
   w: 0,
   h: 0,
   G: 10,            // Rasterabstand in px
-  SPEED: 55,        // Geschwindigkeit des Lichtpunkts in px/s
+  SPEED: 38,        // Geschwindigkeit des Lichtpunkts in px/s
   timer: 0,
 
   init() {
@@ -335,7 +335,7 @@ const PcbBackdrop = {
       let pts = v.flatMap((s, n) => n ? s.pts.slice(1) : s.pts);
       if (r() < 0.5) pts = pts.slice().reverse();
       const L = len(pts), travel = L / this.SPEED;
-      const dur = travel / 0.35 + 6 + r() * 8;     // Lichtpunkt läuft in den ersten 35 %, dann Pause
+      const dur = travel / 0.35 + 8 + r() * 10;     // Lichtpunkt läuft in den ersten 35 %, dann Pause
       const delay = -(k * dur / nPulse) - r() * 3;
       pulses.push(`<path d="${pathD(pts)}" style="--l:${Math.ceil(L)}px;animation-duration:${dur.toFixed(2)}s;animation-delay:${delay.toFixed(2)}s"/>`);
     });

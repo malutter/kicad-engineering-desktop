@@ -1,6 +1,6 @@
 [package]
 name = "kicad-engineering-desktop-setup"
-version = "0.2.7"
+version = "0.2.8"
 description = "KiCad Engineering Desktop - Setup (Installation und Deinstallation)"
 edition = "2021"
 

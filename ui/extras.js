@@ -453,6 +453,7 @@ const SettingsPage = {
     slot.innerHTML = '';
     try {
       const r = await Updates.info(manual);
+      Updates.maybeBadge(r);
       if (r.newer) {
         el.innerHTML = `<span class="pill warn">Version ${esc(r.remote_version)} verfügbar</span>`;
         const b = h(`<button class="btn primary">${icon('download')}Update installieren …</button>`);
@@ -594,6 +595,7 @@ async function installUpdate(r, confirmed) {
   }
   status('Update wird installiert …');
   setTimeout(() => invoke('quit_app'), 400);
+  return true;
 }
 function confirmUpdate(r) {
   return dialog({
@@ -704,7 +706,7 @@ const AutoPrices = {
 // Strg + / Strg − / Strg 0 und Strg + Mausrad, Schieberegler unter Einstellungen → Darstellung. Gespeichert als UiZoom (Prozent).
 const Zoom = {
   MIN: 75, MAX: 150,
-  STEPS: [75, 80, 90, 100, 110, 125, 150],
+  STEP: 5,          // wie der Schieberegler in den Einstellungen
   value: 100,
   async init() {
     const v = parseInt(await Settings.get('UiZoom').catch(() => null), 10);
@@ -728,9 +730,8 @@ const Zoom = {
   },
   clamp(v) { return Math.max(this.MIN, Math.min(this.MAX, Math.round(v))); },
   step(dir) {
-    const v = this.value;
-    const next = dir > 0 ? this.STEPS.find(s => s > v) : [...this.STEPS].reverse().find(s => s < v);
-    if (next != null) this.set(next);
+    const v = this.value, S = this.STEP;
+    this.set(dir > 0 ? Math.floor(v / S) * S + S : Math.ceil(v / S) * S - S);
   },
   set(v) {
     v = this.clamp(v);
@@ -799,9 +800,15 @@ const Updates = {
     r.remote_version = String(r.tag || '').replace(/^v/i, '') || null;
     r.newer = !!r.remote_version && this.cmp(r.remote_version, App.version) > 0;
     this.cache = { t: Date.now(), r };
-    // neuere Version gefunden (beim Start oder unter Einstellungen): Knopf unten links einblenden
-    if (r.newer && !this.prompting) this.showBadge(r);
     return r;
+  },
+  // Knopf nur, wenn die Frage „Update installieren?“ für diese Version schon weggeklickt ist (oder die Prüfung
+  // beim Start aus ist und die Frage daher nicht kommt); während die Frage offen ist, erscheint er nicht
+  async maybeBadge(r) {
+    if (!r.newer || this.asking) return;
+    const auto = (await Settings.get('TauriUpdateCheck')) === '1';
+    const asked = (await Settings.get('UpdatePromptVersion')) === r.remote_version;
+    if ((!auto || asked) && !this.asking) this.showBadge(r);
   },
   // Knopf „Update bereit“ über dem Umschalter Engineering / Library Desktop; erscheint mit einer sanften Überblendung
   showBadge(r) {
@@ -819,16 +826,21 @@ const Updates = {
   async check(manual) {
     if (manual) status('Suche nach Updates …');
     try {
-      this.prompting = true;
+      this.asking = true;
       let r;
-      try { r = await this.info(manual); } finally { this.prompting = false; }
-      if (r.newer) {
-        // die Frage „Update installieren?“ kommt nur einmal je neuer Version; danach bleibt der Knopf unten links
-        const asked = await Settings.get('UpdatePromptVersion');
-        if (manual || asked !== r.remote_version) {
-          Settings.set('UpdatePromptVersion', r.remote_version);
-          if (await confirmUpdate(r)) { installUpdate(r, true); return; }
+      try {
+        r = await this.info(manual);
+        if (r.newer) {
+          // die Frage „Update installieren?“ kommt nur einmal je neuer Version. Wird das Update gleich
+          // installiert, erscheint der Knopf unten links nicht; erst nach „Abbrechen“ wird er eingeblendet.
+          const asked = await Settings.get('UpdatePromptVersion');
+          if (manual || asked !== r.remote_version) {
+            Settings.set('UpdatePromptVersion', r.remote_version);
+            if (await confirmUpdate(r) && await installUpdate(r, true)) return;
+          }
         }
+      } finally { this.asking = false; }
+      if (r.newer) {
         this.showBadge(r);
       } else if (manual) {
         msg.info(`Kein Update: Version ${App.version} ist aktuell.`);

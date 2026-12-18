@@ -6,11 +6,15 @@
 //   off    keine Animation
 // Die Canvas-Animationen zeichnen mit ca. 30 Bildern/s, pausieren bei verdecktem Fenster und zeigen bei
 // „Bewegung reduzieren“ (Windows) nur ein ruhendes Bild. Farbe = Farbe des Programmbereichs (--accent),
-// beim Wechsel des Bereichs gleitet sie weich über.
+// beim Wechsel des Bereichs gleitet sie weich über. Beim Wechsel der Animation blendet die alte aus und die neue ein.
+// Alle Bewegungen laufen mit dem Faktor SLOW etwas langsamer als in Echtzeit.
 const SideAnim = {
   MODES: ['pcb', 'scope', 'net', 'rain', 'off'],
   NAMES: { pcb: 'Platine', scope: 'Oszilloskop', net: 'Netzwerk', rain: 'Datenregen', off: 'Aus' },
   mode: 'pcb',
+  SLOW: 0.7,          // Tempo der Canvas-Animationen (1 = ursprüngliches Tempo)
+  FADE: 450,          // Dauer der Überblendung beim Wechsel in ms
+  fadeTimer: 0,
   cv: null, g: null, w: 0, h: 0, dpr: 1,
   raf: 0, last: 0, t: 0, st: null,
   col: null,          // aktuelle Farbe [r, g, b] (gleitet zur Zielfarbe)
@@ -36,13 +40,34 @@ const SideAnim = {
 
   set(mode, save = true) {
     if (!this.MODES.includes(mode)) mode = 'pcb';
-    this.mode = mode;
     if (save) Settings.set('SideAnimation', mode);
+    const prev = this.mode;
+    this.mode = mode;
+    clearTimeout(this.fadeTimer);
+    // beim ersten Aufruf (Start) oder bei „Bewegung reduzieren“ ohne Überblendung
+    if (!save || prev === mode || this.reduce) { this.apply(mode, false); return; }
+    // alte Animation ausblenden, dann umschalten und die neue einblenden
+    const old = this.elOf(prev);
+    if (old) old.style.opacity = '0';
+    this.fadeTimer = setTimeout(() => this.apply(mode, true), old ? this.FADE : 0);
+  },
+  elOf(mode) {
+    if (mode === 'pcb') return PcbBackdrop.el;
+    if (mode === 'off') return null;
+    return this.cv;
+  },
+  apply(mode, fadeIn) {
     PcbBackdrop.show(mode === 'pcb');
     const canvas = mode !== 'pcb' && mode !== 'off';
     if (this.cv) this.cv.style.display = canvas ? '' : 'none';
     this.st = null;
     this.resize(true);
+    const el = this.elOf(mode);
+    if (!el) return;
+    if (!fadeIn) { el.style.opacity = ''; return; }
+    el.style.opacity = '0';
+    void el.getBoundingClientRect();
+    requestAnimationFrame(() => { el.style.opacity = ''; });
   },
 
   // Auswahl für die Einstellungen
@@ -100,6 +125,7 @@ const SideAnim = {
     if (!this.col) this.col = tgt.slice();
     const k = still ? 1 : Math.min(1, dt * 3);
     this.col = this.col.map((v, i) => v + (tgt[i] - v) * k);
+    dt *= this.SLOW;
     this.t += dt;
     const g = this.g, dark = document.documentElement.dataset.theme === 'dark';
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
