@@ -120,7 +120,7 @@ a:hover { text-decoration: underline; }
   display: flex; flex-direction: column;
   background: var(--bg-2);
   border-right: 1px solid var(--border);
-  padding: 16px 12px 12px;
+  padding: 16px 12px 12px; --side-pad: 12px;   /* = seitlicher Innenabstand */
 }
 .brand { display: flex; align-items: center; gap: 11px; padding: 4px 8px 20px; }
 .brand-logo {
@@ -541,7 +541,7 @@ tr.k-pro .fname .ico, tr.k-sch .fname .ico, tr.k-pcb .fname .ico { color: var(--
   .nav-item .nav-badge { position: absolute; top: 6px; right: 8px; }
   .theme-switch { grid-template-columns: 1fr; }
   .sidebar-foot { padding: 0; }
-  #sidebar { padding: 16px 8px 12px; }
+  #sidebar { padding: 16px 8px 12px; --side-pad: 8px; }
 }
 @media (max-width: 1250px) {
   .ov-grid { grid-template-columns: 1fr; }
@@ -961,16 +961,17 @@ body.row-resizing, body.row-resizing * { cursor: row-resize !important; user-sel
 [data-theme="dark"] #sidebar { --pcb-a: 13%; --pcb-b: 7%; --pcb-v: 18%; --pcb-p: 6%; }
 .side-pcb, .side-anim { position: absolute; inset: 0; z-index: -2; pointer-events: none; overflow: hidden; }
 .side-pcb, .side-anim { transition: opacity .45s cubic-bezier(.4, 0, .2, 1); }
-/* hinter den Reitern der Seitenleiste wird die Animation weichgezeichnet, damit der Text gut lesbar bleibt
-   (die Überschrift oben links bleibt frei); die Ränder der Unschärfe laufen weich aus */
-.nav-item { isolation: isolate; }
-.nav-item::after {
-  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+/* im ganzen Bereich der Reiter wird die Animation weichgezeichnet (über die volle Breite der Seitenleiste),
+   damit der Text gut lesbar bleibt; die Überschrift oben links und der Fuß bleiben frei, oben und unten läuft
+   die Unschärfe weich aus */
+#nav { position: relative; isolation: isolate; }
+#nav::after {
+  content: ""; position: absolute; z-index: -1; pointer-events: none;
+  top: -10px; bottom: -10px; left: calc(-1 * var(--side-pad)); right: calc(-1 * var(--side-pad));
   -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 10px, #000 calc(100% - 10px), transparent);
-  mask-image: linear-gradient(90deg, transparent, #000 10px, #000 calc(100% - 10px), transparent);
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 12px, #000 calc(100% - 12px), transparent);
+  mask-image: linear-gradient(180deg, transparent, #000 12px, #000 calc(100% - 12px), transparent);
 }
-.nav-item.active::after { display: none; }   /* der aktive Reiter ist ohnehin deckend */
 .anim-seg { flex-wrap: wrap; }
 .side-pcb path, .side-pcb circle, .side-pcb rect { transition: stroke .6s, fill .6s; }
 .pcb-traces path { fill: none; stroke: color-mix(in oklab, var(--accent) var(--pcb-a), transparent); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }

@@ -805,16 +805,41 @@ const Updates = {
   // Knopf nur, wenn die Frage „Update installieren?“ für diese Version schon weggeklickt ist (oder die Prüfung
   // beim Start aus ist und die Frage daher nicht kommt); während die Frage offen ist, erscheint er nicht
   async maybeBadge(r) {
-    if (!r.newer || this.asking) return;
+    if (this.asking) return;
+    if (!r.newer) { if (this.found) this.forget(); return; }
     const auto = (await Settings.get('TauriUpdateCheck')) === '1';
     const asked = (await Settings.get('UpdatePromptVersion')) === r.remote_version;
     if ((!auto || asked) && !this.asking) this.showBadge(r);
+  },
+  // beim Start: wurde die Frage für eine neuere Version schon einmal gestellt (und weggeklickt), erscheint der
+  // Knopf sofort wieder mit der Überblendung, ohne erneute Frage und ohne auf GitHub zu warten. Die Prüfung beim
+  // Start (falls eingeschaltet) aktualisiert ihn danach oder blendet ihn aus, wenn die Version schon installiert ist.
+  async restore() {
+    let r = null;
+    try { r = JSON.parse((await Settings.get('UpdateFound')) || 'null'); } catch { r = null; }
+    if (!r || !r.remote_version) return;
+    if (this.cmp(r.remote_version, App.version) <= 0) { this.forget(); return; }
+    if ((await Settings.get('UpdatePromptVersion')) !== r.remote_version) return;
+    r.newer = true;
+    if (!this.asking) this.showBadge(r);
+  },
+  forget() {
+    this.hideBadge();
+    Settings.set('UpdateFound', '');
+  },
+  hideBadge() {
+    const b = $('#updSwitch');
+    if (b) { b.hidden = true; b.classList.remove('in'); }
+    this.found = null;
   },
   // Knopf „Update bereit“ über dem Umschalter Engineering / Library Desktop; erscheint mit einer sanften Überblendung
   showBadge(r) {
     const b = $('#updSwitch');
     if (!b) return;
     this.found = r;
+    // merken, damit der Knopf beim nächsten Start sofort wieder erscheint
+    const keep = { tag: r.tag, name: r.name, url: r.url, asset: r.asset, remote_version: r.remote_version };
+    Settings.set('UpdateFound', JSON.stringify(keep));
     $('#updName').textContent = 'Version ' + r.remote_version;
     b.onclick = () => installUpdate(this.found);
     if (!b.hidden) return;
@@ -835,6 +860,8 @@ const Updates = {
           // installiert, erscheint der Knopf unten links nicht; erst nach „Abbrechen“ wird er eingeblendet.
           const asked = await Settings.get('UpdatePromptVersion');
           if (manual || asked !== r.remote_version) {
+            // während die Frage offen ist, steht der Knopf nicht da (auch nicht der einer älteren Version)
+            if (this.found && this.found.remote_version !== r.remote_version) this.hideBadge();
             Settings.set('UpdatePromptVersion', r.remote_version);
             if (await confirmUpdate(r) && await installUpdate(r, true)) return;
           }
@@ -842,8 +869,9 @@ const Updates = {
       } finally { this.asking = false; }
       if (r.newer) {
         this.showBadge(r);
-      } else if (manual) {
-        msg.info(`Kein Update: Version ${App.version} ist aktuell.`);
+      } else {
+        this.forget();
+        if (manual) msg.info(`Kein Update: Version ${App.version} ist aktuell.`);
       }
       status('Update-Prüfung: ' + (r.remote_version || 'keine Version auf GitHub gefunden'));
     } catch (e) {

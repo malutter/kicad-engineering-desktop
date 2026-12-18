@@ -12,14 +12,12 @@ Switch with the button at the bottom left or **Ctrl+Shift+L**. The current versi
 
 ![Typical workflow](ui/docs/workflow.svg)
 
-## What's new in 0.2.8
+## What's new in 0.2.9
 
-- Switching the sidebar animation now **fades** smoothly from the old to the new one.
-- The animation is **blurred behind the page tabs** in the sidebar, so their text stays easy to read.
-- All sidebar animations run **a little slower**.
-- **Ctrl + mouse wheel** and Ctrl + / Ctrl − now change the scaling in **5 % steps**, like the slider.
-- The **Update ready** button only appears after the update question has been closed with *Cancel*.
-  If the update is installed right away, it does not appear at all.
+- The sidebar animation is now **blurred across the whole area of the page tabs**, not only behind the
+  single tabs, so the tab list reads as one calm block.
+- The **Update ready** button comes back on every start (with its fade-in) as long as the found update is
+  not installed. The update question itself still appears only once per new version.
 
 ## Getting started
 
@@ -40,7 +38,7 @@ Requirements: Windows 10/11, KiCad installed.
 | # | Element | What it does |
 |---|---|---|
 | 1 | Pages | Ctrl+1 … Ctrl+7 |
-| 2 | Update ready | Appears when a newer version is on GitHub and the update question was cancelled. Click to update. |
+| 2 | Update ready | Appears when a newer version is on GitHub and the update question was cancelled, and again on every start until it is installed. Click to update. |
 | 3 | Area switch | Engineering ↔ Library Desktop (Ctrl+Shift+L) |
 | 4 | Light / Auto / Dark | *Auto* follows Windows |
 | 5 | Back / Forward | Undo or redo the last step (also mouse side buttons, Alt+←/→, Ctrl+Z/Y) |
