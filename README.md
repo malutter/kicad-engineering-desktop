@@ -12,15 +12,12 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.2.13
+## What's new in 0.2.14
 
-- **About window:** a click on the logo or the program name at the top left opens a window with the version,
-  developer, copyright, license, source code and release notes links and the data folder.
-- **Update ready after a manual check:** when *Check for updates* in the settings finds a newer version, the
-  **Update ready** button now appears at the bottom left and stays there when another page is opened.
-- **Reports:** *Open* is greyed out until a report is selected. *Show in Explorer* opens the reports folder, or
-  the folder with the selected report highlighted.
-- **Settings:** the rows under *Appearance* have a little more space between them.
+- **Simpler About window:** the short description below the logo, the developer line and the data folder were
+  removed. The window now shows the version, copyright, license, source code and release notes links.
+- **Logo and program name highlight together:** pointing at the logo at the top left also colors the program
+  name, and pointing at the name also highlights the logo, so it is clear that both open the About window.
 
 ## Getting started
 
@@ -47,8 +44,9 @@ Requirements: Windows 10/11 and an installed KiCad.
 
 ## The window
 
-A click on the logo or the program name at the top left shows the **About** window: version, developer,
-copyright, license (MIT), links to the source code and the release notes, and the data folder.
+A click on the logo or the program name at the top left shows the **About** window: version, copyright,
+license (MIT) and links to the source code and the release notes. Logo and name highlight together when the
+mouse is over either of them.
 
 | # | Element | What it does |
 |---|---|---|

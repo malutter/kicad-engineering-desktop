@@ -647,9 +647,8 @@ const I18N_EN = {
   'Es läuft bereits ein Werkzeug.': 'A tool is already running.', 'Skript nicht gefunden: {0}': 'Script not found: {0}', 'ungültiger Parameter: {0}': 'invalid parameter: {0}',
   // ------------------------------------------------------------ Über das Programm
   'Über KiCad Engineering Desktop': 'About KiCad Engineering Desktop', 'Windows 10/11 · 64 Bit': 'Windows 10/11 · 64-bit',
-  'Bauteilbibliothek mit Preisen und Lagerbeständen von LCSC und Mouser, Projektverwaltung mit Revisionen sowie BOM, Gerber, Bestückungsdaten und Fertigungspakete für KiCad.': 'Parts library with prices and stock from LCSC and Mouser, project management with revisions, and BOM, Gerber, pick & place and manufacturing packages for KiCad.',
-  'Entwickler:': 'Developer:', 'Copyright:': 'Copyright:', 'Lizenz:': 'License:', 'MIT-Lizenz': 'MIT License', 'Quellcode:': 'Source code:',
-  'Versionen:': 'Releases:', 'Versionshinweise auf GitHub': 'Release notes on GitHub', 'Technik:': 'Built with:', 'Datenordner:': 'Data folder:',
+  'Copyright:': 'Copyright:', 'Lizenz:': 'License:', 'MIT-Lizenz': 'MIT License', 'Quellcode:': 'Source code:',
+  'Versionen:': 'Releases:', 'Versionshinweise auf GitHub': 'Release notes on GitHub', 'Technik:': 'Built with:',
   'KiCad ist eine eigenständige Software des KiCad-Projekts. Dieses Programm ist ein unabhängiges Zusatzwerkzeug und steht in keiner Verbindung zum KiCad-Projekt.': 'KiCad is independent software by the KiCad project. This program is an independent add-on tool and is not affiliated with the KiCad project.',
 };
 

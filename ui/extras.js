@@ -790,21 +790,17 @@ const About = {
     const lib = App.mode === 'lib';
     const link = (url, t) => `<a href="#" data-href="${esc(url)}">${esc(t)}</a>`;
     const row = (k, v) => `<div class="ab-k">${esc(k)}</div><div class="ab-v">${v}</div>`;
-    const data = (App.paths && App.paths.data_dir) || '';
     const html = `<div class="ab-head">
         <div class="ab-logo${lib ? ' lib' : ''}">${icon(lib ? 'library' : 'chip')}</div>
         <div><div class="ab-name">KiCad Engineering Desktop</div>
           <div class="ab-ver"><span class="pill info">Version ${esc(App.version)}</span><span class="muted small">Windows 10/11 · 64 Bit</span></div></div>
       </div>
-      <div class="ab-desc">Bauteilbibliothek mit Preisen und Lagerbeständen von LCSC und Mouser, Projektverwaltung mit Revisionen sowie BOM, Gerber, Bestückungsdaten und Fertigungspakete für KiCad.</div>
       <div class="ab-grid">
-        ${row('Entwickler:', esc(this.AUTHOR))}
         ${row('Copyright:', `© ${esc(years)} ${esc(this.AUTHOR)}`)}
         ${row('Lizenz:', 'MIT-Lizenz')}
         ${row('Quellcode:', link(repo, repo.replace(/^https?:\/\//i, '')))}
         ${row('Versionen:', link(repo.replace(/\/+$/, '') + '/releases', 'Versionshinweise auf GitHub'))}
         ${row('Technik:', 'Tauri 2 · Rust · WebView2')}
-        ${data ? row('Datenordner:', `<span class="selectable mono small">${esc(data)}</span>`) : ''}
       </div>
       <div class="ab-note muted small">KiCad ist eine eigenständige Software des KiCad-Projekts. Dieses Programm ist ein unabhängiges Zusatzwerkzeug und steht in keiner Verbindung zum KiCad-Projekt.</div>`;
     await dialog({ title: 'Über KiCad Engineering Desktop', html, cls: 'about', wide: true, buttons: [{ label: 'Schließen', value: true, primary: true }] });

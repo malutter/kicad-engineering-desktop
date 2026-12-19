@@ -1117,8 +1117,9 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 
 /* Über das Programm (Klick auf Logo / Programmnamen oben links) */
 .brand-click { cursor: pointer; }
-.brand-text.brand-click:hover .brand-title { color: var(--accent); }
-.brand-logo.brand-click:hover { filter: brightness(1.08); }
+/* Logo und Programmname reagieren gemeinsam: Maus über einem von beiden färbt den Namen und hellt das Logo auf */
+.brand:has(.brand-click:hover) .brand-title { color: var(--accent); }
+.brand:has(.brand-click:hover) .brand-logo.brand-click { filter: brightness(1.08); }
 .dialog.about .d-body > .d-icon { display: none; }
 .dialog.about .d-body > div > .d-title { display: none; }
 .dialog.about .d-body { padding: 24px 26px 6px; }
@@ -1130,7 +1131,6 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 .ab-logo .ico { width: 28px; height: 28px; }
 .ab-name { font: 700 19px/1.2 var(--font-display); letter-spacing: .2px; color: var(--text); }
 .ab-ver { display: flex; align-items: center; gap: 8px; margin-top: 5px; flex-wrap: wrap; }
-.ab-desc { margin-top: 14px; line-height: 1.5; }
 .ab-grid { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 7px 12px; margin-top: 14px; padding: 12px 14px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); }
 .ab-k { color: var(--muted); font-weight: 500; }
 .ab-v { min-width: 0; overflow-wrap: anywhere; color: var(--text); }
