@@ -312,7 +312,7 @@ const I18N_EN = {
   'Neueste Version: {0}': 'Latest version: {0}',
   'Version {0} installieren?\n\nDas Setup wird von GitHub geladen und gestartet. Es schließt das Programm und aktualisiert es im selben Ordner.': 'Install version {0}?\n\nThe setup is downloaded from GitHub and started. It closes the program and updates it in the same folder.',
   'Das Setup wird von GitHub geladen und gestartet. Es schließt das Programm und aktualisiert es im selben Ordner.': 'The setup is downloaded from GitHub and started. It closes the program and updates it in the same folder.',
-  'Alle Ordner zuklappen': 'Collapse all folders', 'Ist eine neuere Version da, erscheint unten links „Update bereit“. Das Programm wird dann aktualisiert und neu gestartet; Bibliothek, Einstellungen und Lager bleiben erhalten.': 'When a newer version is available, “Update ready” appears at the bottom left. The program is then updated and restarted; library, settings and stock are kept.',
+  'Alle Ordner zuklappen': 'Collapse all folders', 'Ist eine neuere Version da und wird sie hier nicht gleich installiert, erscheint nach dem Verlassen der Einstellungen unten links „Update bereit“. Das Programm wird dann aktualisiert und neu gestartet; Bibliothek, Einstellungen und Lager bleiben erhalten.': 'When a newer version is available and is not installed here right away, “Update ready” appears at the bottom left after leaving the settings. The program is then updated and restarted; library, settings and stock are kept.',
   'Update bereit': 'Update ready',
   'Skalierung:': 'Scaling:', 'Skalierung: {0} %': 'Scaling: {0} %',
   'Animation:': 'Animation:', 'Platine': 'Circuit board', 'Oszilloskop': 'Oscilloscope', 'Netzwerk': 'Network', 'Datenregen': 'Data rain', 'Aus': 'Off',

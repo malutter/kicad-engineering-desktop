@@ -148,6 +148,7 @@ const App = {
     $('#pageTitle').textContent = PAGE_TITLES[page];
     $('#btnRefresh').disabled = !['overview', 'reports', 'docs', 'parts', 'settings', ...LIB_PAGES].includes(page);
     closeMenus();
+    Updates.onPage(page);
     if (page === 'tools') Tools.syncProject();
     // beim Öffnen eines Reiters dessen Daten neu einlesen
     if (this.ready) return this.refreshOnShow(page).catch(e => console.warn(e));

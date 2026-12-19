@@ -12,11 +12,13 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.2.15
+## What's new in 0.2.16
 
-- **Logo and program name are one big button:** at the top left, logo and program name now form a single
-  button that opens the About window. It stays highlighted while the mouse moves between the logo and the
-  name, so there is no gap anymore where the button briefly disappears.
+- **Update ready button only when it is needed:** a newer version found with *Settings → Version → Check for
+  updates* no longer shows the **Update ready** button at the bottom left right away. It appears only after
+  leaving the settings without installing. If *Install update …* is clicked there, the button does not appear.
+- **Same at the start:** when the update question at the start is cancelled, the button appears; when the
+  update is installed right away, it does not.
 
 ## Getting started
 
@@ -50,7 +52,7 @@ highlights as soon as the mouse is anywhere over it.
 | # | Element | What it does |
 |---|---|---|
 | 1 | Pages | The pages of the current area (Ctrl+1 … Ctrl+7) |
-| 2 | Update ready | Shown when a newer version is available and the update question was cancelled or the version was found under *Settings → Version*. Click to update. |
+| 2 | Update ready | Shown when a newer version is available and the update question was cancelled or the version was found under *Settings → Version* and the settings were left without installing. Hidden while the settings are open. Click to update. |
 | 3 | Area switch | Engineering Desktop ↔ Library Desktop (Ctrl+Shift+L) |
 | 4 | Light / Auto / Dark | *Auto* follows the Windows setting |
 | 5 | Back / Forward | Undo or redo the last step (also mouse side buttons, Alt+←/→, Ctrl+Z/Y) |
@@ -164,7 +166,8 @@ Tips:
 1. When a newer release exists on GitHub, the program asks **once per version** whether to install it.
 2. *Cancel* keeps the current version; the **Update ready** button then appears at the bottom left on every
    start until the new version is installed. A newer version found with *Settings → Version → Check for updates*
-   shows the button right away, without asking again at the next start.
+   can be installed there with *Install update …*; if not, the button appears as soon as the settings are left,
+   without asking again at the next start. While the settings are open, the button stays hidden.
 3. After confirming, a short *Downloading update …* window appears. The program then closes, is updated and
    starts again by itself.
 

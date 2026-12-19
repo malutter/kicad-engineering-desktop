@@ -441,7 +441,7 @@ const SettingsPage = {
       srow('Auf GitHub:', upd),
       srow('Updates:', chk('beim Start auf GitHub nach einer neueren Version suchen', auto, v => Settings.set('TauriUpdateCheck', v ? '1' : '0'))),
       btnRow = srow('', [checkBtn, updBtn]),
-      h('<div class="hint-text upd-hint">Ist eine neuere Version da, erscheint unten links „Update bereit“. Das Programm wird dann aktualisiert und neu gestartet; Bibliothek, Einstellungen und Lager bleiben erhalten.</div>'),
+      h('<div class="hint-text upd-hint">Ist eine neuere Version da und wird sie hier nicht gleich installiert, erscheint nach dem Verlassen der Einstellungen unten links „Update bereit“. Das Programm wird dann aktualisiert und neu gestartet; Bibliothek, Einstellungen und Lager bleiben erhalten.</div>'),
     ]);
     verCard.classList.add('folders');
     btnRow.classList.add('upd-row');
@@ -583,6 +583,8 @@ async function installUpdate(r, confirmed) {
   if (Tools.running) { msg.info('Es läuft gerade: ' + Tools.runTitle + '. Bitte warten, bis es fertig ist.'); return; }
   if (!r.asset) { openPath(r.url); return; }
   if (!confirmed && !await confirmUpdate(r)) return;
+  // während das Update geladen wird, erscheint der Knopf unten links nicht (auch nicht bei einem Seitenwechsel)
+  Updates.installing = true;
   const busyEl = h(`<div class="backdrop"><div class="dialog upd-busy" role="dialog"><div class="d-body"><div class="d-icon info">${icon('refresh')}</div>
     <div><div class="d-title">Update wird geladen …</div><div class="d-text">Das Update wird geladen. Danach schließt sich das Programm, wird aktualisiert und startet von selbst wieder.</div></div></div></div></div>`);
   $('#modalLayer').appendChild(busyEl);
@@ -591,6 +593,8 @@ async function installUpdate(r, confirmed) {
     await invoke('install_release', { url: r.asset, name: r.name, repo: await Updates.repo(), lang: I18N.lang });
   } catch (e) {
     busyEl.remove();
+    Updates.installing = false;
+    Updates.reveal();
     msg.warn('Das Update konnte nicht geladen werden:\n' + e);
     return;
   }
@@ -882,6 +886,20 @@ const Updates = {
     Settings.set('UpdateFound', JSON.stringify(keep));
     $('#updName').textContent = 'Version ' + r.remote_version;
     b.onclick = () => installUpdate(this.found);
+    this.reveal();
+  },
+  // In den Einstellungen steht „Update installieren …“ schon unter Version: solange die Seite offen ist, bleibt
+  // der Knopf unten links verborgen. Er erscheint erst beim Wechsel auf einen anderen Reiter (App.go ruft
+  // Updates.onPage auf). Wird das Update direkt installiert, schließt sich das Programm vorher, der Knopf kommt nicht.
+  onPage(page) {
+    const b = $('#updSwitch');
+    if (!b) return;
+    if (page === 'settings') { b.hidden = true; b.classList.remove('in'); }
+    else this.reveal();
+  },
+  reveal() {
+    const b = $('#updSwitch');
+    if (!b || !this.found || App.page === 'settings' || this.installing) return;
     if (!b.hidden) return;
     b.hidden = false;
     b.classList.remove('in');
