@@ -57,6 +57,10 @@ const I18N = {
     const hit = this.exact.get(k);
     if (hit != null) return hit;
     if (depth > 3) return null;
+    // vorangestelltes Trennzeichen („ · in 3 Bibliotheken“) zuerst abtrennen, sonst greift ein Muster wie
+    // „{0} Stück“ mit dem Trennzeichen im Platzhalter und der Rest bleibt deutsch („· unter 1.000 pcs“)
+    const lead = /^([·–•|] ?)(.+)$/s.exec(k);
+    if (lead) { const t = this.lookup(lead[2], depth + 1); if (t != null) return lead[1] + t; }
     const cands = (this.byHead.get(k.slice(0, 3)) || []).concat(this.byTail.get(k.slice(-3)) || [], this.loose).sort((a, b) => b.len - a.len);
     for (const p of cands) {
       const m = p.re.exec(k);
@@ -80,9 +84,6 @@ const I18N = {
       const out = k.split(s).map(p => { const t = this.lookup(p, depth + 1); if (t != null) { changed = true; return t; } return p; });
       if (changed) return out.join(s);
     }
-    // vorangestelltes Trennzeichen („ · in 3 Bibliotheken“)
-    const lead = /^([·–•|] ?)(.+)$/s.exec(k);
-    if (lead) { const t = this.lookup(lead[2], depth + 1); if (t != null) return lead[1] + t; }
     // „Bezeichnung: Wert“ – nur die Bezeichnung übersetzen
     const c = /^([^:\n]{2,40}):\s(.+)$/s.exec(k);
     if (c) {

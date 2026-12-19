@@ -3,63 +3,97 @@
 Windows app for KiCad: a parts library with prices and stock from LCSC and Mouser, project management with
 revisions, and one-click BOM, Gerber, pick & place and manufacturing packages.
 
-The program has two areas:
+![Engineering Desktop with the overview page](ui/docs/window.jpg)
 
-- **Engineering Desktop** (blue): work on projects.
+The program has two areas, each with its own color:
+
+- **Engineering Desktop** (blue): work on projects, run tools, look up parts.
 - **Library Desktop** (red): maintain the parts library and the own stock.
 
-Switch with the button at the bottom left or **Ctrl+Shift+L**. The current version is shown below it.
+Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-![Typical workflow](ui/docs/workflow.svg)
+## What's new in 0.2.11
 
-## What's new in 0.2.10
-
-- The sidebar animation is now **blurred evenly across the whole sidebar**, including the program title at
-  the top and the buttons at the bottom, so the sidebar looks like one homogeneous surface.
+- **Update window:** the short *Downloading update …* window now has the same space above and below the text,
+  and the text is centered next to the icon.
+- **Animation off by default:** after a fresh installation the sidebar shows no animation. Turn one on under
+  *Settings → Appearance → Animation*.
+- **Documentation:** this guide was restructured, with new pictures of the current window, the Library Desktop
+  and the sidebar animations, plus new sections on appearance, updates and keyboard shortcuts.
+- **English texts:** the overview now shows *below 1.000 pcs* instead of a half-translated text.
 
 ## Getting started
 
-1. Run `KiCadEngineeringDesktop_Setup_<version>_windows-x64.exe` from the
-   [releases](https://github.com/malutter/kicad-engineering-desktop/releases).
+1. Download `KiCadEngineeringDesktop_Setup_<version>_windows-x64.exe` from the
+   [releases](https://github.com/malutter/kicad-engineering-desktop/releases) and run it.
    *Only for me* needs no admin rights; *For all users* does.
 2. On the first start, choose the **library folder** (contains `symbols` and `footprints`) and the
    **project folder**. Both can be changed later under *Settings → Folders*.
-3. Run **Tools → Set up KiCad** once (KiCad closed). It registers the library in KiCad.
-4. Run **Tools → Check prices & stock** to fill in prices and stock.
+3. Close KiCad and run **Tools → Set up KiCad** once. It registers the library, the templates and
+   `KICAD_LIBRARY` in KiCad.
+4. Run **Tools → Check prices & stock** to fill in prices and stock of all parts.
 
-Requirements: Windows 10/11, KiCad installed.
+Requirements: Windows 10/11 and an installed KiCad.
+
+## Typical workflow
+
+![Typical workflow](ui/docs/workflow.svg)
+
+1. **Library:** add parts in the Library Desktop (an LCSC number fills in most fields) and book your own stock.
+2. **Prices:** *Check prices & stock* updates price, stock and status from LCSC and Mouser.
+3. **Design:** create a project or a new revision on the overview and open it in KiCad.
+4. **Check:** *Check project* shows a traffic light for ERC, DRC, part numbers, stock and cost.
+5. **Manufacture:** *Manufacturing package* writes everything the manufacturer needs into one folder and a ZIP.
 
 ## The window
 
-![Program window](ui/docs/layout.svg)
-
 | # | Element | What it does |
 |---|---|---|
-| 1 | Pages | Ctrl+1 … Ctrl+7 |
-| 2 | Update ready | Appears when a newer version is on GitHub and the update question was cancelled, and again on every start until it is installed. Click to update. |
-| 3 | Area switch | Engineering ↔ Library Desktop (Ctrl+Shift+L) |
-| 4 | Light / Auto / Dark | *Auto* follows Windows |
+| 1 | Pages | The pages of the current area (Ctrl+1 … Ctrl+7) |
+| 2 | Update ready | Shown when a newer version is available and the update question was cancelled. Click to update. |
+| 3 | Area switch | Engineering Desktop ↔ Library Desktop (Ctrl+Shift+L) |
+| 4 | Light / Auto / Dark | *Auto* follows the Windows setting |
 | 5 | Back / Forward | Undo or redo the last step (also mouse side buttons, Alt+←/→, Ctrl+Z/Y) |
-| 6 | Search | Parts, projects, tools, reports (Ctrl+F) |
-| 7 | Language | DE / EN |
-| 8 | Content | The selected page |
+| 6 | Search | Parts, projects, tools and reports (Ctrl+F) |
+| 7 | Refresh | Reload the current page (F5) |
+| 8 | Language | DE / EN |
+| 9 | Content | The selected page |
 
 **Back / Forward** covers page changes, folder changes in the project explorer, part changes and stock bookings.
 
-**Scaling:** Ctrl + / Ctrl − / Ctrl 0 or Ctrl + mouse wheel, or the slider under *Settings → Appearance*
-(75 – 150 % in 5 % steps, 100 % is marked).
+The status bar at the bottom shows the last message, for example how many parts were loaded.
 
-**Animation:** the sidebar background can show a circuit board, an oscilloscope, a network or data rain, or
-nothing. Choose under *Settings → Appearance → Animation*. The color follows the current area.
+## Appearance
+
+All of this is under *Settings → Appearance*:
+
+- **Colors:** Light, Automatic (follows Windows) or Dark. The same three buttons sit at the bottom left.
+- **Scaling:** 75 – 150 % in 5 % steps, 100 % is marked on the slider. Also works like in a browser:
+  Ctrl + / Ctrl − / Ctrl 0 or Ctrl + mouse wheel.
+- **Animation:** the sidebar background can show a slowly moving picture. It is **off** after the installation.
+
+![The four sidebar animations](ui/docs/animations.jpg)
+
+| Animation | Shows |
+|---|---|
+| Circuit board | Parts and traces of a circuit board, a current pulse runs along the connections |
+| Oscilloscope | A measuring grid with several slowly running channels |
+| Network | Drifting nodes; nearby nodes are connected and signals run along the edges |
+| Data rain | Slowly falling columns of hex characters |
+| Off | No animation (default) |
+
+The animation is blurred evenly across the whole sidebar and takes the color of the current area (blue or
+red). When the area or the animation is changed, it fades over smoothly. With *Reduce motion* turned on in
+Windows, only a still picture is shown.
 
 ## Engineering Desktop
 
 | Page | Use it to |
 |---|---|
-| Overview | See key figures, start KiCad, and browse projects (tree and file list). Right-click a project for all tools. |
-| Tools | Run a tool (list below). The log is on the right. |
+| Overview | See key figures, start KiCad and browse projects (tree and file list). Right-click a project for all tools. |
+| Tools | Run a tool (list below). The log is shown on the right. |
 | Parts | Search all parts with price, stock and status. Space opens the details. |
-| Reports | Open or delete price reports. |
+| Reports | Open or delete price and check reports. |
 
 ### Projects
 
@@ -74,8 +108,9 @@ New projects and revisions get this layout:
 └── .misc        check report and everything else
 ```
 
-Revisions are numbered `01`, `02`, …. *New revision* copies the latest state. Old projects can be moved to this
-layout with *Convert …*. *Clean up project* (right-click) removes generated files to the Recycle Bin.
+- Revisions are numbered `01`, `02`, …. *New revision* copies the latest state.
+- Older projects can be moved to this layout with *Convert …*.
+- *Clean up project* (right-click) moves generated files to the Recycle Bin.
 
 ### Tools
 
@@ -93,14 +128,16 @@ Tips:
 
 - Drop a schematic onto the window to use it for *Generate BOM*.
 - Fiducials, test points and programming ports never appear in a BOM.
-- Parts with status EOL, NRND or *Gesperrt* are reported in red.
+- Parts with status EOL, NRND or *Gesperrt* (locked) are reported in red.
 - Mouser needs a free API key (*Settings → Prices and stock*).
 
 ## Library Desktop
 
+![Library Desktop in the dark theme](ui/docs/library.jpg)
+
 | Page | Use it to |
 |---|---|
-| Library | See all libraries, the recycle bin and recent stock bookings. |
+| Library | See all libraries with their parts, footprints, 3D models and datasheets, the recycle bin and recent stock bookings. |
 | Manage parts | Add, edit, duplicate, rename, move and delete parts. Ctrl+S saves. |
 | Stock | Book receipts, withdrawals and stocktaking. CSV import and export. |
 | Part status | Query and set the status (Mass Production, NRND, EOL, Gesperrt). |
@@ -115,13 +152,33 @@ Tips:
 | Section | Contents |
 |---|---|
 | Folders | Library and project folder |
-| Appearance | Light / Auto / Dark, scaling, sidebar animation |
+| Appearance | Colors, scaling, sidebar animation (see [Appearance](#appearance)) |
 | Prices and stock | Critical stock level (red below it), Mouser on/off, Mouser API key |
-| Automatic price check | Daily or weekly at a set time |
+| Check prices automatically | Daily or weekly at a set time |
 | Version | Installed and latest version, check at start, *Check for updates* |
 
-**Updates:** when a newer release exists, the program asks once and then shows *Update ready* at the bottom left.
-The update keeps library, settings, stock and reports.
+## Updates
+
+1. When a newer release exists on GitHub, the program asks **once per version** whether to install it.
+2. *Cancel* keeps the current version; the **Update ready** button then appears at the bottom left on every
+   start until the new version is installed.
+3. After confirming, a short *Downloading update …* window appears. The program then closes, is updated and
+   starts again by itself.
+
+The update keeps library, settings, own stock and reports.
+
+## Keyboard shortcuts
+
+| Keys | Action |
+|---|---|
+| Ctrl+1 … Ctrl+7 | Open page 1 … 7 of the current area |
+| Ctrl+Shift+L | Switch between Engineering and Library Desktop |
+| Ctrl+F | Search |
+| F5 | Refresh the current page |
+| Alt+← / Alt+→, Ctrl+Z / Ctrl+Y, mouse side buttons | Back / Forward |
+| Ctrl + / Ctrl − / Ctrl 0, Ctrl + mouse wheel | Scale the window / reset to 100 % |
+| Space | Part details (page *Parts*) |
+| Ctrl+S | Save the part (page *Manage parts*) |
 
 ## Files and folders
 
@@ -140,7 +197,7 @@ kicad-engineering-desktop/
 ├── scripts/     PowerShell tools (embedded into the .exe)
 ├── setup/       installer and build_setup.cmd
 ├── src-tauri/   Rust part (Tauri 2)
-└── ui/          HTML, CSS, JavaScript; i18n.js = English texts; docs/ = images of this README
+└── ui/          HTML, CSS, JavaScript; i18n.js = English texts; docs/ = pictures of this README
 ```
 
 - **Build:** install the Microsoft C++ Build Tools and Rust, then run `build\build.cmd`.

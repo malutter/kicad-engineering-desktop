@@ -11,7 +11,7 @@
 const SideAnim = {
   MODES: ['pcb', 'scope', 'net', 'rain', 'off'],
   NAMES: { pcb: 'Platine', scope: 'Oszilloskop', net: 'Netzwerk', rain: 'Datenregen', off: 'Aus' },
-  mode: 'pcb',
+  mode: 'off',          // Standard (Erstinstallation): keine Animation
   SLOW: 0.7,          // Tempo der Canvas-Animationen (1 = ursprüngliches Tempo)
   FADE: 450,          // Dauer der Überblendung beim Wechsel in ms
   fadeTimer: 0,
@@ -35,11 +35,11 @@ const SideAnim = {
     new ResizeObserver(() => this.resize()).observe(side);
     document.addEventListener('visibilitychange', () => this.restart());
     const v = await Settings.get('SideAnimation').catch(() => null);
-    this.set(this.MODES.includes(v) ? v : 'pcb', false);
+    this.set(this.MODES.includes(v) ? v : 'off', false);
   },
 
   set(mode, save = true) {
-    if (!this.MODES.includes(mode)) mode = 'pcb';
+    if (!this.MODES.includes(mode)) mode = 'off';
     if (save) Settings.set('SideAnimation', mode);
     const prev = this.mode;
     this.mode = mode;
