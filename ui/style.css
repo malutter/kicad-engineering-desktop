@@ -966,10 +966,11 @@ body.row-resizing, body.row-resizing * { cursor: row-resize !important; user-sel
 .side-pcb, .side-anim { position: absolute; inset: 0; z-index: -2; pointer-events: none; overflow: hidden; }
 .side-pcb, .side-anim { transition: opacity .45s cubic-bezier(.4, 0, .2, 1); }
 /* die Animation wird in der ganzen Seitenleiste gleichmäßig weichgezeichnet (Überschrift, Reiter und Fuß),
-   damit der Text überall gut lesbar bleibt und die Fläche homogen wirkt */
+   damit der Text überall gut lesbar bleibt und die Fläche homogen wirkt. Stärke 0 … 5 px über --side-blur
+   (Einstellungen → Darstellung → Weichzeichnung, Standard 4 px) */
 #sidebar::before {
   content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-  -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(var(--side-blur, 4px)); backdrop-filter: blur(var(--side-blur, 4px));
 }
 .anim-seg { flex-wrap: wrap; }
 .side-pcb path, .side-pcb circle, .side-pcb rect { transition: stroke .6s, fill .6s; }
@@ -1103,6 +1104,7 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 }
 .zoom-marks { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; font-size: 11px; color: var(--faint); pointer-events: none; }
 .zoom-marks span { position: absolute; top: 0; white-space: nowrap; }
+.zoom-marks .lbl-both, .zoom-marks .lbl-both > span { position: static; }
 .zoom-marks .zm-l { left: 0; }
 .zoom-marks .zm-r { right: 0; }
 .zoom-marks .zm-mid { left: calc(9px + (100% - 18px) * var(--m, .5)); transform: translateX(-50%); font-weight: 650; color: var(--text); }

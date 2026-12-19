@@ -258,6 +258,8 @@ const App = {
     const dark = this.themeMode === 'Dark' || (this.themeMode === 'Auto' && this.mq.matches);
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     $$('#themeSwitch button').forEach(b => b.classList.toggle('on', b.dataset.themeMode === this.themeMode));
+    // Auswahl unter Einstellungen → Darstellung → Farben mitführen (auch beim Umschalten unten links)
+    $$('.theme-seg button').forEach(b => b.classList.toggle('on', b.dataset.k === this.themeMode));
   },
 
   // ------------------------------------------------------------ Laden

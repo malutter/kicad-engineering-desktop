@@ -19,6 +19,10 @@ const SideAnim = {
   raf: 0, last: 0, t: 0, st: null,
   col: null,          // aktuelle Farbe [r, g, b] (gleitet zur Zielfarbe)
   reduce: false,
+  // Weichzeichnung der Animation in der Seitenleiste: 0 … 100 %, 100 % = BLUR_MAX px (etwas stärker als früher fest 4 px)
+  BLUR_MAX: 5,
+  BLUR_DEF: 80,         // Standard = bisherige Stärke (4 px)
+  blur: 80,
 
   async init() {
     const side = $('#sidebar');
@@ -34,6 +38,8 @@ const SideAnim = {
     mq.addEventListener('change', e => { this.reduce = e.matches; this.restart(); });
     new ResizeObserver(() => this.resize()).observe(side);
     document.addEventListener('visibilitychange', () => this.restart());
+    const b = parseInt(await Settings.get('SideBlur').catch(() => null), 10);
+    this.setBlur(isNaN(b) ? this.BLUR_DEF : b, false);
     const v = await Settings.get('SideAnimation').catch(() => null);
     this.set(this.MODES.includes(v) ? v : 'off', false);
   },
@@ -74,6 +80,43 @@ const SideAnim = {
   control() {
     const c = h(`<div class="seg anim-seg">${this.MODES.map(k => `<button data-k="${k}" class="${this.mode === k ? 'on' : ''}">${this.NAMES[k]}</button>`).join('')}</div>`);
     $$('button', c).forEach(b => b.onclick = () => { this.set(b.dataset.k); $$('button', c).forEach(x => x.classList.toggle('on', x === b)); });
+    return c;
+  },
+
+  // Weichzeichnung setzen (live über die CSS-Variable --side-blur), gespeichert wird nur mit save
+  setBlur(v, save = true) {
+    v = Math.max(0, Math.min(100, Math.round(+v || 0)));
+    this.blur = v;
+    document.documentElement.style.setProperty('--side-blur', (v / 100 * this.BLUR_MAX).toFixed(2) + 'px');
+    if (save) Settings.set('SideBlur', v);
+    $$('.blur-ctl').forEach(c => { $('input', c).value = v; this.blurFill(c); });
+  },
+  blurFill(c) {
+    const i = $('input', c);
+    i.style.setProperty('--p', i.value + '%');
+    $('.zoom-val', c).textContent = i.value + ' %';
+    c.classList.toggle('at100', +i.value === this.BLUR_DEF);
+  },
+  // Schieberegler für die Einstellungen: 0 % (keine Weichzeichnung) … 100 % (stark), Markierung beim Standard.
+  // Die Seitenleiste ändert sich schon beim Ziehen, gespeichert wird beim Loslassen.
+  blurControl() {
+    const c = h(`<div class="zoom-ctl blur-ctl" data-no-i18n style="--m:${(this.BLUR_DEF / 100).toFixed(4)}">
+        <div class="zoom-track">
+          <input type="range" min="0" max="100" step="5" value="${this.blur}" aria-label="Weichzeichnung">
+          <div class="zoom-marks"><span class="zm-l"><span class="lbl-both"><span lang="de">Aus</span><span lang="en">Off</span></span></span><span class="zm-mid"><span class="lbl-both"><span lang="de">Standard</span><span lang="en">Default</span></span></span><span class="zm-r"><span class="lbl-both"><span lang="de">Stark</span><span lang="en">Strong</span></span></span></div>
+        </div>
+        <span class="pill info zoom-val">${this.blur} %</span>
+        <button class="btn small-btn zoom-reset"><span class="lbl-both"><span lang="de">Zurücksetzen</span><span lang="en">Reset</span></span></button>
+      </div>`);
+    const i = $('input', c);
+    $('.zoom-reset', c).onclick = () => this.setBlur(this.BLUR_DEF);
+    i.addEventListener('input', () => {
+      // in der Nähe des Standards einrasten
+      if (Math.abs(i.value - this.BLUR_DEF) <= 3) i.value = this.BLUR_DEF;
+      this.setBlur(i.value, false);
+    });
+    i.addEventListener('change', () => this.setBlur(i.value));
+    this.blurFill(c);
     return c;
   },
 

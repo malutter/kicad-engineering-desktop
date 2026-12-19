@@ -316,6 +316,7 @@ const I18N_EN = {
   'Update bereit': 'Update ready',
   'Skalierung:': 'Scaling:', 'Skalierung: {0} %': 'Scaling: {0} %',
   'Animation:': 'Animation:', 'Platine': 'Circuit board', 'Oszilloskop': 'Oscilloscope', 'Netzwerk': 'Network', 'Datenregen': 'Data rain', 'Aus': 'Off',
+  'Weichzeichnung:': 'Blur:',
 'Kein Bibliotheksordner': 'Not a library folder', 'Ordner anlegen': 'Create folders', 'Anderen Ordner wählen': 'Choose another folder',
   'Im Ordner „{0}“ fehlen die Unterordner „symbols“ und „footprints“.': 'The folder “{0}” has no subfolders “symbols” and “footprints”.',
   'Sollen sie angelegt werden? Der Ordner wird dann als neue, leere Bibliothek verwendet.': 'Create them? The folder is then used as a new, empty library.',

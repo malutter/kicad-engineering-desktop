@@ -346,10 +346,10 @@ const SettingsPage = {
     folderCard.classList.add('folders');
 
     // Darstellung
-    const th = h(`<div class="seg">${[['Light', 'Hell'], ['Auto', 'Automatisch'], ['Dark', 'Dunkel']].map(([k, t]) => `<button data-k="${k}" class="${App.themeMode === k ? 'on' : ''}">${t}</button>`).join('')}</div>`);
-    $$('button', th).forEach(b => b.onclick = () => { App.setTheme(b.dataset.k); $$('button', th).forEach(x => x.classList.toggle('on', x === b)); });
+    const th = h(`<div class="seg theme-seg">${[['Light', 'Hell'], ['Auto', 'Automatisch'], ['Dark', 'Dunkel']].map(([k, t]) => `<button data-k="${k}" class="${App.themeMode === k ? 'on' : ''}">${t}</button>`).join('')}</div>`);
+    $$('button', th).forEach(b => b.onclick = () => App.setTheme(b.dataset.k));
     sec('Darstellung', '', [row('Farben:', th), h('<div class="hint-text">„Automatisch“ übernimmt die Windows-Einstellung (Einstellungen → Personalisierung → Farben → Hell/Dunkel) und wechselt mit ihr.</div>'),
-      row('Skalierung:', Zoom.control()), row('Animation:', SideAnim.control())]);
+      row('Skalierung:', Zoom.control()), row('Animation:', SideAnim.control()), row('Weichzeichnung:', SideAnim.blurControl())]);
 
     // Preise und Lager
     // Kritischer Lagerbestand: erst mit „Übernehmen“ gültig (Knopf rechts, direkt über „Mouser-API-Key …“,
@@ -745,7 +745,7 @@ const Zoom = {
   apply() { invoke('set_zoom', { factor: this.value / 100 }).catch(e => console.warn(e)); },
   // Schieberegler in den Einstellungen anpassen
   sync() {
-    $$('.zoom-ctl').forEach(c => { $('input', c).value = this.value; $('.zoom-val', c).textContent = this.value + ' %'; this.fill(c); });
+    $$('.zoom-ctl:not(.blur-ctl)').forEach(c => { $('input', c).value = this.value; $('.zoom-val', c).textContent = this.value + ' %'; this.fill(c); });
   },
   fill(c) {
     const i = $('input', c);

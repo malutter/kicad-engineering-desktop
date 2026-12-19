@@ -12,15 +12,13 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.2.11
+## What's new in 0.2.12
 
-- **Update window:** the short *Downloading update …* window now has the same space above and below the text,
-  and the text is centered next to the icon.
-- **Animation off by default:** after a fresh installation the sidebar shows no animation. Turn one on under
-  *Settings → Appearance → Animation*.
-- **Documentation:** this guide was restructured, with new pictures of the current window, the Library Desktop
-  and the sidebar animations, plus new sections on appearance, updates and keyboard shortcuts.
-- **English texts:** the overview now shows *below 1.000 pcs* instead of a half-translated text.
+- **Color buttons in sync:** when Light, Automatic or Dark is chosen at the bottom left while the settings are
+  open, the selection under *Settings → Appearance → Colors* now follows right away.
+- **Adjustable blur:** a new *Blur* slider under *Settings → Appearance* sets how strongly the sidebar animation
+  is blurred, from off (sharp) to strong. The strongest setting is slightly stronger than before; the default
+  keeps the previous look.
 
 ## Getting started
 
@@ -71,6 +69,8 @@ All of this is under *Settings → Appearance*:
 - **Scaling:** 75 – 150 % in 5 % steps, 100 % is marked on the slider. Also works like in a browser:
   Ctrl + / Ctrl − / Ctrl 0 or Ctrl + mouse wheel.
 - **Animation:** the sidebar background can show a slowly moving picture. It is **off** after the installation.
+- **Blur:** how strongly the animation behind the sidebar is blurred, 0 % (sharp) to 100 % (strong).
+  The default (80 %) is marked on the slider; *Reset* goes back to it. The sidebar changes while dragging.
 
 ![The four sidebar animations](ui/docs/animations.jpg)
 
@@ -82,7 +82,7 @@ All of this is under *Settings → Appearance*:
 | Data rain | Slowly falling columns of hex characters |
 | Off | No animation (default) |
 
-The animation is blurred evenly across the whole sidebar and takes the color of the current area (blue or
+The animation is blurred evenly across the whole sidebar (strength set with *Blur*) and takes the color of the current area (blue or
 red). When the area or the animation is changed, it fades over smoothly. With *Reduce motion* turned on in
 Windows, only a still picture is shown.
 
