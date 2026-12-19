@@ -12,12 +12,11 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.2.14
+## What's new in 0.2.15
 
-- **Simpler About window:** the short description below the logo, the developer line and the data folder were
-  removed. The window now shows the version, copyright, license, source code and release notes links.
-- **Logo and program name highlight together:** pointing at the logo at the top left also colors the program
-  name, and pointing at the name also highlights the logo, so it is clear that both open the About window.
+- **Logo and program name are one big button:** at the top left, logo and program name now form a single
+  button that opens the About window. It stays highlighted while the mouse moves between the logo and the
+  name, so there is no gap anymore where the button briefly disappears.
 
 ## Getting started
 
@@ -44,9 +43,9 @@ Requirements: Windows 10/11 and an installed KiCad.
 
 ## The window
 
-A click on the logo or the program name at the top left shows the **About** window: version, copyright,
-license (MIT) and links to the source code and the release notes. Logo and name highlight together when the
-mouse is over either of them.
+A click on the logo and program name at the top left shows the **About** window: version, copyright,
+license (MIT) and links to the source code and the release notes. Logo and name form one big button that
+highlights as soon as the mouse is anywhere over it.
 
 | # | Element | What it does |
 |---|---|---|

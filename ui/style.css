@@ -122,7 +122,7 @@ a:hover { text-decoration: underline; }
   border-right: 1px solid var(--border);
   padding: 16px 12px 12px; --side-pad: 12px;   /* = seitlicher Innenabstand */
 }
-.brand { display: flex; align-items: center; gap: 11px; padding: 4px 8px 20px; }
+.brand { display: flex; align-items: center; gap: 11px; padding: 6px 8px; margin-bottom: 14px; border-radius: 12px; transition: background .15s; }
 .brand-logo {
   position: relative; overflow: hidden; isolation: isolate;
   width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; flex: none;
@@ -540,7 +540,7 @@ tr.k-pro .fname .ico, tr.k-sch .fname .ico, tr.k-pcb .fname .ico { color: var(--
 @media (max-width: 1050px) {
   :root { --sidebar: 64px; }
   .brand-text, .nav-item > span:not([data-icon]):not(.nav-badge), .version { display: none; }
-  .brand { justify-content: center; padding: 4px 0 20px; }
+  .brand { justify-content: center; padding: 6px 0; }
   .nav-item { justify-content: center; padding: 10px 0; }
   .nav-item .nav-badge { position: absolute; top: 6px; right: 8px; }
   .theme-switch { grid-template-columns: 1fr; }
@@ -1117,9 +1117,12 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 
 /* Über das Programm (Klick auf Logo / Programmnamen oben links) */
 .brand-click { cursor: pointer; }
-/* Logo und Programmname reagieren gemeinsam: Maus über einem von beiden färbt den Namen und hellt das Logo auf */
-.brand:has(.brand-click:hover) .brand-title { color: var(--accent); }
-.brand:has(.brand-click:hover) .brand-logo.brand-click { filter: brightness(1.08); }
+/* Logo und Programmname bilden einen großen Knopf: Maus irgendwo darüber (auch im Spalt dazwischen) hinterlegt
+   die Fläche, färbt den Namen und hellt das Logo auf */
+.brand.brand-click:hover { background: var(--hover); }
+.brand.brand-click:hover .brand-title { color: var(--accent); }
+.brand.brand-click:hover .brand-logo { filter: brightness(1.08); }
+.brand.brand-click:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
 .dialog.about .d-body > .d-icon { display: none; }
 .dialog.about .d-body > div > .d-title { display: none; }
 .dialog.about .d-body { padding: 24px 26px 6px; }

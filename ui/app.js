@@ -68,8 +68,14 @@ const App = {
     this.version = info.version;
     $('#version').textContent = 'Version ' + info.version;
     $('#btnPalette').onclick = () => Palette.open();
-    // Logo und Programmname oben links: Fenster „Über KiCad Engineering Desktop“
-    $$('#brandLogo, .brand-text').forEach(x => { x.classList.add('brand-click'); x.title = 'Über KiCad Engineering Desktop'; x.onclick = () => About.open(); });
+    // Logo und Programmname oben links: ein gemeinsamer Knopf (auch der Spalt dazwischen) für „Über KiCad Engineering Desktop“
+    const brand = $('.brand');
+    brand.classList.add('brand-click');
+    brand.title = 'Über KiCad Engineering Desktop';
+    brand.setAttribute('role', 'button');
+    brand.tabIndex = 0;
+    brand.onclick = () => About.open();
+    brand.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); About.open(); } };
     this.applyInit(info);
     // Programm- und Datenordner; Berichte liegen in %APPDATA%\KiCadEngineeringDesktop\log
     this.paths = await invoke('app_paths').catch(() => ({}));
