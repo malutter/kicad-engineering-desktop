@@ -747,6 +747,9 @@ select.field:disabled { opacity: .55; cursor: not-allowed; }
 #page-settings .hint-text { padding-left: 195px; }
 #page-settings .set-card.folders .hint-text { padding-left: 197px; }
 @media (max-width: 1000px) { #page-settings .srow { grid-template-columns: 185px minmax(0, 1fr) 180px; } }
+/* Einstellungen → Darstellung: Zeilen etwas luftiger (Erklärtext bleibt dicht unter „Farben“) */
+#page-settings .set-card.appear .set-body { gap: 14px; }
+#page-settings .set-card.appear .hint-text { margin-top: -7px; }
 
 /* Bauteile: weitere Bezugsquellen (2./3. Quelle) als aufklappbare Unterzeilen */
 .parts-table .sym-cell { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -1111,3 +1114,27 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 .zoom-ctl.at100 .zm-mid { color: var(--accent); }
 .zoom-val { min-width: 54px; justify-content: center; font-variant-numeric: tabular-nums; }
 .markdown .md-img { display: block; max-width: 100%; height: auto; margin: 10px 0; }
+
+/* Über das Programm (Klick auf Logo / Programmnamen oben links) */
+.brand-click { cursor: pointer; }
+.brand-text.brand-click:hover .brand-title { color: var(--accent); }
+.brand-logo.brand-click:hover { filter: brightness(1.08); }
+.dialog.about .d-body > .d-icon { display: none; }
+.dialog.about .d-body > div > .d-title { display: none; }
+.dialog.about .d-body { padding: 24px 26px 6px; }
+.dialog.about .d-body > div { flex: 1; min-width: 0; }
+.ab-head { display: flex; align-items: center; gap: 14px; }
+.ab-logo { width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center; flex: none; color: #fff;
+  background: linear-gradient(135deg, #3b6cf6, #5b4cf0); box-shadow: 0 4px 14px rgba(59, 108, 246, .35); }
+.ab-logo.lib { background: linear-gradient(135deg, #d32f45, #e8562e); box-shadow: 0 4px 14px rgba(211, 47, 69, .35); }
+.ab-logo .ico { width: 28px; height: 28px; }
+.ab-name { font: 700 19px/1.2 var(--font-display); letter-spacing: .2px; color: var(--text); }
+.ab-ver { display: flex; align-items: center; gap: 8px; margin-top: 5px; flex-wrap: wrap; }
+.ab-desc { margin-top: 14px; line-height: 1.5; }
+.ab-grid { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 7px 12px; margin-top: 14px; padding: 12px 14px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); }
+.ab-k { color: var(--muted); font-weight: 500; }
+.ab-v { min-width: 0; overflow-wrap: anywhere; color: var(--text); }
+.ab-v a { color: var(--accent); text-decoration: none; }
+.ab-v a:hover { text-decoration: underline; }
+.ab-note { margin-top: 12px; line-height: 1.45; }
+.dialog.about .d-text { white-space: normal; }

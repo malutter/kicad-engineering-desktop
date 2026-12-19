@@ -68,6 +68,8 @@ const App = {
     this.version = info.version;
     $('#version').textContent = 'Version ' + info.version;
     $('#btnPalette').onclick = () => Palette.open();
+    // Logo und Programmname oben links: Fenster „Über KiCad Engineering Desktop“
+    $$('#brandLogo, .brand-text').forEach(x => { x.classList.add('brand-click'); x.title = 'Über KiCad Engineering Desktop'; x.onclick = () => About.open(); });
     this.applyInit(info);
     // Programm- und Datenordner; Berichte liegen in %APPDATA%\KiCadEngineeringDesktop\log
     this.paths = await invoke('app_paths').catch(() => ({}));
@@ -380,7 +382,7 @@ const App = {
     el.innerHTML = '';
     el.appendChild(h(`<div class="card list-card">
       <div class="bar">
-        <button class="btn" id="rpOpen"><span data-icon="external"></span>Öffnen</button>
+        <button class="btn" id="rpOpen" disabled><span data-icon="external"></span>Öffnen</button>
         <button class="btn" id="rpExplorer"><span data-icon="folder"></span>Im Explorer zeigen</button>
         <button class="btn primary" id="rpLatest"><span data-icon="chart"></span>Neuester Bericht im Browser</button>
       </div>
@@ -398,12 +400,12 @@ const App = {
       attachColResize($('#rpTable'), w, ww => Settings.set('TauriReportCols3', JSON.stringify(ww)));
     });
     $('#rpOpen').onclick = () => this.openReport();
+    // ohne Auswahl den Berichtsordner öffnen; ist ein Bericht ausgewählt, ist er im Explorer markiert
     $('#rpExplorer').onclick = () => {
       const sel = this.selectedReports();
       if (sel.length) showInExplorer(sel[0].path);
-      else if (this.reportSel) showInExplorer(this.reportSel);
-      else if (this.reports && this.reports.length) showInExplorer(this.reports[0].path);
       else if (this.logDir) showInExplorer(this.logDir);
+      else if (this.reports && this.reports.length) showInExplorer(P.dir(this.reports[0].path));
     };
     $('#rpLatest').onclick = () => {
       const r = (this.reports || []).find(x => /^(prices|preise)_.*\.html$/i.test(x.name));
@@ -492,6 +494,9 @@ const App = {
       const r = (this.reports || [])[+tr.dataset.i];
       tr.classList.toggle('sel', !!r && this.reportSet.has(r.path));
     });
+    // „Öffnen“ erst mit einem ausgewählten Bericht
+    const ob = $('#rpOpen');
+    if (ob) ob.disabled = !this.selectedReports().length;
   },
   selectedReports() { return (this.reports || []).filter(r => this.reportSet.has(r.path)); },
 
@@ -540,8 +545,6 @@ const App = {
   openReport() {
     const sel = this.selectedReports();
     if (sel.length) openPath(sel[0].path);
-    else if (this.reportSel) openPath(this.reportSel);
-    else if (this.reports && this.reports.length) openPath(this.reports[0].path);
   },
 
   // ------------------------------------------------------------ Dokumentation

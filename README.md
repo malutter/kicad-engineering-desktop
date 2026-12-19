@@ -12,13 +12,15 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.2.12
+## What's new in 0.2.13
 
-- **Color buttons in sync:** when Light, Automatic or Dark is chosen at the bottom left while the settings are
-  open, the selection under *Settings → Appearance → Colors* now follows right away.
-- **Adjustable blur:** a new *Blur* slider under *Settings → Appearance* sets how strongly the sidebar animation
-  is blurred, from off (sharp) to strong. The strongest setting is slightly stronger than before; the default
-  keeps the previous look.
+- **About window:** a click on the logo or the program name at the top left opens a window with the version,
+  developer, copyright, license, source code and release notes links and the data folder.
+- **Update ready after a manual check:** when *Check for updates* in the settings finds a newer version, the
+  **Update ready** button now appears at the bottom left and stays there when another page is opened.
+- **Reports:** *Open* is greyed out until a report is selected. *Show in Explorer* opens the reports folder, or
+  the folder with the selected report highlighted.
+- **Settings:** the rows under *Appearance* have a little more space between them.
 
 ## Getting started
 
@@ -45,10 +47,13 @@ Requirements: Windows 10/11 and an installed KiCad.
 
 ## The window
 
+A click on the logo or the program name at the top left shows the **About** window: version, developer,
+copyright, license (MIT), links to the source code and the release notes, and the data folder.
+
 | # | Element | What it does |
 |---|---|---|
 | 1 | Pages | The pages of the current area (Ctrl+1 … Ctrl+7) |
-| 2 | Update ready | Shown when a newer version is available and the update question was cancelled. Click to update. |
+| 2 | Update ready | Shown when a newer version is available and the update question was cancelled or the version was found under *Settings → Version*. Click to update. |
 | 3 | Area switch | Engineering Desktop ↔ Library Desktop (Ctrl+Shift+L) |
 | 4 | Light / Auto / Dark | *Auto* follows the Windows setting |
 | 5 | Back / Forward | Undo or redo the last step (also mouse side buttons, Alt+←/→, Ctrl+Z/Y) |
@@ -93,7 +98,7 @@ Windows, only a still picture is shown.
 | Overview | See key figures, start KiCad and browse projects (tree and file list). Right-click a project for all tools. |
 | Tools | Run a tool (list below). The log is shown on the right. |
 | Parts | Search all parts with price, stock and status. Space opens the details. |
-| Reports | Open or delete price and check reports. |
+| Reports | Open or delete price reports. *Open* works once a report is selected; *Show in Explorer* opens the reports folder or highlights the selected report. |
 
 ### Projects
 
@@ -161,7 +166,8 @@ Tips:
 
 1. When a newer release exists on GitHub, the program asks **once per version** whether to install it.
 2. *Cancel* keeps the current version; the **Update ready** button then appears at the bottom left on every
-   start until the new version is installed.
+   start until the new version is installed. A newer version found with *Settings → Version → Check for updates*
+   shows the button right away, without asking again at the next start.
 3. After confirming, a short *Downloading update …* window appears. The program then closes, is updated and
    starts again by itself.
 

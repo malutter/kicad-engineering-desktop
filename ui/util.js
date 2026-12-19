@@ -74,11 +74,11 @@ function toast(text, warn) {
 
 // ---------------------------------------------------------------- Dialoge
 // kind: success | error | warning | question | info; buttons: [{label, value, primary, danger}]
-function dialog({ title, text, html, kind = 'info', buttons, extra, wide, defaultValue, onShow }) {
+function dialog({ title, text, html, kind = 'info', buttons, extra, wide, defaultValue, onShow, cls }) {
   return new Promise(resolve => {
     const ic = { success: 'check', error: 'x', warning: 'alert', question: 'info', info: 'info' }[kind] || 'info';
     buttons = buttons || [{ label: 'OK', value: true, primary: true }];
-    const back = h(`<div class="backdrop"><div class="dialog${wide ? ' wide' : ''}" role="dialog">
+    const back = h(`<div class="backdrop"><div class="dialog${wide ? ' wide' : ''}${cls ? ' ' + cls : ''}" role="dialog">
       <div class="d-body"><div class="d-icon ${kind}">${icon(ic)}</div>
       <div><div class="d-title">${esc(title || 'KiCad Engineering Desktop')}</div><div class="d-text">${html || esc(text || '')}</div></div></div>
       ${extra ? '<div class="d-extra"></div>' : ''}

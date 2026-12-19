@@ -348,8 +348,9 @@ const SettingsPage = {
     // Darstellung
     const th = h(`<div class="seg theme-seg">${[['Light', 'Hell'], ['Auto', 'Automatisch'], ['Dark', 'Dunkel']].map(([k, t]) => `<button data-k="${k}" class="${App.themeMode === k ? 'on' : ''}">${t}</button>`).join('')}</div>`);
     $$('button', th).forEach(b => b.onclick = () => App.setTheme(b.dataset.k));
-    sec('Darstellung', '', [row('Farben:', th), h('<div class="hint-text">„Automatisch“ übernimmt die Windows-Einstellung (Einstellungen → Personalisierung → Farben → Hell/Dunkel) und wechselt mit ihr.</div>'),
+    const appCard = sec('Darstellung', '', [row('Farben:', th), h('<div class="hint-text">„Automatisch“ übernimmt die Windows-Einstellung (Einstellungen → Personalisierung → Farben → Hell/Dunkel) und wechselt mit ihr.</div>'),
       row('Skalierung:', Zoom.control()), row('Animation:', SideAnim.control()), row('Weichzeichnung:', SideAnim.blurControl())]);
+    appCard.classList.add('appear');
 
     // Preise und Lager
     // Kritischer Lagerbestand: erst mit „Übernehmen“ gültig (Knopf rechts, direkt über „Mouser-API-Key …“,
@@ -453,7 +454,7 @@ const SettingsPage = {
     slot.innerHTML = '';
     try {
       const r = await Updates.info(manual);
-      Updates.maybeBadge(r);
+      Updates.seen(r);
       if (r.newer) {
         el.innerHTML = `<span class="pill warn">Version ${esc(r.remote_version)} verfügbar</span>`;
         const b = h(`<button class="btn primary">${icon('download')}Update installieren …</button>`);
@@ -776,6 +777,40 @@ const Zoom = {
   },
 };
 
+// ================================================================== Über das Programm
+// Fenster mit den Programminformationen (Klick auf Logo oder Programmnamen oben links)
+const About = {
+  AUTHOR: 'Markus Luttermann',
+  YEAR: 2026,
+  async open() {
+    if ($('.dialog.about')) return;
+    const repo = await Updates.repo().catch(() => Updates.DEFAULT_REPO);
+    const y = new Date().getFullYear();
+    const years = y > this.YEAR ? `${this.YEAR}–${y}` : String(this.YEAR);
+    const lib = App.mode === 'lib';
+    const link = (url, t) => `<a href="#" data-href="${esc(url)}">${esc(t)}</a>`;
+    const row = (k, v) => `<div class="ab-k">${esc(k)}</div><div class="ab-v">${v}</div>`;
+    const data = (App.paths && App.paths.data_dir) || '';
+    const html = `<div class="ab-head">
+        <div class="ab-logo${lib ? ' lib' : ''}">${icon(lib ? 'library' : 'chip')}</div>
+        <div><div class="ab-name">KiCad Engineering Desktop</div>
+          <div class="ab-ver"><span class="pill info">Version ${esc(App.version)}</span><span class="muted small">Windows 10/11 · 64 Bit</span></div></div>
+      </div>
+      <div class="ab-desc">Bauteilbibliothek mit Preisen und Lagerbeständen von LCSC und Mouser, Projektverwaltung mit Revisionen sowie BOM, Gerber, Bestückungsdaten und Fertigungspakete für KiCad.</div>
+      <div class="ab-grid">
+        ${row('Entwickler:', esc(this.AUTHOR))}
+        ${row('Copyright:', `© ${esc(years)} ${esc(this.AUTHOR)}`)}
+        ${row('Lizenz:', 'MIT-Lizenz')}
+        ${row('Quellcode:', link(repo, repo.replace(/^https?:\/\//i, '')))}
+        ${row('Versionen:', link(repo.replace(/\/+$/, '') + '/releases', 'Versionshinweise auf GitHub'))}
+        ${row('Technik:', 'Tauri 2 · Rust · WebView2')}
+        ${data ? row('Datenordner:', `<span class="selectable mono small">${esc(data)}</span>`) : ''}
+      </div>
+      <div class="ab-note muted small">KiCad ist eine eigenständige Software des KiCad-Projekts. Dieses Programm ist ein unabhängiges Zusatzwerkzeug und steht in keiner Verbindung zum KiCad-Projekt.</div>`;
+    await dialog({ title: 'Über KiCad Engineering Desktop', html, cls: 'about', wide: true, buttons: [{ label: 'Schließen', value: true, primary: true }] });
+  },
+};
+
 // ================================================================== Updates über GitHub
 const Updates = {
   DEFAULT_REPO: 'https://github.com/malutter/kicad-engineering-desktop',
@@ -810,6 +845,15 @@ const Updates = {
     const auto = (await Settings.get('TauriUpdateCheck')) === '1';
     const asked = (await Settings.get('UpdatePromptVersion')) === r.remote_version;
     if ((!auto || asked) && !this.asking) this.showBadge(r);
+  },
+  // Stand in den Einstellungen angezeigt (Suche dort oder Seite geöffnet): die neuere Version hat der Nutzer
+  // damit gesehen, also gilt sie wie eine weggeklickte Frage. Der Knopf „Update bereit“ erscheint unten links
+  // und bleibt beim Wechsel auf einen anderen Reiter stehen; beim Start wird für diese Version nicht mehr gefragt.
+  async seen(r) {
+    if (!r.newer) return this.maybeBadge(r);
+    if (this.asking) return;
+    await Settings.set('UpdatePromptVersion', r.remote_version);
+    if (!this.asking) this.showBadge(r);
   },
   // beim Start: wurde die Frage für eine neuere Version schon einmal gestellt (und weggeklickt), erscheint der
   // Knopf sofort wieder mit der Überblendung, ohne erneute Frage und ohne auf GitHub zu warten. Die Prüfung beim
