@@ -12,12 +12,10 @@ Switch with the button at the bottom left or **Ctrl+Shift+L**. The current versi
 
 ![Typical workflow](ui/docs/workflow.svg)
 
-## What's new in 0.2.9
+## What's new in 0.2.10
 
-- The sidebar animation is now **blurred across the whole area of the page tabs**, not only behind the
-  single tabs, so the tab list reads as one calm block.
-- The **Update ready** button comes back on every start (with its fade-in) as long as the found update is
-  not installed. The update question itself still appears only once per new version.
+- The sidebar animation is now **blurred evenly across the whole sidebar**, including the program title at
+  the top and the buttons at the bottom, so the sidebar looks like one homogeneous surface.
 
 ## Getting started
 

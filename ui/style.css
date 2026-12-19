@@ -961,16 +961,11 @@ body.row-resizing, body.row-resizing * { cursor: row-resize !important; user-sel
 [data-theme="dark"] #sidebar { --pcb-a: 13%; --pcb-b: 7%; --pcb-v: 18%; --pcb-p: 6%; }
 .side-pcb, .side-anim { position: absolute; inset: 0; z-index: -2; pointer-events: none; overflow: hidden; }
 .side-pcb, .side-anim { transition: opacity .45s cubic-bezier(.4, 0, .2, 1); }
-/* im ganzen Bereich der Reiter wird die Animation weichgezeichnet (über die volle Breite der Seitenleiste),
-   damit der Text gut lesbar bleibt; die Überschrift oben links und der Fuß bleiben frei, oben und unten läuft
-   die Unschärfe weich aus */
-#nav { position: relative; isolation: isolate; }
-#nav::after {
-  content: ""; position: absolute; z-index: -1; pointer-events: none;
-  top: -10px; bottom: -10px; left: calc(-1 * var(--side-pad)); right: calc(-1 * var(--side-pad));
+/* die Animation wird in der ganzen Seitenleiste gleichmäßig weichgezeichnet (Überschrift, Reiter und Fuß),
+   damit der Text überall gut lesbar bleibt und die Fläche homogen wirkt */
+#sidebar::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
   -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
-  -webkit-mask-image: linear-gradient(180deg, transparent, #000 12px, #000 calc(100% - 12px), transparent);
-  mask-image: linear-gradient(180deg, transparent, #000 12px, #000 calc(100% - 12px), transparent);
 }
 .anim-seg { flex-wrap: wrap; }
 .side-pcb path, .side-pcb circle, .side-pcb rect { transition: stroke .6s, fill .6s; }
