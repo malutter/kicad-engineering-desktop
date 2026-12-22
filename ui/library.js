@@ -70,6 +70,8 @@ const StockMeta = {
     await Lager.set(p, n);
     this.log.unshift({ t: nowIso(), key: Lager.key(p), part: partKey(p), old, n, d: n < 0 ? null : n - (old < 0 ? 0 : old), note: note || '' });
     if (this.log.length > 5000) this.log.length = 5000;
+    // geöffnete Details desselben Bauteils (Bestand, Lagerverlauf) sofort nachziehen, nicht erst nach dem Einlesen
+    if (Parts.detail && Parts.cur && Lager.key(Parts.cur) === Lager.key(p)) Parts.renderDetail(Parts.cur);
     await LibStore.write('stock_log.json', this.log);
     return n;
   },

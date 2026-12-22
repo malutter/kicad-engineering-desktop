@@ -694,6 +694,7 @@ const Tools = {
     this.after = after;
     this.stopRequested = false;
     this.runStart = Date.now();
+    sessionStorage.setItem('KedRun', JSON.stringify({ title, quiet: this.quiet, start: this.runStart }));
     const d = new Date();
     this.append('Cyan', `== ${title}   ${today()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())} ==\n\n`);
     this.setRunning(true);
@@ -706,6 +707,23 @@ const Tools = {
       this.setRunning(false);
     }
   },
+
+  // Oberfläche wurde neu geladen, während ein Werkzeug läuft: Name und Zustand wiederherstellen, damit Anzeige
+  // und Abschlussmeldung stimmen (die Angaben für das Ergebnisfenster sind dann nicht mehr vorhanden)
+  async resume() {
+    if (!await invoke('tool_running').catch(() => false)) return;
+    let r = {};
+    try { r = JSON.parse(sessionStorage.getItem('KedRun')) || {}; } catch { /* ohne Angaben */ }
+    this.runTitle = r.title || 'Werkzeug';
+    this.quiet = r.quiet || '';
+    this.runStart = r.start || Date.now();
+    this.after = () => { Hist.data = null; return App.refreshAll(); };
+    $('#log').innerHTML = '';
+    this.setRunning(true);
+  },
+
+  // beim Öffnen des Reiters: letzte Zeile der Ausgabe zeigen
+  scrollLog() { const log = $('#log'); if (log) log.scrollTop = log.scrollHeight; },
 
   // wie run(), liefert aber den Ausgang: 0 = ok, >0 Fehler, -1 nicht gestartet, -2 abgebrochen (ohne Ergebnisfenster)
   runWait(title, script, args, envs) {

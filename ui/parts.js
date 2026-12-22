@@ -160,7 +160,7 @@ function lcIcon(st, src) {
 }
 
 // Hinweis an den anklickbaren Karten unter „Lager“ in den Details
-const PICK_TITLE = 'Anklicken: nur diesen Verlauf unten zeigen · Strg+Klick: mehrere Verläufe zusammen · erneut anklicken: Gesamtlager';
+const PICK_TITLE = 'Anklicken: nur diesen Verlauf unten zeigen · Strg+Klick: mehrere Verläufe zusammen · Umschalt+Klick: alle bis hierher · erneut anklicken: Gesamtlager';
 
 const PART_COLS = [
   { key: 'st', head: 'Status', menu: 'Status (Ampel)', w: 34, num: true, html: p => lcIcon(lcOf(p), lcSrc(p)), headHtml: () => icon('dot', 'lc-head'),
@@ -249,6 +249,7 @@ const Parts = {
     $('#ptLib').onchange = e => { this.libFilter = e.target.value; this.render(); };
     $('#ptWrap').addEventListener('keydown', e => this.onKey(e));
     $('#ptDetail').onclick = () => this.setDetail(!this.detail);
+    $('#ptDet').addEventListener('contextmenu', e => e.preventDefault());      // kein Rechtsklickmenü in den Details
     attachSplitter($('#ptSplit'), { host: $('.parts-main'), cssVar: '--det-w', setting: 'TauriDetailWidth', side: 'right', min: 260, max: 900, def: 400 });
     $('#ptCols').onclick = () => { const r = $('#ptCols').getBoundingClientRect(); this.colMenu(r.left, r.bottom + 4); };
     $('#ptTable thead').addEventListener('contextmenu', e => { e.preventDefault(); this.colMenu(e.clientX, e.clientY); });
@@ -557,7 +558,7 @@ const Parts = {
     const gen = ++this.detGen;
     if (!p) { el.innerHTML = '<div class="empty">Bauteil in der Liste markieren</div>'; return; }
     const fp = prop(p, 'Footprint').trim();
-    const own = Lager.get(p);
+    const own = Math.max(0, Lager.get(p));      // nicht erfasst = leeres Lager
     const srcs = partSources(p);
     if (this.histSel.key !== partKey(p)) this.histSel = { key: partKey(p), shown: new Set(['all']), off: new Set() };
     const field = (k, v) => v ? `<div class="k">${esc(k)}</div><div class="v selectable">${esc(v)}</div>` : '';
@@ -570,7 +571,7 @@ const Parts = {
       <div class="pd-srcs">${srcs.map(sr => this.sourceHtml(sr, srcs)).join('')}</div>
       ${p._alt.length ? '' : '<div class="muted small">Keine 2. oder 3. Quelle eingetragen (wird im Library Desktop gepflegt).</div>'}
       <div class="pd-own pd-pick" data-src="own" tabindex="0" title="${esc(PICK_TITLE)}"><div class="pd-own-t"><label class="check pd-cb" title="Im Lagerverlauf anzeigen"><input type="checkbox" data-own></label>Eigenes Lager</div>
-        <div class="d-info pd-info"><div class="k">Bestand</div><div class="v">${own >= 0 ? nf0.format(own) + ' Stück' : '<span class="muted">nicht erfasst</span>'}</div></div>
+        <div class="d-info pd-info"><div class="k">Bestand</div><div class="v">${nf0.format(own)} Stück</div></div>
       </div>
       <div class="pd-sec">Lagerverlauf</div><div id="pdHist"><span class="muted small">wird aus den Berichten gelesen …</span></div>
       <div class="pd-sec">Wo verwendet</div><div id="pdUse"><span class="muted small">Projekte werden durchsucht …</span></div>
@@ -603,8 +604,10 @@ const Parts = {
 
   // Lagerverlauf in den Details: Die Karten unter „Lager“ (Quellen und eigenes Lager) wählen, welche Linien der Graph zeigt.
   // Klick = nur diese Karte (erneuter Klick: zurück zum Gesamtlager), Strg+Klick = mehrere, je Karte eine Linie in eigener Farbe.
+  // Umschalt+Klick = alle Karten von der zuletzt angeklickten bis zu dieser (mit Strg: zusätzlich zur bisherigen Auswahl).
   // Die Häkchen vor LCSC und Mouser bestimmen, welche Lieferanten in die Linie ihrer Quelle (und ins Gesamtlager) eingehen.
-  // histSel.shown: 'all' (Gesamtlager, Standard), 1/2/3 (Quelle) und 'own'; histSel.off: abgewählte Lieferanten („1L“, „2M“ …)
+  // histSel.shown: 'all' (Gesamtlager, Standard), 1/2/3 (Quelle) und 'own'; histSel.off: abgewählte Lieferanten („1L“, „2M“ …);
+  // histSel.anchor: zuletzt angeklickte Karte
   bindHistory(p, srcs, el, gen) {
     const st = this.histSel;
     const cards = $$('.pd-pick', el);
@@ -620,7 +623,15 @@ const Parts = {
       $('.pd-cb input[data-own]', el).checked = st.shown.has('own');
       if (points && gen === this.detGen) this.drawHistory(p, srcs, $('#pdHist', el), points);
     };
-    const pick = (id, multi) => {
+    const pick = (id, multi, range) => {
+      if (range) {
+        const ids = cards.map(idOf), a = Math.max(0, ids.indexOf(st.anchor)), b = ids.indexOf(id);
+        st.shown = new Set([...(multi ? st.shown : []), ...ids.slice(Math.min(a, b), Math.max(a, b) + 1)]);
+        st.shown.delete('all');
+        update();
+        return;
+      }
+      st.anchor = id;
       if (!multi) {
         const only = st.shown.size === 1 && st.shown.has(id);
         st.shown = new Set([only ? 'all' : id]);
@@ -632,16 +643,23 @@ const Parts = {
       update();
     };
     cards.forEach(c => {
+      // Umschalt+Klick wählt Karten, statt Text zu markieren
+      c.addEventListener('mousedown', e => {
+        if (!e.shiftKey || e.button !== 0 || e.target.closest('.pd-cb')) return;
+        e.preventDefault();
+        window.getSelection().removeAllRanges();
+        c.focus({ preventScroll: true });
+      });
       c.addEventListener('click', e => {
         if (e.target.closest('.pd-cb')) return;
         const sel = window.getSelection();
         if (sel && !sel.isCollapsed && c.contains(sel.anchorNode)) return;     // Text markiert (z. B. Bestellnummer), kein Klick
-        pick(idOf(c), e.ctrlKey || e.metaKey);
+        pick(idOf(c), e.ctrlKey || e.metaKey, e.shiftKey);
       });
       c.addEventListener('keydown', e => {
         if (e.target !== c || (e.key !== 'Enter' && e.key !== ' ')) return;
         e.preventDefault();
-        pick(idOf(c), e.ctrlKey || e.metaKey);
+        pick(idOf(c), e.ctrlKey || e.metaKey, e.shiftKey);
       });
     });
     $('.pd-cb input[data-own]', el).onchange = () => pick('own', true);
@@ -681,7 +699,7 @@ const Parts = {
     if (st.shown.has('own')) series.push({ id: 'own', cls: 'sc-own', label: 'Eigenes Lager', pts: ownHistory(p, points) });
     const pts = series.flatMap(s => s.pts);
     if (!pts.length) {
-      box.innerHTML = `<span class="muted small">${st.shown.has('own') && st.shown.size === 1 ? 'Für dieses Bauteil ist kein eigener Bestand erfasst.' : 'Noch keine Preisberichte mit diesem Bauteil.'}</span>`;
+      box.innerHTML = '<span class="muted small">Noch keine Preisberichte mit diesem Bauteil.</span>';
       return;
     }
     const multi = series.length > 1;

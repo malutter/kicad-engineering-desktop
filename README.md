@@ -12,15 +12,14 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.2.17
+## What's new in 0.2.18
 
-- **Stock history by source:** in the part details, click a source or the own stock to see only its history,
-  Ctrl+click to compare several. Every line has its own color. The check marks in front of LCSC and Mouser choose
-  which supplier is counted.
-- **Check prices & stock for a selection:** all parts, whole part groups (libraries) or single parts.
-- **Query one part:** right-click a part on the page *Parts* → *Query prices and stock*.
-- **Price break in the settings:** moved from the tool to *Settings → Prices and stock*.
-- **Reports:** a new column shows the price break each report was created with.
+- **Select several sources with Shift:** in the part details, Shift+click selects all sources up to the clicked one.
+- **No own stock counts as 0:** in the part details and at every point of the stock history.
+- **Own stock always up to date:** all points of today in the stock history show the current own stock.
+- **No right-click menu in the part details.** The menu in the parts list stays.
+- **Tools:** opening the page scrolls the log to the last line.
+- **Fixed:** the message after a price check could show an empty name (*“” has completed successfully*).
 
 ## Getting started
 
@@ -97,7 +96,7 @@ Windows, only a still picture is shown.
 | Page | Use it to |
 |---|---|
 | Overview | See key figures, start KiCad and browse projects (tree and file list). Right-click a project for all tools. |
-| Tools | Run a tool (list below). The log is shown on the right. |
+| Tools | Run a tool (list below). The log is shown on the right and opens at the last line. |
 | Parts | Search all parts with price, stock and status. Space opens the details, right-click → *Query prices and stock* updates the selected part. |
 | Reports | Open or delete price reports. The column *Price break* shows the quantity a report was created with. *Open* works once a report is selected; *Show in Explorer* opens the reports folder or highlights the selected report. |
 
@@ -110,10 +109,12 @@ The *Stock* section lists the main source, the 2nd / 3rd source and the own stoc
 | Nothing selected (default) | Total stock of all sources, LCSC + Mouser |
 | Click a source or *Own stock* | Only this history; click again for the total stock |
 | Ctrl+click | Several histories together, each in its own color |
+| Shift+click | All sources from the last clicked one up to this one |
 | Check mark in front of LCSC / Mouser | Whether this supplier is counted for its source |
 | Check mark in front of *Own stock* | Own stock in addition to the current graph |
 
 The history comes from the price reports; for the own stock also from the bookings in the Library Desktop.
+Own stock that was never entered counts as 0. All points of today show the current own stock.
 
 ### Projects
 

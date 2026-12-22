@@ -74,14 +74,19 @@ function histBreakdownHtml(x, srcs, off) {
   const old = srcs.some(s => s.n > 1) && !x.alt ? '<div class="muted">Bericht ohne Lager der weiteren Quellen (vor Version 0.2.3)</div>' : '';
   return `<table class="sc-tip-t"><thead><tr><th></th><th>LCSC</th><th>Mouser</th></tr></thead><tbody>${rows}</tbody></table>${old}`;
 }
-// Verlauf des eigenen Lagers: Stand in den Preisberichten, Buchungen (stock_log.json) und heutiger Bestand
+// Verlauf des eigenen Lagers: Stand in den Preisberichten, Buchungen (stock_log.json) und heutiger Bestand.
+// Nicht erfasst zählt als 0. Berichte ohne Spalte „Eigenes Lager“ nehmen den Stand der letzten Buchung davor (sonst 0).
+// Alle Punkte von heute zeigen den aktuellen Bestand, auch wenn er nach dem Bericht geändert wurde.
 function ownHistory(p, reports) {
-  const pts = reports.filter(x => x.own >= 0).map(x => ({ t: x.t, v: x.own }));
   const k = partKey(p), key = Lager.key(p);
-  StockMeta.log.forEach(e => { const t = new Date(e.t).getTime(); if ((e.part === k || e.key === key) && e.n >= 0 && !isNaN(t)) pts.push({ t, v: +e.n }); });
-  const now = Lager.get(p);
-  if (now >= 0) pts.push({ t: Date.now(), v: now });
-  return pts.sort((a, b) => a.t - b.t);
+  const booked = StockMeta.log.filter(e => e.part === k || e.key === key).map(e => ({ t: new Date(e.t).getTime(), v: Math.max(0, +e.n || 0) }))
+    .filter(e => !isNaN(e.t)).sort((a, b) => a.t - b.t);
+  const before = t => { let v = 0; booked.forEach(b => { if (b.t <= t) v = b.v; }); return v; };
+  const now = Date.now(), cur = Math.max(0, Lager.get(p));
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  return [...reports.map(x => ({ t: x.t, v: x.own >= 0 ? x.own : before(x.t) })), ...booked, { t: now, v: cur }]
+    .map(x => x.t >= midnight ? { t: x.t, v: cur } : x)
+    .sort((a, b) => a.t - b.t);
 }
 
 // series: [{ label, cls (Farbe, siehe style.css), pts: [{ t, v, … }] }], Punkte nach Zeit sortiert, eine gemeinsame y-Achse.
@@ -219,7 +224,7 @@ const Hist = {
             (map[key] = map[key] || []).push({
               t, price: iP >= 0 ? deNum(td[iP]) : NaN, stock: iSt >= 0 ? deStock(td[iSt]) : -1,
               mprice: iMP >= 0 ? deNum(td[iMP]) : NaN, mstock: iMS >= 0 ? deStock(td[iMS]) : -1, alt,
-              own: iO >= 0 ? deStock(td[iO]) : -1, partial: r.partial,
+              own: iO >= 0 ? Math.max(0, deStock(td[iO])) : -1, partial: r.partial,
             });
           });
         }

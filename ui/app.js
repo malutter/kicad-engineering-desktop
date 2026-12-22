@@ -42,7 +42,7 @@ const App = {
     $$('#themeSwitch button').forEach(b => b.onclick = () => this.setTheme(b.dataset.themeMode));
     $('#btnRefresh').onclick = () => this.refreshCurrent();
     document.addEventListener('keydown', e => {
-      if (e.key === 'F5') { e.preventDefault(); this.refreshCurrent(); }
+      if (e.key === 'F5' || (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'r')) { e.preventDefault(); this.refreshCurrent(); }   // nie die Oberfläche neu laden
       if (e.ctrlKey && /^[1-7]$/.test(e.key)) { e.preventDefault(); const pg = MODE_PAGES[this.mode][+e.key - 1]; if (pg) this.go(pg); }
       if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); this.setMode(this.mode === 'lib' ? 'eng' : 'lib'); }
       if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); closeMenus(); Palette.open(); }
@@ -60,8 +60,14 @@ const App = {
       // relative Links der README: neben der README im Programmordner
       else if (App.readmePath) openPath(P.join(P.dir(App.readmePath), P.win(href)));
     });
-    // Kontextmenü des Browsers nur in Eingabefeldern zulassen
-    document.addEventListener('contextmenu', e => { if (!e.target.closest('input, textarea, .selectable, .log, .markdown')) e.preventDefault(); });
+    // Kontextmenü des Browsers nur in Eingabefeldern und für markierten Text zulassen: ohne Markierung enthält es
+    // „Aktualisieren“, das die Oberfläche neu lädt und ein laufendes Werkzeug von ihr trennt
+    document.addEventListener('contextmenu', e => {
+      if (e.target.closest('input, textarea')) return;
+      const sel = window.getSelection();
+      if (e.target.closest('.selectable, .log, .markdown') && sel && !sel.isCollapsed && sel.containsNode(e.target, true)) return;
+      e.preventDefault();
+    });
 
     await this.initTheme();
     const info = await invoke('init');
@@ -90,6 +96,7 @@ const App = {
 
     await listen('tool-output', e => Tools.onOutput(e.payload));
     await listen('tool-exit', e => Tools.onExit(e.payload));
+    await Tools.resume();
     await listen('close-requested', async () => {
       const prices = Tools.runTitle === 'Preise & Lager prüfen';
       const text = prices
@@ -149,7 +156,7 @@ const App = {
     $('#btnRefresh').disabled = !['overview', 'reports', 'docs', 'parts', 'settings', ...LIB_PAGES].includes(page);
     closeMenus();
     Updates.onPage(page);
-    if (page === 'tools') Tools.syncProject();
+    if (page === 'tools') { Tools.syncProject(); Tools.scrollLog(); }
     // beim Öffnen eines Reiters dessen Daten neu einlesen
     if (this.ready) return this.refreshOnShow(page).catch(e => console.warn(e));
     if (page === 'settings') return SettingsPage.build().catch(e => msg.warn(String(e)));
