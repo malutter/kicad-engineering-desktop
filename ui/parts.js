@@ -250,7 +250,7 @@ const Parts = {
     $('#ptWrap').addEventListener('keydown', e => this.onKey(e));
     $('#ptDetail').onclick = () => this.setDetail(!this.detail);
     $('#ptDet').addEventListener('contextmenu', e => e.preventDefault());      // kein Rechtsklickmenü in den Details
-    attachSplitter($('#ptSplit'), { host: $('.parts-main'), cssVar: '--det-w', setting: 'TauriDetailWidth', side: 'right', min: 260, max: 900, def: 400 });
+    attachSplitter($('#ptSplit'), { host: $('.parts-main'), cssVar: '--det-w', setting: 'TauriDetailWidth', side: 'right', min: 440, max: 900, def: 440 });   // min: schmaler passen Bestellnummer, Preis und Lager nicht mehr in eine Zeile
     $('#ptCols').onclick = () => { const r = $('#ptCols').getBoundingClientRect(); this.colMenu(r.left, r.bottom + 4); };
     $('#ptTable thead').addEventListener('contextmenu', e => { e.preventDefault(); this.colMenu(e.clientX, e.clientY); });
     this.setDetail((await Settings.get('TauriPartsDetail')) === '1', true);

@@ -590,7 +590,7 @@ const LibDesk = {
       { label: n > 1 ? `${n} Bauteile löschen …` : 'Löschen …', icon: 'trash', key: 'Entf', danger: true, action: () => this.deleteSel() },
       '-',
       { header: 'Bauteilstatus' },
-      { label: 'Jetzt abfragen (LCSC / Mouser)', icon: 'refresh', action: () => { this.status.sel = new Set(this.sel); App.go('libstatus'); this.queryStatus(list); } },
+      { label: 'Jetzt abfragen (LCSC / Mouser)', icon: 'refresh', disabled: Tools.querying(), action: () => { this.status.sel = new Set(this.sel); App.go('libstatus'); this.queryStatus(list); } },
       ...LC_ORDER.map(s => ({ label: 'Setzen: ' + LIFECYCLE[s].label, icon: LIFECYCLE[s].ic, action: () => this.setStatus(list, s) })),
       { label: 'Zurück auf automatisch', icon: 'auto', action: () => this.setStatus(list, '') },
       '-',
@@ -693,6 +693,7 @@ const LibDesk = {
     $('#edSave', el).onclick = () => this.save();
     $('#edUndo', el).onclick = () => this.renderEditor();
     $$('[data-act]', el).forEach(b => b.onclick = e => { e.preventDefault(); this.editorAction(b.dataset.act, b); });
+    this.syncQueryLock();
     $$('.ed-other [data-del]', el).forEach(b => b.onclick = () => { b.closest('.ed-orow').classList.toggle('removed'); this.markDirty(); });
     // Vorschau Symbol und Footprint (Mausrad: zoomen, ziehen: verschieben, Doppelklick: einpassen; Höhe am Griff ziehen)
     const gen = ++this.edGen;
@@ -802,7 +803,7 @@ const LibDesk = {
         this.markDirty();
         status(`LCSC ${code}: ${r.productModel || ''} übernommen`);
       } catch (e) { msg.warn('LCSC-Abfrage fehlgeschlagen:\n' + e); }
-      finally { b.disabled = false; }
+      finally { this.syncQueryLock(b); }
       return;
     }
     if (a === 'mouser') {
@@ -827,7 +828,7 @@ const LibDesk = {
         this.markDirty();
         status(`Mouser ${r.number || nr}: ${[r.maker, r.model].filter(Boolean).join(' ')} übernommen${r.status ? ' – Status ' + lcLabel(r.status) : ''}`);
       } catch (e) { msg.warn('Mouser-Abfrage fehlgeschlagen:\n' + e); }
-      finally { b.disabled = false; }
+      finally { this.syncQueryLock(b); }
       return;
     }
     if (a === 'clearAlt') {
@@ -839,7 +840,7 @@ const LibDesk = {
       const out = $('#edQuery', el);
       b.disabled = true; out.textContent = 'wird abgefragt …';
       const r = await this.queryOne({ props: Object.assign({}, p.props, { LCSC: val('LCSC'), MPN: val('MPN'), Manufacturer: val('Manufacturer') }) });
-      b.disabled = false;
+      this.syncQueryLock(b);
       out.innerHTML = this.resultHtml(r);
       if (r.status) {
         const ap = h(`<button class="btn small primary">${icon('check')}Übernehmen</button>`);
@@ -1455,7 +1456,7 @@ const LibDesk = {
         // mehrere markiert: die Ergebnisse aller markierten Bauteile übernehmen, nicht nur das angeklickte
         const withRes = l.filter(hasRes);
         contextMenu(e.clientX, e.clientY, [
-          { label: l.length > 1 ? `${l.length} Bauteile abfragen` : 'Jetzt abfragen', icon: 'refresh', bold: true, action: () => this.queryStatus(l) },
+          { label: l.length > 1 ? `${l.length} Bauteile abfragen` : 'Jetzt abfragen', icon: 'refresh', bold: true, disabled: Tools.querying(), action: () => this.queryStatus(l) },
           l.length > 1
             ? { label: `Ergebnisse übernehmen (${withRes.length} von ${l.length} Bauteilen)`, icon: 'check', disabled: !withRes.length, action: () => this.applyAll(withRes) }
             : { label: r && r.status ? `Ergebnis übernehmen (${lcLabel(r.status)})` : 'Ergebnis übernehmen', icon: 'check', disabled: !hasRes(p), action: () => this.applyQueried(p, r) },
@@ -1469,6 +1470,7 @@ const LibDesk = {
     $('#stApply').disabled = !this.diffList().length || this.status.running;
     $('#stQuery').disabled = $('#stQueryAll').disabled = this.status.running;
     $('#stStop').hidden = !this.status.running;
+    this.syncQueryLock();
   },
 
   // Abfrageergebnisse, die vom eingetragenen Status abweichen
@@ -1521,8 +1523,23 @@ const LibDesk = {
     return r;
   },
 
+  // Solange im Engineering Desktop „Preise & Lager prüfen“ läuft, sind die Abfragen bei LCSC / Mouser hier ausgegraut
+  // (beide würden sich das Abfragelimit der Lieferanten teilen). done: Knopf, dessen eigene Abfrage gerade fertig ist
+  syncQueryLock(done) {
+    if (done) done.disabled = false;
+    const lock = Tools.querying();
+    $$('#lpEd [data-act="query"], #lpEd [data-act="lcsc"], #lpEd [data-act="mouser"], #lpEd [data-a="status"], #stQuery, #stQueryAll').forEach(b => {
+      if (lock) { b.disabled = true; b.dataset.lock = '1'; }
+      else if (b.dataset.lock) { b.disabled = b.id.startsWith('st') && !!this.status.running; delete b.dataset.lock; }
+    });
+    const out = $('#edQuery');
+    if (out && lock && !out.textContent) { out.textContent = 'Gesperrt, solange „Preise & Lager prüfen“ läuft'; out.dataset.lock = '1'; }
+    else if (out && !lock && out.dataset.lock) { out.textContent = ''; delete out.dataset.lock; }
+  },
+
   async queryStatus(list) {
     if (this.status.running) return;
+    if (Tools.querying()) { msg.info('Es läuft bereits: ' + Tools.runTitle); return; }
     list = list.filter(p => p && !p._np);
     if (!list.length) return;
     if (App.page !== 'libstatus') App.go('libstatus');
@@ -1771,7 +1788,7 @@ const LibDesk = {
         if (!p) return;
         contextMenu(e.clientX, e.clientY, [
           { label: 'Bauteil bearbeiten', icon: 'pencil', bold: true, action: () => this.edit(p) },
-          { label: 'Status abfragen', icon: 'refresh', action: () => { this.status.sel = new Set([x.key]); this.queryStatus([p]); } },
+          { label: 'Status abfragen', icon: 'refresh', disabled: Tools.querying(), action: () => { this.status.sel = new Set([x.key]); this.queryStatus([p]); } },
           { label: 'Datenblatt öffnen', icon: 'datasheet', action: () => Parts.openDatasheet(p) },
         ]);
       };

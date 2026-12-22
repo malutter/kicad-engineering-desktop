@@ -547,36 +547,67 @@ const Tools = {
     this.v.menge = n;
     await Settings.set('TauriPriceQty', String(n));
     if (this.current === 'Preise & Lager prüfen' && !this.running) this.show(this.current);
+    if (this.onQty) this.onQty();
   },
+  // Rückfrage bei neuer Preisstaffel: sie gilt immer für die ganze Bibliothek, also müssen alle Bauteile aktualisiert werden
+  askPriceQty(n, kicadOpen) {
+    const old = nf0.format(Parts.lastMenge), neu = nf0.format(n);
+    return dialog({
+      kind: 'question', title: 'Neue Preisstaffel',
+      text: `Die Preisstaffel wird von ${old} auf ${neu} Stück geändert. Dafür müssen jetzt alle Bauteile neu abgefragt und in die Bibliothek eingetragen werden.`
+        + `\n\nBeim Abbrechen wird die Änderung zurückgezogen und es bleibt bei ${old} Stück.`
+        + (kicadOpen ? '\n\nKiCad ist geöffnet: danach in KiCad die Bibliotheken neu laden.' : ''),
+      buttons: [{ label: 'Alle Bauteile aktualisieren', value: true, primary: true }, { label: 'Abbrechen', value: false }],
+    });
+  },
+  qtyKept() { return `Die Änderung der Preisstaffel wurde zurückgezogen, es bleibt bei ${nf0.format(Parts.lastMenge)} Stück.`; },
+  // neue Preisstaffel aus den Einstellungen: gespeichert wird sie erst, wenn alle Bauteile aktualisiert sind (settlePriceQty).
+  // Liefert false, wenn die Änderung zurückgezogen wurde.
+  async changePriceQty(n) {
+    if (this.running) { msg.info('Es läuft bereits: ' + this.runTitle); return false; }
+    // Bibliothek hat diese Staffel schon oder enthält nichts, was abgefragt werden könnte
+    if (n === Parts.lastMenge || !Parts.all.some(priceable)) { await this.setPriceQty(n); return true; }
+    if (await this.doPrices({ all: true, menge: n })) return true;
+    toast(this.qtyKept());
+    return false;
+  },
+  // nach dem Lauf mit neuer Staffel: übernehmen, wenn sie in der Bibliothek steht, sonst (Abbruch, Fehler) zurückziehen
+  async settlePriceQty(n) {
+    this.pendingQty = 0;
+    if (Parts.lastMenge !== n) this.exitNote = this.qtyKept();
+    await this.setPriceQty(Parts.lastMenge);
+  },
+
+  // Läuft gerade „Preise & Lager prüfen“? Dann sind die Abfragen bei LCSC / Mouser im Library Desktop gesperrt.
+  querying() { return !!this.running && this.runTitle === 'Preise & Lager prüfen'; },
 
   // ein Bauteil aus dem Reiter Bauteile abfragen (Rechtsklickmenü): läuft im Hintergrund, der Reiter bleibt offen
   queryPart(p) { return this.doPrices({ parts: [partKey(p)], quiet: p.symbol }); },
 
   // o.all: alle Bauteile, unabhängig von der Auswahl im Werkzeug (automatische Preisprüfung)
+  // o.menge: neue Preisstaffel aus den Einstellungen (mit Rückfrage)
   // o.parts: nur diese Bauteile (Bibliothek:Symbol); o.quiet: Name für die Meldung, ohne Wechsel zu „Werkzeuge“ und ohne Ergebnisfenster
+  // Liefert true, wenn die Prüfung gestartet wurde
   async doPrices(o = {}) {
     if (this.running) { msg.info('Es läuft bereits: ' + this.runTitle); return; }
     const scope = o.all ? 'all' : o.parts ? 'parts' : this.v.priceScope;
     const keys = o.parts || (scope === 'all' ? [] : this.priceKeys());
     if (scope !== 'all' && !keys.length) { msg.info(scope === 'libs' ? 'Bitte mindestens eine Bauteilgruppe wählen.' : 'Bitte mindestens ein Bauteil wählen.'); return; }
-    let partial = scope !== 'all', menge = this.priceQty();
+    let partial = scope !== 'all', menge = o.menge || this.priceQty();
     // Die Preisfelder tragen die Staffel im Namen: eine neue Staffel gilt immer für die ganze Bibliothek
-    if (partial && this.mengeChanged()) {
-      const r = await dialog({
-        kind: 'question', title: 'Neue Preisstaffel',
-        text: `In den Einstellungen ist die Preisstaffel ${nf0.format(menge)} Stück gewählt, in der Bibliothek stehen Preise für ${nf0.format(Parts.lastMenge)} Stück.\n\nDie neue Preisstaffel lässt sich nur für alle Bauteile zusammen eintragen.`,
-        buttons: [{ label: 'Alle Bauteile abfragen', value: 'all', primary: true }, { label: `Auswahl mit ${nf0.format(Parts.lastMenge)} Stück abfragen`, value: 'old' }, { label: 'Abbrechen', value: 'cancel' }],
-        defaultValue: 'cancel',
-      });
-      if (r === 'all') { partial = false; o = {}; }
-      else if (r === 'old') menge = Parts.lastMenge;
-      else return;
-    }
     const newTier = menge !== Parts.lastMenge;
-    let nicht = this.v.nurBericht && !newTier && !o.quiet;
     const extra = [];
     const running = await invoke('running_kicad');
-    if (newTier && running.length) {
+    if (newTier && (partial || o.menge)) {
+      if (!await this.askPriceQty(menge, running.length > 0)) {
+        if (!o.menge) { await this.setPriceQty(Parts.lastMenge); toast(this.qtyKept()); }
+        return;
+      }
+      if (partial) { partial = false; o = {}; }
+      if (running.length) extra.push(['-Ja']);
+    }
+    let nicht = this.v.nurBericht && !newTier && !o.quiet;
+    if (newTier && running.length && !extra.length) {
       const ok = await dialog({
         kind: 'question', title: 'KiCad ist geöffnet',
         text: `Mit der neuen Preisstaffel (${nf0.format(menge)} Stück) müssen alle Preise in die Bibliothek eingetragen werden.\n\nDanach in KiCad die Bibliotheken neu laden.`,
@@ -584,7 +615,7 @@ const Tools = {
       });
       if (!ok) return;
       extra.push(['-Ja']);
-    } else if (!nicht && running.length) {
+    } else if (!newTier && !nicht && running.length) {
       const r = await dialog({
         kind: 'question', title: 'KiCad ist geöffnet',
         text: 'Sollen die neuen Preise und Lagerbestände trotzdem in die Bibliothek eingetragen werden?\n\nDanach in KiCad die Bibliotheken neu laden.',
@@ -614,13 +645,15 @@ const Tools = {
     }
     const min = this.v.lagerMin;
     const what = !partial ? 'alle' : scope === 'libs' ? `${[...this.v.priceLibs].join(', ')}  (${keys.length})` : keys.length <= 5 ? keys.map(k => k.slice(k.indexOf(':') + 1)).join(', ') : `${keys.length} ausgewählte`;
-    await this.run('Preise & Lager prüfen', 'Check_Prices.ps1', a, async () => {
+    this.pendingQty = newTier ? menge : 0;
+    const started = await this.run('Preise & Lager prüfen', 'Check_Prices.ps1', a, async () => {
       // Grenzwert während der Prüfung geändert: den neuen Bericht gleich anpassen
       if (this.v.lagerMin !== min) await ReportColors.all(this.v.lagerMin).catch(() => {});
       // komplette Ausgabe als Protokoll neben den Berichten ablegen
       try { if (App.logDir) await invoke('write_text', { path: P.join(App.logDir, 'last_run_log.txt'), text: this.plain }); } catch { /* egal */ }
       Hist.data = null;
       await App.refreshAll();
+      if (newTier) await this.settlePriceQty(menge);
       if (Parts.detail) Parts.renderDetail(Parts.cur);
     }, envs, () => {
       const r = (App.reports || [])[0];          // neuester Bericht, auch ein Teilbericht
@@ -631,6 +664,8 @@ const Tools = {
         file: r ? r.path : null, fileLabel: 'Bericht öffnen',
       };
     }, o.quiet);
+    if (!started && newTier) await this.settlePriceQty(menge);
+    return started;
   },
 
   async editMouserKey() {
@@ -681,6 +716,7 @@ const Tools = {
 
   // ------------------------------------------------------------ Ausführen
   // info(): liefert nach dem Lauf die Angaben für das Ergebnisfenster ({lines:[[Bezeichnung, Wert]], folder, file, url})
+  // Liefert true, wenn das Werkzeug gestartet ist.
   // quiet: Name für die Meldung am Ende; der Reiter wird nicht gewechselt und es erscheint kein Ergebnisfenster (nur bei Fehlern)
   async run(title, script, args, after, envs, info, quiet) {
     if (this.running) { msg.info('Es läuft bereits: ' + this.runTitle); return; }
@@ -693,18 +729,21 @@ const Tools = {
     this.runTitle = title;
     this.after = after;
     this.stopRequested = false;
+    this.exitNote = '';
     this.runStart = Date.now();
-    sessionStorage.setItem('KedRun', JSON.stringify({ title, quiet: this.quiet, start: this.runStart }));
+    sessionStorage.setItem('KedRun', JSON.stringify({ title, quiet: this.quiet, start: this.runStart, menge: this.pendingQty || 0 }));
     const d = new Date();
     this.append('Cyan', `== ${title}   ${today()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())} ==\n\n`);
     this.setRunning(true);
     try {
       await invoke('run_tool', { script, args, envs: envs || {} });
+      return true;
     } catch (e) {
       this.append('Red', 'FEHLER beim Start: ' + e + '\n');
       if (quiet) msg.error('FEHLER beim Start: ' + e);
       this.after = null;
       this.setRunning(false);
+      return false;
     }
   },
 
@@ -717,7 +756,8 @@ const Tools = {
     this.runTitle = r.title || 'Werkzeug';
     this.quiet = r.quiet || '';
     this.runStart = r.start || Date.now();
-    this.after = () => { Hist.data = null; return App.refreshAll(); };
+    this.pendingQty = r.menge || 0;
+    this.after = async () => { Hist.data = null; await App.refreshAll(); if (r.menge) await this.settlePriceQty(r.menge); };
     $('#log').innerHTML = '';
     this.setRunning(true);
   },
@@ -756,6 +796,8 @@ const Tools = {
     $('#navRunning').hidden = !r;
     $('#statusDot').classList.toggle('busy', r);
     if (r) status(this.runTitle + ' läuft …', true);
+    LibDesk.syncQueryLock();
+    if (this.onQty) this.onQty();
   },
 
   append(color, text) {
@@ -804,13 +846,14 @@ const Tools = {
     try { inf = this.resultInfo ? await this.resultInfo() : null; } catch { inf = null; }
     this.resultInfo = null;
     const table = ls => ls && ls.length ? '<div class="d-info">' + ls.map(([k, v]) => `<div class="k">${esc(k)}</div><div class="v">${esc(v).replace(/\\/g, '\\<wbr>').replace(/\n/g, '<br>')}</div>`).join('') + '</div>' : '';
+    const note = this.exitNote ? `<div style="margin-top:8px">${esc(this.exitNote)}</div>` : '';
     if (this.stopRequested) {
-      dialog({ kind: 'warning', title: 'Abgebrochen', html: `„${esc(this.runTitle)}“ wurde abgebrochen. Bereits erzeugte Dateien können unvollständig sein.` });
+      dialog({ kind: 'warning', title: 'Abgebrochen', html: `„${esc(this.runTitle)}“ wurde abgebrochen. Bereits erzeugte Dateien können unvollständig sein.${note}` });
       return;
     }
     if (err) {
       const proj = inf && inf.lines ? inf.lines.filter(l => l[0] === 'Projekt') : [];
-      dialog({ kind: 'error', title: 'Mit Fehlern beendet', html: `„${esc(this.runTitle)}“ ist mit Fehlern beendet.${table(proj)}<div class="muted" style="margin-top:8px">Die Details stehen im Protokoll unter Werkzeuge.</div>` });
+      dialog({ kind: 'error', title: 'Mit Fehlern beendet', html: `„${esc(this.runTitle)}“ ist mit Fehlern beendet.${table(proj)}<div class="muted" style="margin-top:8px">Die Details stehen im Protokoll unter Werkzeuge.</div>${note}` });
       return;
     }
     if (this.quiet) { const t2 = `${this.quiet}: Preise und Lagerbestand aktualisiert`; status(t2); toast(t2); return; }

@@ -415,24 +415,27 @@ const SettingsPage = {
     lm.addEventListener('keydown', e => { if (e.key === 'Enter' && !lmBtn.disabled) applyLagerMin(); });
     lmUpd();
     // Preisstaffel: Stückzahl, für die „Preise & Lager prüfen“ die Preise einträgt (ebenfalls erst mit „Übernehmen“)
-    const pq = h(`<input class="field" type="number" min="1" step="1" value="${Tools.priceQty()}">`);
+    const pq = h(`<input class="field" type="number" min="1" step="1" value="${Tools.pendingQty || Tools.priceQty()}">`);
     const pqVal = () => { const n = parseInt(pq.value, 10); return isNaN(n) || n < 1 ? null : n; };
     const pqBtn = btn('check', 'Übernehmen', () => applyPq(), 'primary');
     const pqHint = h('<div class="hint-text"></div>');
     const pqUpd = () => {
       const n = pqVal();
-      pqBtn.disabled = n == null || n === Tools.priceQty();
-      pqHint.hidden = !Tools.mengeChanged();
-      pqHint.textContent = `In der Bibliothek stehen noch Preise für ${nf0.format(Parts.lastMenge)} Stück. Bei der nächsten Prüfung aller Bauteile werden sie für ${nf0.format(Tools.priceQty())} Stück neu eingetragen.`;
+      pq.disabled = !!Tools.running;       // eine neue Staffel startet die Prüfung aller Bauteile
+      pq.title = Tools.running ? 'Gesperrt, solange ein Werkzeug läuft' : '';
+      pqBtn.disabled = n == null || n === Tools.priceQty() || !!Tools.running;
+      pqHint.hidden = !Tools.pendingQty && !Tools.mengeChanged();
+      pqHint.textContent = Tools.pendingQty ? `Alle Bauteile werden gerade für ${nf0.format(Tools.pendingQty)} Stück aktualisiert.` : `In der Bibliothek stehen noch Preise für ${nf0.format(Parts.lastMenge)} Stück. Bei der nächsten Prüfung aller Bauteile werden sie für ${nf0.format(Tools.priceQty())} Stück neu eingetragen.`;
     };
     const applyPq = async () => {
       const n = pqVal();
       if (n == null || n === Tools.priceQty()) return;
       pqBtn.disabled = true;
-      await Tools.setPriceQty(n);
+      await Tools.changePriceQty(n);       // fragt nach; beim Abbrechen gilt weiter die bisherige Staffel
+      pq.value = String(Tools.priceQty());
       pqUpd();
-      toast(`Preisstaffel: ${nf0.format(n)} Stück`);
     };
+    Tools.onQty = () => { if (!pq.isConnected) return; if (Tools.running || document.activeElement !== pq) pq.value = String(Tools.pendingQty || Tools.priceQty()); pqUpd(); };
     pq.addEventListener('input', pqUpd);
     pq.addEventListener('change', pqUpd);
     pq.addEventListener('keydown', e => { if (e.key === 'Enter' && !pqBtn.disabled) applyPq(); });

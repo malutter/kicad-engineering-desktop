@@ -12,14 +12,14 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.2.18
+## What's new in 0.2.19
 
-- **Select several sources with Shift:** in the part details, Shift+click selects all sources up to the clicked one.
-- **No own stock counts as 0:** in the part details and at every point of the stock history.
-- **Own stock always up to date:** all points of today in the stock history show the current own stock.
-- **No right-click menu in the part details.** The menu in the parts list stays.
-- **Tools:** opening the page scrolls the log to the last line.
-- **Fixed:** the message after a price check could show an empty name (*“” has completed successfully*).
+- **New price break updates all parts:** changing the price break asks to update all parts right away. If this is
+  cancelled, the change is withdrawn.
+- **No double queries:** the LCSC / Mouser query buttons in the Library Desktop are greyed out while
+  *Check prices & stock* is running.
+- **Part details stay readable:** the details area can no longer be dragged too narrow.
+- **Documentation:** pictures show generic example folders.
 
 ## Getting started
 
@@ -153,7 +153,8 @@ Tips:
 - Mouser needs a free API key (*Settings → Prices and stock*).
 - A query of part groups or single parts creates a *partial report*. It adds to the stock history but does not
   count as a check of the whole library.
-- A new price break is always written for all parts together, so the library never mixes price breaks.
+- A new price break (*Settings → Prices and stock*) applies to the whole library: after a confirmation all parts are
+  updated right away. If the confirmation or the update is cancelled, the previous price break stays.
 
 ## Library Desktop
 
@@ -168,6 +169,8 @@ Tips:
 | Check library | Find missing footprints, 3D models, datasheets and duplicates. |
 
 - **New part:** pick a library and a template; an LCSC number fills in manufacturer, MPN and datasheet.
+- **Query LCSC / Mouser:** the query buttons are greyed out while *Check prices & stock* is running in the
+  Engineering Desktop.
 - **2nd / 3rd source:** up to two alternative parts per symbol. The best status of all sources applies.
 - **Delete** moves parts to the recycle bin; *Restore* puts them back.
 
@@ -177,7 +180,7 @@ Tips:
 |---|---|
 | Folders | Library and project folder |
 | Appearance | Colors, scaling, sidebar animation (see [Appearance](#appearance)) |
-| Prices and stock | Price break (quantity the prices apply to), critical stock level (red below it), Mouser on/off, Mouser API key |
+| Prices and stock | Price break (quantity the prices apply to; a change updates all parts), critical stock level (red below it), Mouser on/off, Mouser API key |
 | Check prices automatically | Daily or weekly at a set time |
 | Version | Installed and latest version, check at start, *Check for updates* |
 

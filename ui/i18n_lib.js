@@ -312,10 +312,19 @@ I18N.build({
   'Bauteilgruppen:': 'Part groups:', 'Bauteil:': 'Part:', 'Bauteil auswählen oder suchen …': 'Select or search a part …', '{0} Bauteile werden abgefragt': '{0} parts will be queried', '1 Bauteil wird abgefragt': '1 part will be queried',
   'Bitte mindestens eine Bauteilgruppe wählen.': 'Please choose at least one part group.', 'Bitte mindestens ein Bauteil wählen.': 'Please choose at least one part.',
   'Neue Preisstaffel': 'New price break',
-  'In den Einstellungen ist die Preisstaffel {0} Stück gewählt, in der Bibliothek stehen Preise für {1} Stück.': 'The settings use a price break of {0} pcs, the library holds prices for {1} pcs.',
-  'Die neue Preisstaffel lässt sich nur für alle Bauteile zusammen eintragen.': 'The new price break can only be written for all parts together.',
-  'Alle Bauteile abfragen': 'Query all parts', 'Auswahl mit {0} Stück abfragen': 'Query selection with {0} pcs',
   'alle': 'all', '{0} ausgewählte': '{0} selected',
   'Preise und Lagerbestand abfragen': 'Query prices and stock', 'Preise und Lagerbestand abfragen (keine LCSC-Nummer)': 'Query prices and stock (no LCSC number)',
   '{0}: Preise und Lagerbestand aktualisiert': '{0}: prices and stock updated',
+});
+
+// Ergänzungen 0.2.19: neue Preisstaffel aktualisiert immer alle Bauteile, gesperrte Abfragen im Library Desktop
+I18N.build({
+  'Die Preisstaffel wird von {0} auf {1} Stück geändert. Dafür müssen jetzt alle Bauteile neu abgefragt und in die Bibliothek eingetragen werden.': 'The price break changes from {0} to {1} pcs. For this, all parts must now be queried again and written into the library.',
+  'Beim Abbrechen wird die Änderung zurückgezogen und es bleibt bei {0} Stück.': 'If you cancel, the change is withdrawn and the price break stays at {0} pcs.',
+  'KiCad ist geöffnet: danach in KiCad die Bibliotheken neu laden.': 'KiCad is open: reload the libraries in KiCad afterwards.',
+  'Alle Bauteile aktualisieren': 'Update all parts',
+  'Die Änderung der Preisstaffel wurde zurückgezogen, es bleibt bei {0} Stück.': 'The change of the price break was withdrawn, it stays at {0} pcs.',
+  'Alle Bauteile werden gerade für {0} Stück aktualisiert.': 'All parts are being updated for {0} pcs.',
+  'Gesperrt, solange ein Werkzeug läuft': 'Locked while a tool is running',
+  'Gesperrt, solange „Preise & Lager prüfen“ läuft': 'Locked while “Check prices & stock” is running',
 });
