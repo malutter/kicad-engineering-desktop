@@ -86,23 +86,47 @@ function withCurrentStock(srcs, points) {
   });
   return srcs.some(s => s.stock >= 0 || s.mstock >= 0) ? [...points, x] : points;
 }
-// Verlauf des eigenen Lagers: Stand in den Preisberichten, Buchungen (stock_log.json) und heutiger Bestand.
+// Ein Punkt pro Tag mit dem neuesten Stand. t = Tag (12 Uhr, damit derselbe Tag in allen Linien an derselben Stelle liegt),
+// at = Zeitpunkt des neuesten Werts. Fragt ein späterer Bericht des Tages einen Lieferanten nicht ab, gilt dessen letzter
+// bekannter Wert vom selben Tag weiter.
+const dayOf = t => new Date(t).setHours(12, 0, 0, 0);
+function dailyPoints(points) {
+  const days = new Map();
+  [...points].sort((a, b) => a.t - b.t).forEach(x => {
+    const d = dayOf(x.t), o = days.get(d), n = Object.assign({}, x, { t: d, at: x.t });
+    if (o) {
+      if (!(n.stock >= 0)) n.stock = o.stock;
+      if (!(n.mstock >= 0)) n.mstock = o.mstock;
+      if (o.alt) {
+        n.alt = Object.assign({}, n.alt);
+        Object.keys(o.alt).forEach(k => {
+          const a = n.alt[k] || { l: -1, m: -1 };
+          n.alt[k] = { l: a.l >= 0 ? a.l : o.alt[k].l, m: a.m >= 0 ? a.m : o.alt[k].m };
+        });
+      }
+    }
+    days.set(d, n);
+  });
+  return [...days.values()];
+}
+// Verlauf des eigenen Lagers, ein Punkt pro Tag (reports: Punkte aus dailyPoints): Stand in den Preisberichten, Buchungen (stock_log.json) und heutiger Bestand.
 // Nicht erfasst zählt als 0. Berichte ohne Spalte „Eigenes Lager“ nehmen den Stand der letzten Buchung davor (sonst 0).
-// Alle Punkte von heute zeigen den aktuellen Bestand, auch wenn er nach dem Bericht geändert wurde.
+// Für jeden Tag gilt der letzte Stand, für heute der aktuelle Bestand.
 function ownHistory(p, reports) {
   const k = partKey(p), key = Lager.key(p);
   const booked = StockMeta.log.filter(e => e.part === k || e.key === key).map(e => ({ t: new Date(e.t).getTime(), v: Math.max(0, +e.n || 0) }))
     .filter(e => !isNaN(e.t)).sort((a, b) => a.t - b.t);
   const before = t => { let v = 0; booked.forEach(b => { if (b.t <= t) v = b.v; }); return v; };
-  // gleicher Zeitpunkt wie der Punkt mit den aktuellen Werten der Lieferanten (withCurrentStock)
-  const live = reports.find(x => x.live), now = live ? live.t : Date.now(), cur = Math.max(0, Lager.get(p));
-  const midnight = new Date(now).setHours(0, 0, 0, 0);
-  return [...reports.filter(x => !x.live).map(x => ({ t: x.t, v: x.own >= 0 ? x.own : before(x.t) })), ...booked, { t: now, v: cur }]
-    .map(x => x.t >= midnight ? { t: x.t, v: cur } : x)
-    .sort((a, b) => a.t - b.t);
+  const days = new Map();
+  [...reports.filter(x => !x.live).map(x => ({ t: x.at, v: x.own >= 0 ? x.own : before(x.at) })), ...booked]
+    .sort((a, b) => a.t - b.t)
+    .concat({ t: Date.now(), v: Math.max(0, Lager.get(p)) })
+    .forEach(x => { const d = dayOf(x.t); days.set(d, { t: d, at: x.t, v: x.v }); });
+  return [...days.values()].sort((a, b) => a.t - b.t);
 }
 
-// series: [{ label, cls (Farbe, siehe style.css), pts: [{ t, v, … }] }], Punkte nach Zeit sortiert, eine gemeinsame y-Achse.
+// series: [{ label, cls (Farbe, siehe style.css), pts: [{ t, at, v, … }] }], ein Punkt pro Tag (t = dayOf, at = genauer Zeitpunkt),
+// nach Zeit sortiert, eine gemeinsame y-Achse. Gibt es nur einen Tag, steht der Punkt in der Mitte.
 // opts.tip(punkt) liefert bei einer einzelnen Linie zusätzliches HTML für den Tooltip (Aufschlüsselung), opts.xTitle die Achsenbeschriftung
 function stockChart(box, series, opts) {
   opts = opts || {};
@@ -132,11 +156,12 @@ function stockChart(box, series, opts) {
       const y = sy(v).toFixed(1);
       g += `<line class="sc-grid" x1="${L}" x2="${L + pw}" y1="${y}" y2="${y}"/><text class="sc-lbl" x="${L - 6}" y="${y}" text-anchor="end" dominant-baseline="middle">${compactNum(v)}</text>`;
     }
-    // Datumsbeschriftung: gleichmäßig über die Zeit, so viele, wie nebeneinander passen
-    const nx = Math.max(2, Math.min(6, Math.floor(pw / 64)));
+    // Datumsbeschriftung: gleichmäßig über die Zeit, so viele, wie nebeneinander passen, jeder Tag höchstens einmal
+    const one = times.length === 1, days = one ? 0 : Math.round((x1 - x0) / 86400000);
+    const nx = one ? 1 : Math.min(days + 1, Math.max(2, Math.min(6, Math.floor(pw / 64))));
     for (let i = 0; i < nx; i++) {
-      const t = x0 + (x1 - x0) * i / (nx - 1), x = sx(t).toFixed(1);
-      const anchor = i === 0 ? 'start' : i === nx - 1 ? 'end' : 'middle';
+      const t = one ? times[0] : new Date(x0).setDate(new Date(x0).getDate() + Math.round(days * i / (nx - 1))), x = sx(t).toFixed(1);
+      const anchor = one ? 'middle' : i === 0 ? 'start' : i === nx - 1 ? 'end' : 'middle';
       g += `<line class="sc-tick" x1="${x}" x2="${x}" y1="${T + ph}" y2="${T + ph + 4}"/><text class="sc-lbl" x="${x}" y="${T + ph + 15}" text-anchor="${anchor}">${day(t)}</text>`;
     }
     g += `<line class="sc-axis" x1="${L}" x2="${L + pw}" y1="${T + ph}" y2="${T + ph}"/><line class="sc-axis" x1="${L}" x2="${L}" y1="${T}" y2="${T + ph}"/>`;
@@ -158,7 +183,7 @@ function stockChart(box, series, opts) {
       cross.setAttribute('x1', x); cross.setAttribute('x2', x); cross.setAttribute('visibility', 'visible');
       // Stand je Linie zu diesem Zeitpunkt (ohne eigenen Punkt: der letzte davor)
       const at = series.map(s => { let k = -1; s.pts.forEach((p, j) => { if (p.t <= t) k = j; }); return k; });
-      let body, y;
+      let body, y, when = Math.max(...series.map((s, j) => at[j] >= 0 && s.pts[at[j]].t === t ? s.pts[at[j]].at : 0));
       if (single) {
         const s = series[0], k = at[0], p = s.pts[k], prev = k > 0 ? p.v - s.pts[k - 1].v : null;
         y = sy(p.v);
@@ -170,7 +195,7 @@ function stockChart(box, series, opts) {
         y = Math.min(...known.filter(v => v != null).map(sy));
         body = `<table class="sc-tip-t">${series.map((s, j) => `<tr><td><span class="sc-key ${s.cls}"></span>${esc(s.label)}</td><td class="num"><b>${known[j] != null ? nf0.format(known[j]) : '–'}</b></td></tr>`).join('')}</table>`;
       }
-      tip.innerHTML = `<div class="muted">${esc(fmtDate(t))}</div>${body}`
+      tip.innerHTML = `<div class="muted">${esc(fmtDate(when))}</div>${body}`
         + (pinned === i ? '<div class="muted">festgehalten – erneut klicken zum Lösen</div>' : '');
       tip.hidden = false;
       const tw = tip.offsetWidth, th = tip.offsetHeight;
@@ -1278,5 +1303,90 @@ const FirstRun = {
       dh = Math.max(dh, el.scrollHeight - el.clientHeight);
     }
     if (dw > 0 || dh > 0) await invoke('fit_window', { dw, dh }).catch(() => {});
+  },
+};
+
+// ================================================================== KiCad beim Start einrichten
+// Ist KiCad installiert, die Bibliothek dort aber noch nicht eingetragen (KICAD_LIBRARY fehlt, z. B. frisch installiertes
+// KiCad), startet beim Programmstart „KiCad einrichten“ in einem Fenster mit Fortschritt. Es schließt sich danach von selbst.
+// Zeigt KICAD_LIBRARY schon auf einen anderen Ordner, bleibt es beim Hinweis in der Übersicht.
+const SetupPopup = {
+  STEPS: [['Pfadvariablen', /\[OK\] Pfadvariablen/], ['Symbolbibliotheken', /\[OK\] \d+ Symbolbibliotheken/], ['Footprintbibliotheken', /\[OK\] \d+ Footprintbibliotheken/]],
+  MIN_MS: 2000,             // so lange ist der Fortschritt mindestens zu sehen
+  POLL_MS: 1500,            // Abstand der Prüfung, ob KiCad inzwischen geschlossen ist
+
+  needed() {
+    const ov = App.ov;
+    return !!(App.lib && App.scriptsDir && !Tools.running && ov && ov.kicads.length && !ov.kicad_library_var);
+  },
+
+  async run() {
+    if (!this.needed()) return;
+    const ver = App.ov.cfg_version, old = App.ov.older_cfg;
+    const inst = Tools.kicadVersions().find(x => x.v === ver);
+    const back = h(`<div class="backdrop"><div class="dialog setup-pop" role="dialog">
+      <div class="d-body"><div class="d-icon info">${icon('kicad')}</div>
+      <div class="sp-main"><div class="d-title">KiCad wird eingerichtet</div><div class="d-text"></div>
+        <div class="sp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+        <div class="sp-steps">${this.STEPS.map(([t]) => `<div class="sp-step"><span class="sp-ic">${icon('check')}</span><span>${esc(t)}</span></div>`).join('')}</div>
+      </div></div><div class="d-buttons"></div></div></div>`);
+    const text = $('.d-text', back), bar = $('.sp-bar', back), steps = $$('.sp-step', back), btns = $('.d-buttons', back);
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    const progress = n => {                       // n = erledigte Schritte
+      const pc = Math.round(10 + 90 * n / steps.length);
+      bar.firstElementChild.style.width = pc + '%';
+      bar.setAttribute('aria-valuenow', pc);
+      steps.forEach((s, i) => { s.classList.toggle('done', i < n); s.classList.toggle('now', i === n); });
+    };
+    // Text und Knöpfe; ohne Knöpfe läuft die Einrichtung. Liefert ein Promise mit dem Wert des geklickten Knopfs
+    const view = (cls, t, buttons = []) => {
+      back.firstElementChild.className = 'dialog setup-pop ' + cls;
+      text.textContent = t;
+      btns.innerHTML = '';
+      btns.hidden = !buttons.length;
+      return new Promise(r => buttons.forEach(([label, value, primary]) => {
+        const b = h(`<button class="btn${primary ? ' primary' : ''}">${esc(label)}</button>`);
+        b.onclick = () => r(value);
+        btns.appendChild(b);
+        if (primary) b.focus();
+      }));
+    };
+    // die Oberfläche dahinter ist noch nicht fertig geladen: Tasten nur für die Knöpfe des Fensters
+    const onKey = e => { if (!['Tab', 'Enter', ' '].includes(e.key)) { e.preventDefault(); e.stopPropagation(); } };
+    document.addEventListener('keydown', onKey, true);
+    $('#modalLayer').appendChild(back);
+    try {
+      // KiCad übernimmt die Einstellungen einer älteren Version nur beim allerersten Start; danach wäre es zu spät
+      if (old && !await view('ask', `KiCad ${ver} wurde noch nie gestartet, es gibt aber Einstellungen von KiCad ${old}. KiCad bietet nur beim ersten Start an, sie zu übernehmen.\n\nSollen sie übernommen werden, wähle „Später“, starte zuerst KiCad und danach dieses Programm neu.`,
+        [['Jetzt einrichten', true, true], ['Später', false]])) return;
+      for (;;) {
+        // KiCad überschreibt die Einstellungen beim Beenden: warten, bis es geschlossen ist
+        if ((await invoke('running_kicad')).length) {
+          let later = false;
+          view('ask', 'KiCad ist geöffnet. Bitte KiCad vollständig schließen, die Einrichtung startet dann von selbst.', [['Später', true]]).then(() => { later = true; });
+          while (!later && (await invoke('running_kicad')).length) await wait(this.POLL_MS);
+          if (later) return;
+        }
+        view('busy', `Die Bibliothek wird in KiCad ${ver} eingetragen.`);
+        progress(0);
+        const t0 = Date.now();
+        Tools.watch = () => progress(this.STEPS.filter(([, re]) => re.test(Tools.plain)).length);
+        const code = await Tools.runWait('KiCad einrichten', 'Setup_KiCad.ps1', Tools.setupArgs(ver, inst && inst.dir), null, 'KiCad');
+        Tools.watch = null;
+        if (code === 0) {
+          await wait(Math.max(0, this.MIN_MS - (Date.now() - t0)));
+          progress(steps.length);
+          text.textContent = `KiCad ${ver} ist eingerichtet.`;
+          await wait(700);
+          return;
+        }
+        if ((await invoke('running_kicad')).length) continue;      // KiCad wurde inzwischen gestartet
+        if (!await view('fail', 'Die Einrichtung ist fehlgeschlagen. Die Details stehen im Protokoll unter Werkzeuge.', [['Erneut versuchen', true, true], ['Später', false]])) return;
+      }
+    } finally {
+      Tools.watch = null;
+      document.removeEventListener('keydown', onKey, true);
+      back.remove();
+    }
   },
 };

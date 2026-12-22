@@ -283,6 +283,7 @@ struct Overview {
     kicads: Vec<env::KiCadInstall>,
     cfg_version: String,
     kicad_library_var: Option<String>,
+    older_cfg: Option<String>,
     projects_root: String,
     has_mouser_key: bool,
     last_report: Option<files::Entry>,
@@ -327,6 +328,7 @@ async fn overview(lib: String, projects_root: Option<String>) -> Overview {
     let remote = env::git_remote_url(&libp);
     Overview {
         kicad_library_var: env::read_kicad_library_var(&cfg),
+        older_cfg: env::older_kicad_config(&cfg),
         cfg_version: cfg,
         kicads,
         projects_root: projects_root

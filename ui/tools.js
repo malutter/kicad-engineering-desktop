@@ -35,6 +35,7 @@ const Tools = {
   after: null,
   stopRequested: false,
   runStart: 0,
+  watch: null,            // wird nach jeder neuen Ausgabe aufgerufen (SetupPopup)
   plain: '',
   v: {},                  // Formularwerte
 
@@ -713,12 +714,14 @@ const Tools = {
     return true;
   },
 
+  // dir: Ordner der KiCad-Installation, daraus kommen die Standardbibliotheken für noch fehlende Bibliothekstabellen
+  setupArgs(ver, dir) { return [['-LibraryRoot', App.lib], ['-KicadVersion', ver]].concat(dir ? [['-KicadDir', dir]] : []); },
   async doSetup() {
     // ob KiCad läuft, prüft das Skript selbst und bricht dann mit einer Meldung im Protokoll ab
     const vs = this.kicadVersions();
     const ver = (vs.some(x => x.v === this.v.kiVer) ? this.v.kiVer : (vs[0] && vs[0].v)) || '';
     if (!ver) { KiCad.offer(); return; }
-    this.run('KiCad einrichten', 'Setup_KiCad.ps1', [['-LibraryRoot', App.lib], ['-KicadVersion', ver]], () => App.refreshAll(), null, () => ({
+    this.run('KiCad einrichten', 'Setup_KiCad.ps1', this.setupArgs(ver, (vs.find(x => x.v === ver) || {}).dir), () => App.refreshAll(), null, () => ({
       lines: [['KiCad-Version', ver], ['KICAD_LIBRARY', App.lib], ['Eingetragen in', '%APPDATA%\\kicad\\' + ver + '  (kicad_common.json, sym-lib-table, fp-lib-table)'],
         ['Nächster Schritt', 'KiCad starten – Bibliotheken, Vorlagen und Zeichnungsrahmen sind verfügbar']],
     }));
@@ -776,11 +779,12 @@ const Tools = {
   scrollLog() { const log = $('#log'); if (log) log.scrollTop = log.scrollHeight; },
 
   // wie run(), liefert aber den Ausgang: 0 = ok, >0 Fehler, -1 nicht gestartet, -2 abgebrochen (ohne Ergebnisfenster)
-  runWait(title, script, args, envs) {
+  // quiet: Name für Meldungen, der Reiter wird dann nicht gewechselt (siehe run)
+  runWait(title, script, args, envs, quiet) {
     return new Promise(resolve => {
       if (this.running) { msg.info('Es läuft bereits: ' + this.runTitle); resolve(-1); return; }
       this._wait = resolve;
-      this.run(title, script, args, null, envs, null).then(() => {
+      this.run(title, script, args, null, envs, null, quiet).then(() => {
         if (!this.running && this._wait) { const w = this._wait; this._wait = null; w(-1); }
       });
     });
@@ -831,6 +835,7 @@ const Tools = {
 
   onOutput(chunks) {
     chunks.forEach(c => this.append(c.color, c.text.endsWith('\n') ? c.text : c.text));
+    if (this.watch) this.watch();
   },
 
   async onExit(code) {

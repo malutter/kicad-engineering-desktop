@@ -349,3 +349,21 @@ I18N.build({
   'Kein Preisbericht vorhanden, aktueller Wert aus dem Bauteil': 'No price report available, current value from the part',
   'Bei einer neuen Preisstaffel müssen alle Bauteile aktualisiert werden, Abbrechen ist hier nicht möglich.': 'A new price break requires updating all parts, so it cannot be cancelled here.',
 });
+
+// Ergänzungen 0.2.24: ein Wert pro Tag im Lagerverlauf, KiCad beim Start einrichten, Lager bei leerer Bibliothek
+I18N.build({
+  '1 Tag mit Preisbericht, {0} · Punkt überfahren oder anklicken für Datum, Bestand und Aufschlüsselung': '1 day with a price report, {0} · hover or click a point for date, stock and breakdown',
+  '{0} Tage mit Preisbericht, {1} · Punkt überfahren oder anklicken für Datum, Bestand und Aufschlüsselung': '{0} days with a price report, {1} · hover or click a point for date, stock and breakdown',
+  'Buchungen und Preisberichte, {0} · Punkt überfahren oder anklicken für Datum und Bestand': 'Bookings and price reports, {0} · hover or click a point for date and stock',
+  '{0} bis {1}': '{0} to {1}',
+  'noch keine Bauteile angelegt': 'no parts added yet', 'keine Bauteile angelegt oder verfügbar': 'no parts added or available',
+  'keine Bauteile vorhanden': 'no parts available', 'im Lager · keine Bauteile vorhanden': 'in stock · no parts available',
+  'Keine Bauteile angelegt oder verfügbar': 'No parts added or available',
+  'KiCad wird eingerichtet': 'Setting up KiCad', 'Die Bibliothek wird in KiCad {0} eingetragen.': 'The library is being registered in KiCad {0}.',
+  'KiCad {0} ist eingerichtet.': 'KiCad {0} is set up.', 'Pfadvariablen': 'Path variables', 'Symbolbibliotheken': 'Symbol libraries', 'Footprintbibliotheken': 'Footprint libraries',
+  'KiCad ist geöffnet. Bitte KiCad vollständig schließen, die Einrichtung startet dann von selbst.': 'KiCad is open. Please close KiCad completely, the setup then starts by itself.',
+  'Die Einrichtung ist fehlgeschlagen. Die Details stehen im Protokoll unter Werkzeuge.': 'The setup failed. The details are in the log under Tools.',
+  'KiCad {0} wurde noch nie gestartet, es gibt aber Einstellungen von KiCad {1}. KiCad bietet nur beim ersten Start an, sie zu übernehmen.': 'KiCad {0} has never been started, but there are settings from KiCad {1}. KiCad only offers to import them on its first start.',
+  'Sollen sie übernommen werden, wähle „Später“, starte zuerst KiCad und danach dieses Programm neu.': 'To import them, choose “Later”, start KiCad first and then restart this program.',
+  'Jetzt einrichten': 'Set up now', 'Später': 'Later', 'Erneut versuchen': 'Try again',
+});

@@ -12,12 +12,14 @@
    3. Alle Footprintbibliotheken (footprints\*.pretty) eintragen
       Name in KiCad = Dateiname ohne Endung, Pfad immer ${KICAD_LIBRARY}/...
   Vorhandene Eintraege mit gleichem Namen werden ersetzt, alle anderen bleiben.
+  Gibt es noch keine Bibliothekstabelle (KiCad nie gestartet), kommen die Standardbibliotheken von KiCad mit hinein.
   Von jeder geaenderten Datei wird vorher eine Sicherung (.bak) angelegt.
   Das Skript kann beliebig oft ausgefuehrt werden.
 #>
 param(
     [string]$KicadVersion = "",     # leer = automatisch: neueste installierte KiCad-Version (z. B. 10.0)
-    [string]$LibraryRoot = ""
+    [string]$LibraryRoot = "",
+    [string]$KicadDir = ""          # Ordner der Installation (enthaelt bin und share), leer = Standardordner
 )
 $ErrorActionPreference = "Stop"
 $KED = [bool]$env:KED_HOST   # true, wenn das Skript aus KiCad Engineering Desktop gestartet wird
@@ -129,19 +131,42 @@ $Descr = @{
     "fp:Peripherie"            = "Peripheral IC packages (QFN-32)"
 }
 
+# KiCad legt die Tabellen mit seinen Standardbibliotheken nur an, solange sie fehlen. Beim ersten Anlegen gehoeren sie
+# deshalb dazu: ab KiCad 10 als Verweis auf die mitgelieferte Tabelle (Typ "Table"), davor als Kopie ihrer Eintraege.
+function Get-StockLines([string]$TableFile) {
+    $dirs = @($KicadDir)
+    foreach ($pf in @($env:ProgramW6432, $env:ProgramFiles, $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "Programs" }))) {
+        if ($pf) { $dirs += Join-Path $pf "KiCad\$KicadVersion" }
+    }
+    foreach ($d in $dirs) {
+        if (-not $d) { continue }
+        $f = Join-Path $d "share\kicad\template\$TableFile"
+        if (-not (Test-Path $f)) { continue }
+        if ([int]($KicadVersion -split '\.')[0] -ge 10) {
+            return @('(lib (name "KiCad")(type "Table")(uri "{0}")(options "")(descr "KiCad Default Libraries"))' -f ($f -replace '\\', '/'))
+        }
+        return @(Get-Content -Encoding UTF8 $f)
+    }
+    Write-Host "     Hinweis: Standardbibliotheken von KiCad nicht gefunden ($TableFile)" -ForegroundColor Yellow
+    return @()
+}
+
 function Update-LibTable([string]$TableFile, [string]$Root, [string]$Kind, $Entries) {
     $path = Join-Path $Cfg $TableFile
     $keep = @(); $version = "(version 7)"
     $names = $Entries | ForEach-Object { $_.Name }
     if (Test-Path $path) {
         Copy-Item $path "$path.bak" -Force
-        foreach ($line in (Get-Content -Encoding UTF8 $path)) {
-            $t = $line.Trim()
-            if ($t -match '^\(version\s+\d+\)$') { $version = $t; continue }
-            $m = [regex]::Match($t, '^\(lib\s+\(name\s+"?([^")]+)"?\)')
-            if ($m.Success) {
-                if ($names -notcontains $m.Groups[1].Value) { $keep += "  " + $t }
-            }
+        $lines = @(Get-Content -Encoding UTF8 $path)
+    } else {
+        $lines = @(Get-StockLines $TableFile)
+    }
+    foreach ($line in $lines) {
+        $t = $line.Trim()
+        if ($t -match '^\(version\s+\d+\)$') { $version = $t; continue }
+        $m = [regex]::Match($t, '^\(lib\s+\(name\s+"?([^")]+)"?\)')
+        if ($m.Success) {
+            if ($names -notcontains $m.Groups[1].Value) { $keep += "  " + $t }
         }
     }
     $out = @("($Root", "  $version") + $keep
@@ -156,7 +181,7 @@ function Update-LibTable([string]$TableFile, [string]$Root, [string]$Kind, $Entr
 $sym = @(Get-ChildItem -Path (Join-Path $Lib "symbols") -Filter *.kicad_sym -File -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object {
     [pscustomobject]@{ Name = $_.BaseName; Uri = '${KICAD_LIBRARY}/symbols/' + $_.Name } })
 $fp = @(Get-ChildItem -Path (Join-Path $Lib "footprints") -Filter *.pretty -Directory -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object {
-    [pscustomobject]@{ Name = $_.BaseName; Uri = '${KICAD_LIBRARY}/footprints/' + $_.Name } })
+    [pscustomobject]@{ Name = ($_.Name -replace '\.pretty$', ''); Uri = '${KICAD_LIBRARY}/footprints/' + $_.Name } })
 
 Update-LibTable "sym-lib-table" "sym_lib_table" "sym" $sym
 Write-Host ("[OK] {0} Symbolbibliotheken eingetragen: {1}" -f $sym.Count, (($sym | ForEach-Object { $_.Name }) -join ", ")) -ForegroundColor Green

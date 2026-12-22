@@ -122,6 +122,9 @@ const App = {
       await this.changeLibRoot(true);
     }
     this.go(MODE_PAGES[this.mode][0]);
+    // Bibliothek in KiCad noch nicht eingetragen: zuerst einrichten, damit danach alles fertig geladen wird
+    await this.refreshOverview().catch(e => console.warn(e));
+    await SetupPopup.run().catch(e => console.warn(e));
     await this.refreshAll();
     if (firstRun) await FirstRun.fit();
     this.ready = true;

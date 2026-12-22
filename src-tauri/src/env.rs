@@ -377,6 +377,22 @@ pub fn read_kicad_library_var(cfg_ver: &str) -> Option<String> {
     j.get("environment")?.get("vars")?.get("KICAD_LIBRARY")?.as_str().map(|s| s.to_string())
 }
 
+// Hat diese KiCad-Version noch keine Einstellungen (nie gestartet), eine ältere aber schon: deren Version (die neueste)
+pub fn older_kicad_config(cfg_ver: &str) -> Option<String> {
+    let root = env_path("APPDATA")?.join("kicad");
+    if root.join(cfg_ver).join("kicad_common.json").is_file() {
+        return None;
+    }
+    let key = crate::kicad::version_key;
+    fs::read_dir(&root)
+        .ok()?
+        .flatten()
+        .filter(|e| e.path().join("kicad_common.json").is_file())
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|v| v.starts_with(|c: char| c.is_ascii_digit()) && key(v) < key(cfg_ver))
+        .max_by_key(|v| key(v))
+}
+
 // laufende KiCad-Programme (tasklist)
 pub fn running_kicad() -> Vec<String> {
     let mut cmd = Command::new("tasklist.exe");

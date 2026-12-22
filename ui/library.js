@@ -303,7 +303,7 @@ const LibDesk = {
       stat(nf0.format(cnt['Mass Production']), 'Status Mass Production', 'ok', 'libstatus', 'Mass Production'),
       stat(nf0.format(cnt.NRND + cnt.EOL + cnt.Gesperrt), esc(`NRND ${cnt.NRND} · EOL ${cnt.EOL} · Gesperrt ${cnt.Gesperrt}`), cnt.EOL + cnt.Gesperrt ? 'warn' : '', 'libstatus', 'bad'),
       stat(nf0.format(cnt['']), 'Status unbekannt', '', 'libstatus', 'none'),
-      stat(nf0.format(known), esc(low ? `im eigenen Lager · ${low} unter Meldebestand` : 'im eigenen Lager erfasst'), low ? 'warn' : '', 'libstock'),
+      stat(nf0.format(known), esc(!parts.some(p => !p._np) ? 'im Lager · keine Bauteile vorhanden' : low ? `im eigenen Lager · ${low} unter Meldebestand` : 'im eigenen Lager erfasst'), low ? 'warn' : '', 'libstock'),
       stat(nf0.format(alt), 'mit 2. / 3. Quelle', '', 'libparts'),
     ].join('');
     $$('#lhStats .lh-stat').forEach(c => c.onclick = () => {
@@ -1242,9 +1242,10 @@ const LibDesk = {
       return words.every(w => (p._search + ' ' + (m.loc || '') + ' ' + (m.note || '')).toLowerCase().includes(w));
     }).sort((a, b) => collator.compare(a.library, b.library) || a._i - b._i);
     this.stockRows = this.grids.ls.render(list, (p, i, tds) => `<tr class="item${this.stock.sel === partKey(p) ? ' sel' : ''}" data-r="${i}">${tds}</tr>`,
-      this.stock.onlyKnown ? 'Noch keine Bestände erfasst. „nur erfasste“ ausschalten, um alle Bauteile zu sehen.' : 'Keine Bauteile gefunden');
+      !Parts.all.some(p => !p._np) ? 'Keine Bauteile angelegt oder verfügbar'
+        : this.stock.onlyKnown ? 'Noch keine Bestände erfasst. „nur erfasste“ ausschalten, um alle Bauteile zu sehen.' : 'Keine Bauteile gefunden');
     const allStock = Parts.all.filter(p => !p._np).length;
-    $('#lsCount').textContent = list.length === allStock ? `${nf0.format(list.length)} Bauteile` : `${nf0.format(list.length)} von ${nf0.format(allStock)} Bauteilen`;
+    $('#lsCount').textContent = !allStock ? 'keine Bauteile vorhanden' : list.length === allStock ? `${nf0.format(list.length)} Bauteile` : `${nf0.format(list.length)} von ${nf0.format(allStock)} Bauteilen`;
     $$('#lsBody tr.item').forEach(tr => {
       const p = this.stockRows[+tr.dataset.r];
       tr.onmousedown = () => { this.stock.sel = partKey(p); $$('#lsBody tr.sel').forEach(x => x.classList.remove('sel')); tr.classList.add('sel'); this.renderStockLog(); };

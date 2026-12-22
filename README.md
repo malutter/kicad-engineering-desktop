@@ -12,17 +12,15 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.2.23
+## What's new in 0.2.24
 
-- **Stock history:** if there is no price report from today, the graph shows the current values of the part under
-  today's date.
-- **Faster Mouser queries:** queries are sent one after another without a fixed pause. The program only waits when
-  Mouser's limit of 30 calls per minute is about to be reached.
-- **New price break:** *Cancel* on the *Tools* page is greyed out while all parts are being updated for it.
-- **Part details:** no second frame around a card after Shift+click.
-- **One update window:** download and installation are shown in one window that looks like the setup, with DE / EN at
-  the top right. This applies to updates started from 0.2.23 on.
-- **Update ready:** once shown, the button stays visible in the settings as well until the update is installed.
+- **Stock history:** the graph in the part details shows one value per day, always the latest one. If there are only
+  values from a single day, they are shown as a point in the middle of the graph.
+- **KiCad is set up at the start:** if the library is not registered in KiCad yet, for example after a fresh KiCad
+  installation, a window runs *Set up KiCad* at the program start, shows the progress and closes by itself.
+- **KiCad's own libraries stay available:** if KiCad has never been started, *Set up KiCad* now adds the standard
+  libraries of KiCad to the new library tables as well.
+- **Empty library:** the overview and the *Stock* page say that no parts have been added or are available.
 
 ## Getting started
 
@@ -32,8 +30,9 @@ Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed ver
    the display language of Windows; DE / EN at the top right switches it.
 2. On the first start, choose the **library folder** (contains `symbols` and `footprints`) and the
    **project folder**. Both can be changed later under *Settings → Folders*.
-3. Close KiCad and run **Tools → Set up KiCad** once. It registers the library, the templates and
-   `KICAD_LIBRARY` in KiCad.
+3. The program then sets up KiCad by itself: a window registers the library, the templates and `KICAD_LIBRARY` in
+   KiCad, shows the progress and closes. If KiCad is open, it waits until KiCad has been closed. *Tools → Set up KiCad*
+   does the same at any time, for example after adding a new library.
 4. Run **Tools → Check prices & stock** to fill in prices and stock of all parts.
 
 Requirements: Windows 10/11 and [KiCad](https://www.kicad.org/download/windows/) **9.0 or newer**, in any folder. The
@@ -120,9 +119,10 @@ The *Stock* section lists the main source, the 2nd / 3rd source and the own stoc
 | Check mark in front of LCSC / Mouser | Whether this supplier is counted for its source |
 | Check mark in front of *Own stock* | Own stock in addition to the current graph |
 
-If there is no price report from today, the last point shows the current values of the part under today's date.
+The graph shows one value per day, always the latest one of that day. Values from a single day only appear as a point in
+the middle. If there is no price report from today, the last point shows the current values of the part under today's date.
 The history comes from the price reports; for the own stock also from the bookings in the Library Desktop.
-Own stock that was never entered counts as 0. All points of today show the current own stock.
+Own stock that was never entered counts as 0. Today's point shows the current own stock.
 
 ### Projects
 
@@ -151,7 +151,7 @@ New projects and revisions get this layout:
 | Generate pick & place | `production\bestueckung\`, general or JLCPCB format |
 | Check project | Traffic light for ERC, DRC, LCSC numbers, prices, stock and cost (HTML report in `.misc`) |
 | Check prices & stock | Updates price, stock and status from LCSC (and Mouser) for all parts, part groups or single parts |
-| Set up KiCad | Registers the library, templates and `KICAD_LIBRARY` in KiCad |
+| Set up KiCad | Registers the library, templates and `KICAD_LIBRARY` in KiCad. Runs by itself at the start if the library is not registered yet. |
 
 Tips:
 

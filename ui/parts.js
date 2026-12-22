@@ -699,7 +699,7 @@ const Parts = {
     update();
     Promise.all([Hist.load(), StockMeta.log.length ? null : StockMeta.load().catch(() => {})]).then(([m]) => {
       if (gen !== this.detGen) return;
-      points = withCurrentStock(srcs, m[partKey(p)] || []);
+      points = dailyPoints(withCurrentStock(srcs, m[partKey(p)] || []));
       update();
     });
   },
@@ -733,11 +733,11 @@ const Parts = {
     const ownOnly = !multi && series[0].id === 'own';
     const reps = new Set(series.filter(s => s.id !== 'own').flatMap(s => s.pts.filter(x => !x.live).map(x => x.t)));
     const from = Math.min(...pts.map(x => x.t)), to = Math.max(...pts.map(x => x.t));
-    const span = `${fmtDate(from).slice(0, 10)} bis ${fmtDate(to).slice(0, 10)}`;
+    const span = from === to ? fmtDate(from).slice(0, 10) : `${fmtDate(from).slice(0, 10)} bis ${fmtDate(to).slice(0, 10)}`;
     box.innerHTML = `${head}<div class="pd-chart" id="pdChT"></div><div class="muted small">${ownOnly
       ? `Buchungen und Preisberichte, ${span} · Punkt überfahren oder anklicken für Datum und Bestand`
       : !reps.size ? 'Kein Preisbericht vorhanden, aktueller Wert aus dem Bauteil'
-      : `${reps.size} Berichte, ${span} · Punkt überfahren oder anklicken für Datum, Bestand und Aufschlüsselung`}</div>`;
+      : `${reps.size === 1 ? '1 Tag' : reps.size + ' Tage'} mit Preisbericht, ${span} · Punkt überfahren oder anklicken für Datum, Bestand und Aufschlüsselung`}</div>`;
     const shown = series[0].id === 'all' ? srcs : srcs.filter(s => s.n === series[0].id);
     stockChart($('#pdChT', box), series, {
       xTitle: st.shown.has('own') || points.some(x => x.live) ? 'Datum' : null, prevText: ownOnly ? 'seit dem Stand davor' : null,
