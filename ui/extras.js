@@ -657,7 +657,7 @@ async function installUpdate(r, confirmed) {
   // während das Update geladen wird, erscheint der Knopf unten links nicht (auch nicht bei einem Seitenwechsel)
   Updates.installing = true;
   const busyEl = h(`<div class="backdrop"><div class="dialog upd-busy" role="dialog"><div class="d-body"><div class="d-icon info">${icon('refresh')}</div>
-    <div><div class="d-title">Update wird geladen …</div><div class="d-text">Das Update wird geladen. Danach schließt sich das Programm, wird aktualisiert und startet von selbst wieder.</div></div></div></div></div>`);
+    <div><div class="d-title">Update wird geladen …</div><div class="d-text">Das Update wird geladen. Danach schließt sich das Programm, wird aktualisiert und startet von selbst wieder.</div></div></div><div class="busy-bar"><i></i></div></div></div>`);
   $('#modalLayer').appendChild(busyEl);
   status('Update wird geladen …');
   try {
@@ -758,6 +758,8 @@ const AutoPrices = {
     const due = this.lastDue(c, Date.now());
     if (due <= c.handled || this.lastRun() >= due) return;
     if (Tools.running) return;                // später noch einmal
+    // leere Bibliothek: nichts zu prüfen, also weder nachfragen noch einen Bericht anlegen
+    if (!Parts.all.some(priceable)) { await Settings.set('TauriAutoHandled', String(due)); return; }
     if (!atStart) {
       // Programm ist offen: Prüfung zur geplanten Zeit selbst starten
       await Settings.set('TauriAutoHandled', String(due));

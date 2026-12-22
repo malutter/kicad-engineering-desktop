@@ -11,7 +11,7 @@ Object.assign(Tools, {
       this.check('pkgStep', '3D-Modell (STEP) mit erzeugen (dauert etwas länger)'),
       this.check('bomMouser', 'Zusätzlich Mouser-Bestellliste', v => Settings.set('TauriBomMouser', v ? '1' : '0')),
       this.check('pkgOpen', 'Paketordner danach öffnen'),
-      this.runBtn('Fertigungspaket erzeugen', () => this.doPackage()));
+      this.runBtn('Fertigungspaket erzeugen', () => this.doPackage(), true));
   },
 
   async projectPath() {
@@ -63,7 +63,7 @@ Object.assign(Tools, {
       this.row('Leiterplatten:', money('pcbCost', 'TauriPcbCost'), h('<span class="muted">€ gesamt, z. B. laut JLCPCB-Angebot</span>')),
       this.row('Bestückung:', money('asmCost', 'TauriAsmCost'), h('<span class="muted">€ gesamt (Bestückung, Versand …)</span>')),
       this.check('chkOwn', 'Eigenes Lager berücksichtigen'),
-      this.runBtn('Projekt prüfen', () => this.doCheck()));
+      this.runBtn('Projekt prüfen', () => this.doCheck(), true));
   },
 
   async doCheck() {

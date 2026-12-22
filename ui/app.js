@@ -26,9 +26,14 @@ const App = {
   version: '',
 
   async start() {
-    // Sprache der Oberfläche (Standard Englisch), Umschalter DE/EN oben rechts
-    const lang = await Settings.get('Language').catch(() => null);
-    I18N.set(lang === 'de' ? 'de' : 'en');
+    // Sprache der Oberfläche, Umschalter DE/EN oben rechts. Erster Start ohne gespeicherte Sprache: wie Windows
+    // (Deutsch, sonst Englisch); wer das Programm schon ohne eigene Auswahl benutzt hat, behält Englisch.
+    let lang = await Settings.get('Language').catch(() => null);
+    if (lang !== 'de' && lang !== 'en') {
+      lang = await FirstRun.needed().catch(() => false) ? await invoke('system_language').catch(() => 'en') : 'en';
+      Settings.set('Language', lang).catch(() => {});
+    }
+    I18N.set(lang);
     $$('#langSwitch button').forEach(b => b.onclick = () => { I18N.set(b.dataset.lang); Settings.set('Language', I18N.lang); });
     applyIcons();
     $$('#nav .nav-item').forEach(b => b.onclick = () => this.go(b.dataset.page));
@@ -106,6 +111,8 @@ const App = {
         buttons: [{ label: 'Abbrechen und beenden', value: true, danger: true }, { label: 'Weiterlaufen lassen', value: false, primary: true }], defaultValue: false })) invoke('quit_app');
     });
     this.initDrop();
+    // KiCad inzwischen installiert? Bei der Rückkehr ins Fenster neu suchen, damit die Knöpfe wieder aktiv werden
+    window.addEventListener('focus', () => { if (this.ready && !KiCad.ok() && !Tools.running) this.refreshOverview().catch(() => {}); });
 
     // erster Start nach der Installation: Bibliotheks- und Projektordner festlegen (Pflicht)
     const firstRun = await FirstRun.needed();
@@ -285,6 +292,7 @@ const App = {
     this.projectsRoot = this.ov.projects_root;
     this.projectsRootExists = (await invoke('path_info', { path: this.projectsRoot })).exists;
     Overview.render();
+    KiCad.sync();
   },
 
   async refreshAll() {

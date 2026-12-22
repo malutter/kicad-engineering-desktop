@@ -83,6 +83,24 @@ function isNonPart(p) {
   if (ref === 'FID' || ref === 'TP') return true;
   return /fiducial|test[ _-]?point|testpunkt|passermarke|^prog_|[ :_]prog_|avr[ _-]?isp|arm[ _-]?swd|\bswd\b|\bisp\b|programmierport|programming[ _-]?port/i.test([p.symbol, prop(p, 'Value'), prop(p, 'Footprint')].join(' '));
 }
+// Abfragen und Prüfungen, die Bauteile brauchen: bei leerer Bibliothek erscheint stattdessen ein Hinweisfenster.
+// Liefert true, wenn Bauteile vorhanden sind. need = 'lcsc': es muss auch etwas mit LCSC-Nummer geben (Preise und Lager)
+async function partsAvailable(need) {
+  if (!Parts.all.length && App.lib) {     // inzwischen von außen hinzugefügt?
+    App.scan = await invoke('scan_library', { lib: App.lib });
+    Parts.load(App.scan);
+    Overview.render();
+  }
+  if (!Parts.all.length) {
+    await msg.info('Es sind keine Bauteile vorhanden, die Bibliothek ist leer.\n\nNeue Bauteile legst du im Library Desktop unter „Bauteile verwalten“ an.', 'Bibliothek ist leer');
+    return false;
+  }
+  if (need === 'lcsc' && !Parts.all.some(priceable)) {
+    await msg.info('Kein Bauteil der Bibliothek hat eine LCSC-Nummer. Preise und Lagerbestand können deshalb nicht abgefragt werden.', 'Keine abfragbaren Bauteile');
+    return false;
+  }
+  return true;
+}
 // von „Preise & Lager prüfen“ abfragbar: Bauteil mit LCSC-Nummer (gleiche Regel wie in Check_Prices.ps1)
 function priceable(p) { return !p._np && /^C\d+$/i.test(prop(p, 'LCSC')); }
 // Status je Quelle: Hauptquelle im Feld „Lifecycle“ (von Hand gesetzt, wenn „Lifecycle Source“ mit „Benutzer“ beginnt),

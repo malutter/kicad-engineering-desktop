@@ -574,14 +574,16 @@ const Projects = {
     if (gen !== this.btnGen) return;
     const fm = this.folderMode();
     const set = (id, on) => { const b = $('#' + id, this.card); if (b) b.disabled = !on; };
+    const ki = KiCad.ok();     // ohne KiCad: alles ausgegraut, was KiCad braucht
+    ['prOpen', 'prSch', 'prPcb', 'prCheck', 'prPkg', 'prBoard'].forEach(id => KiCad.hint($('#' + id, this.card)));
     set('prNew', !!this.curDir);
-    set('prOpen', s.pro);
-    set('prSch', s.sch);
-    set('prPcb', s.pcb || s.sch);
+    set('prOpen', ki && s.pro);
+    set('prSch', ki && s.sch);
+    set('prPcb', ki && (s.pcb || s.sch));
     set('prExplorer', !!this.curDir);
-    set('prCheck', s.sch);
-    set('prPkg', s.pcb);
-    set('prBoard', s.pcb);
+    set('prCheck', ki && s.sch);
+    set('prPkg', ki && s.pcb);
+    set('prBoard', ki && s.pcb);
     set('prClean', s.pro || s.sch || s.pcb);
     set('prRev', !!s.rev);
     set('abUp', !!this.curDir && !!this.root && !P.same(this.curDir, this.root));
@@ -600,6 +602,8 @@ const Projects = {
 
   // ============================================================== Öffnen
   async runKiCad(tool, files) {
+    // einzelne Datei ohne erkanntes KiCad: öffnet Windows mit dem dafür eingetragenen Programm
+    if (!KiCad.ok() && files.length !== 1) { KiCad.offer(); return; }
     try { await invoke('run_kicad', { tool, files }); status('KiCad wird gestartet …'); }
     catch (e) { msg.warn(String(e)); }
   },
@@ -895,7 +899,7 @@ const Projects = {
       fields: [
         { id: 'name', label: 'Projektname', value: '', placeholder: 'z. B. Netzteil_24V' },
         { id: 'note', type: 'note', label: 'Angelegt wird <Name>\\01\\ mit den Ordnern cad-data (Projektdatei und leerer Schaltplan aus der Vorlage „Standard“: Zeichnungsrahmen, Textgrößen, Schriftfeld mit Titel, Datum und Revision 01), cam-data (Gerber), production (Bestückung, BOM), documents (Hilfsdateien wie spezielle Datenblätter und Guidelines) und .misc.' },
-        { id: 'open', type: 'check', label: 'Danach in KiCad öffnen', value: true },
+        ...(KiCad.ok() ? [{ id: 'open', type: 'check', label: 'Danach in KiCad öffnen', value: true }] : []),
       ],
       validate: async v => {
         const n = v.name.trim();
@@ -1145,21 +1149,22 @@ const Projects = {
   async listMenu(x, y) {
     const s = await this.state();
     const n = s.n;
+    const ki = KiCad.ok();
     contextMenu(x, y, [
       { label: 'Öffnen', icon: 'external', bold: true, disabled: !s.any, action: () => this.activate(), key: 'Eingabe' },
       '-',
-      { label: 'Projekt in KiCad öffnen', icon: 'kicad', disabled: !s.pro, action: () => this.openProject() },
-      { label: 'Schaltplan öffnen', icon: 'schematic', disabled: !s.sch, action: () => this.openSchematic() },
-      { label: s.pcb ? 'Layout öffnen' : 'Layout anlegen und öffnen …', icon: 'board', disabled: !s.pcb && !s.sch, action: () => this.openLayout() },
-      { label: 'Im Gerber-Viewer öffnen', icon: 'layers', disabled: !s.gbr, action: () => this.openGerber() },
+      { label: 'Projekt in KiCad öffnen', icon: 'kicad', disabled: !ki || !s.pro, action: () => this.openProject() },
+      { label: 'Schaltplan öffnen', icon: 'schematic', disabled: !ki || !s.sch, action: () => this.openSchematic() },
+      { label: s.pcb ? 'Layout öffnen' : 'Layout anlegen und öffnen …', icon: 'board', disabled: !ki || (!s.pcb && !s.sch), action: () => this.openLayout() },
+      { label: 'Im Gerber-Viewer öffnen', icon: 'layers', disabled: !ki || !s.gbr, action: () => this.openGerber() },
       '-',
-      { label: 'BOM erzeugen …', icon: 'cart', disabled: !s.sch, action: () => this.toBom() },
-      { label: 'Gerber-Daten erzeugen …', icon: 'layers', disabled: !s.pcb, action: () => this.toTool('Gerber') },
-      { label: 'Bestückungsdaten erzeugen …', icon: 'chip', disabled: !s.pcb, action: () => this.toTool('Bestueckung') },
-      { label: 'Fertigungspaket …', icon: 'archive', disabled: !s.pcb, action: () => this.toTool('Paket') },
-      { label: 'Projekt prüfen …', icon: 'check', disabled: !s.sch, action: () => this.toTool('Pruefen') },
+      { label: 'BOM erzeugen …', icon: 'cart', disabled: !ki || !s.sch, action: () => this.toBom() },
+      { label: 'Gerber-Daten erzeugen …', icon: 'layers', disabled: !ki || !s.pcb, action: () => this.toTool('Gerber') },
+      { label: 'Bestückungsdaten erzeugen …', icon: 'chip', disabled: !ki || !s.pcb, action: () => this.toTool('Bestueckung') },
+      { label: 'Fertigungspaket …', icon: 'archive', disabled: !ki || !s.pcb, action: () => this.toTool('Paket') },
+      { label: 'Projekt prüfen …', icon: 'check', disabled: !ki || !s.sch, action: () => this.toTool('Pruefen') },
       { label: 'Projekt bereinigen …', icon: 'eraser', disabled: !s.pro && !s.sch && !s.pcb, action: () => this.cleanProject() },
-      { label: 'Platinenbild', icon: 'photo', disabled: !s.pcb, action: () => this.board() },
+      { label: 'Platinenbild', icon: 'photo', disabled: !ki || !s.pcb, action: () => this.board() },
       { label: 'Neue Revision …', icon: 'tag', disabled: !s.rev, action: () => this.revision() },
       '-',
       { label: 'Im Explorer zeigen', icon: 'external', disabled: !this.curDir, action: () => this.showExplorer() },
@@ -1179,19 +1184,20 @@ const Projects = {
 
   async treeMenu(x, y) {
     const s = await this.state();
+    const ki = KiCad.ok();
     const root = P.same(this.treeSel, this.root);
     contextMenu(x, y, [
-      { label: 'Projekt in KiCad öffnen', icon: 'kicad', bold: true, disabled: !s.pro, action: () => this.openProject() },
-      { label: 'Schaltplan öffnen', icon: 'schematic', disabled: !s.sch, action: () => this.openSchematic() },
-      { label: s.pcb ? 'Layout öffnen' : 'Layout anlegen und öffnen …', icon: 'board', disabled: !s.pcb && !s.sch, action: () => this.openLayout() },
+      { label: 'Projekt in KiCad öffnen', icon: 'kicad', bold: true, disabled: !ki || !s.pro, action: () => this.openProject() },
+      { label: 'Schaltplan öffnen', icon: 'schematic', disabled: !ki || !s.sch, action: () => this.openSchematic() },
+      { label: s.pcb ? 'Layout öffnen' : 'Layout anlegen und öffnen …', icon: 'board', disabled: !ki || (!s.pcb && !s.sch), action: () => this.openLayout() },
       '-',
-      { label: 'BOM erzeugen …', icon: 'cart', disabled: !s.sch, action: () => this.toBom() },
-      { label: 'Gerber-Daten erzeugen …', icon: 'layers', disabled: !s.pcb, action: () => this.toTool('Gerber') },
-      { label: 'Bestückungsdaten erzeugen …', icon: 'chip', disabled: !s.pcb, action: () => this.toTool('Bestueckung') },
-      { label: 'Fertigungspaket …', icon: 'archive', disabled: !s.pcb, action: () => this.toTool('Paket') },
-      { label: 'Projekt prüfen …', icon: 'check', disabled: !s.sch, action: () => this.toTool('Pruefen') },
+      { label: 'BOM erzeugen …', icon: 'cart', disabled: !ki || !s.sch, action: () => this.toBom() },
+      { label: 'Gerber-Daten erzeugen …', icon: 'layers', disabled: !ki || !s.pcb, action: () => this.toTool('Gerber') },
+      { label: 'Bestückungsdaten erzeugen …', icon: 'chip', disabled: !ki || !s.pcb, action: () => this.toTool('Bestueckung') },
+      { label: 'Fertigungspaket …', icon: 'archive', disabled: !ki || !s.pcb, action: () => this.toTool('Paket') },
+      { label: 'Projekt prüfen …', icon: 'check', disabled: !ki || !s.sch, action: () => this.toTool('Pruefen') },
       { label: 'Projekt bereinigen …', icon: 'eraser', disabled: !s.pro && !s.sch && !s.pcb, action: () => this.cleanProject() },
-      { label: 'Platinenbild', icon: 'photo', disabled: !s.pcb, action: () => this.board() },
+      { label: 'Platinenbild', icon: 'photo', disabled: !ki || !s.pcb, action: () => this.board() },
       { label: 'Neue Revision …', icon: 'tag', disabled: !s.rev, action: () => this.revision() },
       '-',
       { label: 'Neues Projekt hier …', icon: 'plus', action: () => this.newProject() },

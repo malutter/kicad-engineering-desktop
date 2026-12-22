@@ -94,6 +94,22 @@ pub fn source_dir(_lib: Option<&Path>) -> Option<PathBuf> {
 
 // ------------------------------------------------------------------ Einstellungen
 // gleiche Datei wie die bisherige C#-App: %APPDATA%\KiCadEngineeringDesktop\settings.txt (Schlüssel=Wert)
+// Anzeigesprache von Windows: "de" bei Deutsch (alle Länder), sonst "en"
+pub fn system_language() -> &'static str {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetUserDefaultUILanguage() -> u16;
+        }
+        // untere 10 Bit: Hauptsprache, 0x07 = LANG_GERMAN
+        if unsafe { GetUserDefaultUILanguage() } & 0x3ff == 0x07 {
+            return "de";
+        }
+    }
+    "en"
+}
+
 fn settings_file() -> PathBuf {
     app_data_dir().join("settings.txt")
 }

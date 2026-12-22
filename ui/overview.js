@@ -32,7 +32,7 @@ const Overview = {
 
   async startKiCad() {
     const k = (App.ov && App.ov.kicads) || [];
-    if (!k.length) { msg.warn('KiCad wurde nicht gefunden.'); return; }
+    if (!k.length) { KiCad.offer(); return; }
     try { await invoke('start_program', { path: k[0].kicad_exe }); status('KiCad wird gestartet …'); }
     catch (e) { msg.warn('KiCad konnte nicht gestartet werden:\n' + e); }
   },
@@ -45,9 +45,11 @@ const Overview = {
     // zuerst die Ordner; beim Bibliotheksordner gleich, ob KiCad (KICAD_LIBRARY) darauf eingerichtet ist
     const libVar = ov.kicad_library_var ? P.win(ov.kicad_library_var) : null;
     if (!App.lib) add('Bibliotheksordner', 'nicht gefunden', 'warn');
+    else if (!ov.kicads.length) add('Bibliotheksordner', App.lib);
     else if (!libVar) add('Bibliotheksordner', `${App.lib}   –  in KiCad ${ov.cfg_version} nicht eingetragen – bitte unter Werkzeuge „KiCad einrichten“ ausführen`, 'warn');
     else if (P.same(libVar, App.lib)) add('Bibliotheksordner', `${libVar}   –  OK, KiCad ${ov.cfg_version} ist eingerichtet`, 'ok');
     else add('Bibliotheksordner', `${App.lib}   –  KiCad zeigt auf ${libVar} – bitte „KiCad einrichten“ ausführen`, 'warn');
+    if (!ov.kicads.length) add('KiCad', 'nicht gefunden – bitte KiCad installieren (kicad.org)', 'warn');
     add('Projektordner', App.projectsRoot, App.projectsRootExists ? '' : 'warn');
 
     const st = Parts.stats();
@@ -74,6 +76,5 @@ const Overview = {
     $('#ovInfo').innerHTML = rows.join('');
     $('#ovStats').innerHTML = stats.map(s => `<div class="card stat ${s[3]}"><div class="n">${esc(s[1])}</div><div class="l"><b>${esc(s[0])}</b> · ${esc(s[2])}</div></div>`).join('');
     $('#ovSub').textContent = ov.kicads.length ? 'KiCad ' + ov.kicads[0].version : '';
-    $('#ovKiCad').disabled = !ov.kicads.length;
   },
 };

@@ -247,6 +247,11 @@ fn readme() -> Readme {
 }
 
 #[tauri::command]
+fn system_language() -> String {
+    env::system_language().into()
+}
+
+#[tauri::command]
 fn get_setting(key: String) -> Option<String> {
     env::get_setting(&key)
 }
@@ -1038,6 +1043,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            system_language,
             init,
             readme,
             set_library_root,

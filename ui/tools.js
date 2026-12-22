@@ -179,10 +179,17 @@ const Tools = {
   },
   section(text, n) { return h(`<div class="section">${n ? `<span class="num">${n}</span>` : ''}${esc(text)}</div>`); },
   info(text) { return h(`<div class="info-box">${esc(text)}</div>`); },
-  runBtn(text, fn) {
-    const r = h(`<div class="run-row"><button class="btn primary big run">${icon('play')}${esc(text)}</button></div>`);
+  // ki: das Werkzeug braucht KiCad (kicad-cli) und ist ohne KiCad ausgegraut (syncRun)
+  runBtn(text, fn, ki) {
+    const r = h(`<div class="run-row"><button class="btn primary big run"${ki ? ' data-ki="1"' : ''}>${icon('play')}${esc(text)}</button></div>`);
     r.firstElementChild.onclick = fn;
+    if (ki) r.appendChild(h(`<div class="ki-note warn-text small" hidden>${KiCad.NONE}</div>`));
     return r;
+  },
+  syncRun() {
+    const ok = KiCad.ok();
+    $$('.run').forEach(b => { b.disabled = this.running || (!!b.dataset.ki && !ok); });
+    $$('.ki-note').forEach(n => { n.hidden = ok; });
   },
 
   // ------------------------------------------------------------ die Werkzeuge
@@ -199,7 +206,7 @@ const Tools = {
       this.info('Für wie viele Platinen bestellt wird: Die Stückzahl jeder Position ist „Menge pro Platine × Anzahl Platinen“. Damit rechnen die Bestellmengen in der LCSC- und Mouser-Datei, die Kosten und die Lagerprüfung. Fiducials, Testpunkte und Programmierports stehen in keiner Stückliste.'),
       this.check('bomOwn', 'Eigenes Lager von der Bestellmenge abziehen', v => Settings.set('TauriBomOwn', v ? '1' : '0')),
       this.check('bomOpen', 'Ausgabeordner danach öffnen'),
-      this.runBtn('BOM erzeugen', () => this.doBom()));
+      this.runBtn('BOM erzeugen', () => this.doBom(), true));
   },
 
   projectRow() {
@@ -261,7 +268,7 @@ const Tools = {
       this.check('gerberDrc', 'Vorher Designregeln prüfen (DRC), bei Fehlern abbrechen'),
       this.check('gerberZip', 'Jedes Format zusätzlich als ZIP packen (zum Hochladen)'),
       this.check('gerberOpen', 'Ausgabeordner danach öffnen'),
-      this.runBtn('Gerber-Daten erzeugen', () => this.doFertigung('Gerber')));
+      this.runBtn('Gerber-Daten erzeugen', () => this.doFertigung('Gerber'), true));
   },
 
   formPos(b) {
@@ -272,7 +279,7 @@ const Tools = {
       this.check('posSmd', 'Nur SMD-Bauteile (ohne THT)'),
       this.check('posDnp', 'Nicht bestückte Bauteile (DNP) weglassen'),
       this.check('posOpen', 'Ausgabeordner danach öffnen'),
-      this.runBtn('Bestückungsdaten erzeugen', () => this.doFertigung('Bestueckung')));
+      this.runBtn('Bestückungsdaten erzeugen', () => this.doFertigung('Bestueckung'), true));
   },
 
   formPrices(b) {
@@ -407,7 +414,10 @@ const Tools = {
     const note = h('<span class="muted small"></span>');
     const upd = () => { note.textContent = 'Einstellungsordner: ' + cfg(); };
     let ctl;
-    if (!vs.length) ctl = h('<span class="warn-text">KiCad wurde nicht gefunden – bitte zuerst KiCad installieren.</span>');
+    if (!vs.length) {
+      ctl = h(`<span class="row"><span class="warn-text">${KiCad.NONE}</span><button class="btn">${icon('download')}KiCad herunterladen …</button></span>`);
+      $('button', ctl).onclick = () => KiCad.openDownload();
+    }
     else if (vs.length === 1) ctl = h(`<span class="pill info kv-pill">KiCad ${esc(vs[0].v)}</span>`);
     else { ctl = this.select('kiVer', vs.map((x, i) => [x.v, `KiCad ${x.v}${i === 0 ? '  (neueste)' : ''}`]), upd); ctl.style.flex = 'none'; ctl.style.width = '190px'; }
     upd();
@@ -415,7 +425,6 @@ const Tools = {
       this.row('KiCad-Version:', ctl, vs.length ? note : h('<span></span>')),
       this.info('Die Version wird aus den installierten KiCad-Programmen erkannt und muss nicht eingegeben werden. Sie bestimmt den Einstellungsordner von KiCad, in den Bibliotheken, Pfadvariablen und Vorlagen eingetragen werden. Sind mehrere Versionen installiert, ist die neueste vorgewählt.'),
       this.runBtn('KiCad einrichten', () => this.doSetup()));
-    if (!vs.length) $('.run', b).disabled = true;
   },
 
   // ------------------------------------------------------------ Dateiauswahl
@@ -590,6 +599,7 @@ const Tools = {
   // Liefert true, wenn die Prüfung gestartet wurde
   async doPrices(o = {}) {
     if (this.running) { msg.info('Es läuft bereits: ' + this.runTitle); return; }
+    if (!await partsAvailable('lcsc')) return;
     const scope = o.all ? 'all' : o.parts ? 'parts' : this.v.priceScope;
     const keys = o.parts || (scope === 'all' ? [] : this.priceKeys());
     if (scope !== 'all' && !keys.length) { msg.info(scope === 'libs' ? 'Bitte mindestens eine Bauteilgruppe wählen.' : 'Bitte mindestens ein Bauteil wählen.'); return; }
@@ -707,7 +717,7 @@ const Tools = {
     // ob KiCad läuft, prüft das Skript selbst und bricht dann mit einer Meldung im Protokoll ab
     const vs = this.kicadVersions();
     const ver = (vs.some(x => x.v === this.v.kiVer) ? this.v.kiVer : (vs[0] && vs[0].v)) || '';
-    if (!ver) { msg.warn('KiCad wurde nicht gefunden – bitte zuerst KiCad installieren.'); return; }
+    if (!ver) { KiCad.offer(); return; }
     this.run('KiCad einrichten', 'Setup_KiCad.ps1', [['-LibraryRoot', App.lib], ['-KicadVersion', ver]], () => App.refreshAll(), null, () => ({
       lines: [['KiCad-Version', ver], ['KICAD_LIBRARY', App.lib], ['Eingetragen in', '%APPDATA%\\kicad\\' + ver + '  (kicad_common.json, sym-lib-table, fp-lib-table)'],
         ['Nächster Schritt', 'KiCad starten – Bibliotheken, Vorlagen und Zeichnungsrahmen sind verfügbar']],
@@ -788,7 +798,7 @@ const Tools = {
 
   setRunning(r) {
     this.running = r;
-    $$('.run').forEach(b => b.disabled = r);
+    this.syncRun();
     const stop = $('#btnStop');
     if (stop) stop.disabled = !r;
     const st = $('#runState');

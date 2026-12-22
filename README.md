@@ -12,27 +12,31 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.2.19
+## What's new in 0.2.20
 
-- **New price break updates all parts:** changing the price break asks to update all parts right away. If this is
-  cancelled, the change is withdrawn.
-- **No double queries:** the LCSC / Mouser query buttons in the Library Desktop are greyed out while
-  *Check prices & stock* is running.
-- **Part details stay readable:** the details area can no longer be dragged too narrow.
-- **Documentation:** pictures show generic example folders.
+- **Setup in your language:** the setup starts in German on a German Windows, otherwise in English. After a new
+  installation the program uses the same language.
+- **Visible progress:** installing, updating and removing show an animation while the setup is working.
+- **Empty library:** price, stock and status queries show a window saying that there are no parts. Empty price
+  reports are no longer created.
+- **Without KiCad:** buttons that need KiCad are greyed out, and *Set up KiCad* offers to open the KiCad download page.
 
 ## Getting started
 
 1. Download `KiCadEngineeringDesktop_Setup_<version>_windows-x64.exe` from the
    [releases](https://github.com/malutter/kicad-engineering-desktop/releases) and run it.
-   *Only for me* needs no admin rights; *For all users* does.
+   *Only for me* needs no admin rights; *For all users* does. The setup starts in German or English, depending on
+   the display language of Windows; DE / EN at the top right switches it.
 2. On the first start, choose the **library folder** (contains `symbols` and `footprints`) and the
    **project folder**. Both can be changed later under *Settings → Folders*.
 3. Close KiCad and run **Tools → Set up KiCad** once. It registers the library, the templates and
    `KICAD_LIBRARY` in KiCad.
 4. Run **Tools → Check prices & stock** to fill in prices and stock of all parts.
 
-Requirements: Windows 10/11 and an installed KiCad.
+Requirements: Windows 10/11 and an installed [KiCad](https://www.kicad.org/download/windows/). Without KiCad the parts
+library works as usual, but everything that needs KiCad is greyed out: opening projects, schematics and layouts, the
+board picture and the tools for BOM, Gerber, pick & place, manufacturing package and project check. *Set up KiCad* then
+offers to open the download page. Once KiCad is installed, the buttons become available by themselves.
 
 ## Typical workflow
 
@@ -59,7 +63,7 @@ highlights as soon as the mouse is anywhere over it.
 | 5 | Back / Forward | Undo or redo the last step (also mouse side buttons, Alt+←/→, Ctrl+Z/Y) |
 | 6 | Search | Parts, projects, tools and reports (Ctrl+F) |
 | 7 | Refresh | Reload the current page (F5) |
-| 8 | Language | DE / EN |
+| 8 | Language | DE / EN; follows Windows on the first start |
 | 9 | Content | The selected page |
 
 **Back / Forward** covers page changes, folder changes in the project explorer, part changes and stock bookings.
@@ -150,6 +154,7 @@ Tips:
 - Drop a schematic onto the window to use it for *Generate BOM*.
 - Fiducials, test points and programming ports never appear in a BOM.
 - Parts with status EOL, NRND or *Gesperrt* (locked) are reported in red.
+- If the library is empty, queries and checks of parts show a notice instead, and no price report is created.
 - Mouser needs a free API key (*Settings → Prices and stock*).
 - A query of part groups or single parts creates a *partial report*. It adds to the stock history but does not
   count as a check of the whole library.
@@ -191,8 +196,8 @@ Tips:
    start until the new version is installed. A newer version found with *Settings → Version → Check for updates*
    can be installed there with *Install update …*; if not, the button appears as soon as the settings are left,
    without asking again at the next start. While the settings are open, the button stays hidden.
-3. After confirming, a short *Downloading update …* window appears. The program then closes, is updated and
-   starts again by itself.
+3. After confirming, a short *Downloading update …* window appears. The program then closes, a small
+   window with an animation shows the running update, and the program starts again by itself.
 
 The update keeps library, settings, own stock and reports.
 

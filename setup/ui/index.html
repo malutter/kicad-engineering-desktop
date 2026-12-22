@@ -68,6 +68,26 @@
   .done h2 { margin: 6px 0; font-weight: 600; }
   code { background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; user-select: text; }
   .hidden { display: none !important; }
+  /* Arbeitsanzeige: Chip mit Leiterbahnen, über die Impulse in den Chip laufen, darunter ein laufender Balken */
+  .work { text-align: center; padding: 14px 0 6px; }
+  .work svg { width: 260px; height: 120px; display: block; margin: 0 auto 14px; }
+  .work h2 { margin: 0 0 6px; font-size: 17px; font-weight: 600; }
+  .work p { margin: 0 auto; max-width: 420px; color: var(--muted); font-size: 13px; }
+  .w-trace { fill: none; stroke: var(--line); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+  .w-pulse { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round;
+    stroke-dasharray: 18 200; stroke-dashoffset: 18; animation: wPulse 1.8s linear infinite; }
+  @keyframes wPulse { to { stroke-dashoffset: -120; } }
+  .w-pad { fill: var(--bg); stroke: var(--line); stroke-width: 2.5; }
+  .w-chip { fill: var(--accent); animation: wChip 1.8s ease-in-out infinite; }
+  @keyframes wChip { 0%, 100% { opacity: 1; } 50% { opacity: .72; } }
+  .w-pin { stroke: var(--accent); stroke-width: 4; stroke-linecap: round; }
+  .w-arrow { fill: none; stroke: #fff; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; animation: wArrow 1.8s ease-in-out infinite; }
+  @keyframes wArrow { 0%, 100% { transform: translateY(-3px); } 50% { transform: translateY(3px); } }
+  .bar { position: relative; height: 6px; margin: 20px auto 0; max-width: 420px; border-radius: 3px; overflow: hidden; background: var(--accent-soft); }
+  .bar i { position: absolute; inset: 0 auto 0 0; width: 35%; border-radius: 3px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); animation: wBar 1.5s ease-in-out infinite; }
+  @keyframes wBar { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+  /* reduzierte Animationen in Windows: nur der Balken läuft weiter, er zeigt, dass gearbeitet wird */
+  @media (prefers-reduced-motion: reduce) { .w-pulse, .w-chip, .w-arrow { animation: none; } }
   .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
   .dlg { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px; width: 460px;
     box-shadow: 0 10px 40px rgba(0,0,0,.35); }
@@ -134,6 +154,21 @@
   <div class="msg" id="msgU"></div>
 </main>
 
+<!-- Arbeitet: Installation, Update, Deinstallation -->
+<main id="pBusy" class="hidden">
+  <div class="work">
+    <svg viewBox="0 0 260 120" aria-hidden="true">
+      <g id="wTraces"></g>
+      <path class="w-pin" d="M100 44H92M100 60H92M100 76H92M160 44h8M160 60h8M160 76h8"/>
+      <rect class="w-chip" x="100" y="30" width="60" height="60" rx="9"/>
+      <path class="w-arrow" d="M130 46v22M120.500 59.500 130 69l9.500-9.500M118 78h24"/>
+    </svg>
+    <h2 id="busyTitle"></h2>
+    <p id="busyText"></p>
+    <div class="bar" role="progressbar"><i></i></div>
+  </div>
+</main>
+
 <!-- Fertig -->
 <main id="pDone" class="hidden">
   <div class="done">
@@ -165,12 +200,24 @@ const invoke = window.__TAURI__.core.invoke;
 const $ = id => document.getElementById(id);
 const esc = x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-// ------------------------------------------------------------------ Texte (Englisch ist Standard)
+// Leiterbahnen der Arbeitsanzeige, von außen zum Chip
+$('wTraces').innerHTML = ['M14 20H52L76 44H90', 'M14 60H90', 'M14 100H52L76 76H90', 'M246 20H208L184 44H170', 'M246 60H170', 'M246 100H208L184 76H170']
+  .map((d, i) => `<path class="w-trace" d="${d}"/><path class="w-pulse" style="animation-delay:${-[0, .7, 1.2, .9, 1.5, .3][i]}s" d="${d}"/>`).join('')
+  + [[14, 20], [14, 60], [14, 100], [246, 20], [246, 60], [246, 100]].map(([x, y]) => `<circle class="w-pad" cx="${x}" cy="${y}" r="5"/>`).join('');
+
+// ------------------------------------------------------------------ Texte (beim Start wie Windows: Deutsch, sonst Englisch)
 const T = {
   en: {
     title_install: 'Install KiCad Engineering Desktop',
     title_existing: 'KiCad Engineering Desktop is already installed',
     title_uninstall: 'Remove KiCad Engineering Desktop',
+    title_update: 'KiCad Engineering Desktop is being updated',
+    busy_install: 'Installing …', busy_update: 'Installing update …', busy_remove: 'Removing …',
+    busy_install_s: 'Program files, shortcuts and the entry under “Apps” are being set up. This takes a few seconds.',
+    busy_update_s: 'The program files are being replaced. Settings, stock and library are kept.',
+    busy_selfupdate_s: 'The program files are being replaced. The program then starts again by itself.',
+    busy_remove_s: 'Program files, shortcuts and the entry under “Apps” are being removed.',
+    busy_admin: ' Please confirm the Windows prompt for administrator rights.',
     version: 'Version {v}',
     opt_user_b: 'Only for me',
     opt_user_s: 'No admin rights needed. Only for the current user.',
@@ -194,7 +241,7 @@ const T = {
     run_title: 'KiCad Engineering Desktop is still open',
     run_text: 'The program has to be closed before uninstalling or installing. The setup then continues automatically.',
     run_close: 'Close program',
-    open_dir: 'Open folder', update: 'Update to {v}', cancel: 'Cancel', close: 'Close', wait: 'Please wait …',
+    open_dir: 'Open folder', update: 'Update to {v}', cancel: 'Cancel', close: 'Close',
     install: 'Install', install_admin: 'Install (administrator)', remove: 'Remove', remove_admin: 'Remove (administrator)',
     done_installed: 'KiCad Engineering Desktop {v} is installed',
     done_removed: 'KiCad Engineering Desktop has been removed',
@@ -207,6 +254,13 @@ const T = {
     title_install: 'KiCad Engineering Desktop installieren',
     title_existing: 'KiCad Engineering Desktop ist bereits installiert',
     title_uninstall: 'KiCad Engineering Desktop entfernen',
+    title_update: 'KiCad Engineering Desktop wird aktualisiert',
+    busy_install: 'Wird installiert …', busy_update: 'Update wird installiert …', busy_remove: 'Wird entfernt …',
+    busy_install_s: 'Programmdateien, Verknüpfungen und der Eintrag unter „Apps“ werden angelegt. Das dauert ein paar Sekunden.',
+    busy_update_s: 'Die Programmdateien werden ersetzt. Einstellungen, Lager und Bibliothek bleiben erhalten.',
+    busy_selfupdate_s: 'Die Programmdateien werden ersetzt. Danach startet das Programm von selbst wieder.',
+    busy_remove_s: 'Programmdateien, Verknüpfungen und der Eintrag unter „Apps“ werden entfernt.',
+    busy_admin: ' Bitte die Windows-Abfrage nach Administratorrechten bestätigen.',
     version: 'Version {v}',
     opt_user_b: 'Nur für mich',
     opt_user_s: 'Ohne Adminrechte. Nur für den aktuellen Benutzer.',
@@ -230,7 +284,7 @@ const T = {
     run_title: 'KiCad Engineering Desktop ist noch geöffnet',
     run_text: 'Das Programm muss vor dem Deinstallieren bzw. Installieren geschlossen werden. Danach geht es hier automatisch weiter.',
     run_close: 'Programm schließen',
-    open_dir: 'Ordner öffnen', update: 'Auf {v} aktualisieren', cancel: 'Abbrechen', close: 'Schließen', wait: 'Bitte warten …',
+    open_dir: 'Ordner öffnen', update: 'Auf {v} aktualisieren', cancel: 'Abbrechen', close: 'Schließen',
     install: 'Installieren', install_admin: 'Installieren (Administrator)', remove: 'Entfernen', remove_admin: 'Entfernen (Administrator)',
     done_installed: 'KiCad Engineering Desktop {v} ist installiert',
     done_removed: 'KiCad Engineering Desktop wurde entfernt',
@@ -244,7 +298,7 @@ let lang = 'en';
 const t = (k, a = {}) => (T[lang][k] ?? T.en[k] ?? k).replace(/\{(\w+)\}/g, (_, n) => a[n] ?? '');
 
 let info = null, mode = 'user', dirs = { user: '', all: '' }, finished = false, installedExe = '';
-let page = '', busyBtn = null, done = null;
+let page = '', work = null, done = null;   // work: laufende Arbeit { kind, admin, back }
 const msgs = {};   // Meldungsfeld -> { kind, key, args } oder { kind, raw } (Fehlertexte des Setups)
 
 // Aktualisieren nur, wenn die installierte Version bekannt und älter als die des Setups ist
@@ -264,8 +318,8 @@ function render() {
   if (!info) return;
   const ex = info.existing;
   $('sub').textContent = t('version', { v: info.version });
-  $('title').textContent = t(info.mode === 'uninstall' ? 'title_uninstall'
-    : page === 'pExisting' ? 'title_existing' : 'title_install');
+  $('title').textContent = t(info.mode === 'update' || (work && work.kind === 'update') ? 'title_update' : info.mode === 'uninstall' ? 'title_uninstall'
+    : page === 'pExisting' || (work && work.back === 'pExisting') ? 'title_existing' : 'title_install');
   $('update').textContent = t('update', { v: info.version });
   if (ex) {
     $('exInfo').textContent = (ex.version ? t('ex_ver', { v: ex.version }) : t('ex_ver_unknown'))
@@ -285,7 +339,10 @@ function render() {
     el.textContent = m ? (m.raw ?? t(m.key, m.args)) : '';
     el.className = 'msg' + (m ? ' ' + m.kind : '');
   }
-  if (busyBtn) busyBtn.textContent = t('wait');
+  if (work) {
+    $('busyTitle').textContent = t('busy_' + (work.kind === 'selfupdate' ? 'update' : work.kind));
+    $('busyText').textContent = t(`busy_${work.kind}_s`) + (work.admin ? t('busy_admin') : '');
+  }
 }
 function setLang(l) {
   lang = l;
@@ -296,7 +353,7 @@ document.querySelectorAll('.lang button').forEach(b => b.onclick = () => setLang
 
 function show(id) {
   page = id;
-  for (const p of ['pInstall', 'pExisting', 'pUninstall', 'pDone']) $(p).classList.toggle('hidden', p !== id);
+  for (const p of ['pInstall', 'pExisting', 'pUninstall', 'pBusy', 'pDone']) $(p).classList.toggle('hidden', p !== id);
   $('update').classList.toggle('hidden', id !== 'pExisting' || !canUpdate());
   render();
 }
@@ -320,8 +377,17 @@ function setMode(m) {
   render();
 }
 
+let started = false;
 async function start() {
   info = await invoke('info');
+  if (!started) { started = true; lang = info.lang === 'de' ? 'de' : 'en'; }
+  if (info.mode === 'update') {        // Update aus dem Programm: nur die Arbeitsanzeige, ohne Bedienung
+    document.querySelector('footer').classList.add('hidden');
+    document.querySelector('.lang').classList.add('hidden');
+    $('title').style.paddingRight = 0;
+    startWork('selfupdate', false);
+    return;
+  }
   if (info.mode === 'uninstall') {
     $('unDir').textContent = info.uninstall_dir;
     $('go').className = 'danger';
@@ -366,10 +432,17 @@ function ensureClosed() {
   });
 }
 
-function busy(on, btn) {
-  for (const b of [$('go'), $('cancel'), $('update')]) b.disabled = on;
-  busyBtn = on ? btn : null;
-  render();
+// Arbeitsanzeige zeigen; endWork kehrt zur vorherigen Seite zurück (nach einem Fehler)
+function startWork(kind, admin) {
+  work = { kind, admin, back: page };
+  document.querySelector('footer').classList.add('hidden');
+  show('pBusy');
+}
+function endWork() {
+  const back = work && work.back;
+  work = null;
+  document.querySelector('footer').classList.remove('hidden');
+  if (back) show(back);
 }
 function finish(title, text, args, withDir, raw) {
   done = { title, text, args, raw };
@@ -377,8 +450,8 @@ function finish(title, text, args, withDir, raw) {
   finished = true;
   $('go').className = 'primary';
   $('cancel').classList.add('hidden');
-  busyBtn = null;
-  for (const b of [$('go'), $('cancel'), $('update')]) b.disabled = false;
+  work = null;
+  document.querySelector('footer').classList.remove('hidden');
   show('pDone');
 }
 
@@ -393,36 +466,39 @@ async function doInstall(dir, all) {
 $('update').onclick = async () => {
   const ex = info.existing;
   if (!await ensureClosed()) return;
-  busy(true, $('update'));
+  startWork('update', ex.all);
   try { await doInstall(ex.dir, ex.all); }
-  catch (e) { busy(false); setErr('msgE', e); }
+  catch (e) { endWork(); setErr('msgE', e); }
 };
 
 $('go').onclick = async () => {
   if (finished) { invoke('quit'); return; }
   if (!await ensureClosed()) return;
-  busy(true, $('go'));
+  const from = page;
   try {
-    if (page === 'pUninstall') {
+    if (from === 'pUninstall') {
       setMsg('msgU');
+      startWork('remove', info.uninstall_all);
       const rd = $('removeData').checked;
       await invoke('uninstall', { dir: null, removeData: rd });
       finish('done_removed', rd ? 'done_removed_data' : 'done_kept', { d: info.data_dir }, false);
-    } else if (page === 'pExisting') {
+    } else if (from === 'pExisting') {
       setMsg('msgE');
+      startWork('remove', info.existing.all);
       await invoke('uninstall', { dir: info.existing.dir, removeData: $('exRemoveData').checked });
-      busy(false);
+      endWork();
       await start();
       setMsg('msgI', 'info', 'msg_removed');
     } else {
       setMsg('msgI');
       const dir = $('dir').value.trim();
-      if (!dir) { busy(false); setMsg('msgI', 'err', 'err_nodir'); return; }
+      if (!dir) { setMsg('msgI', 'err', 'err_nodir'); return; }
+      startWork('install', mode === 'all');
       await doInstall(dir, mode === 'all');
     }
   } catch (e) {
-    busy(false);
-    setErr({ pUninstall: 'msgU', pExisting: 'msgE' }[page] || 'msgI', e);
+    endWork();
+    setErr({ pUninstall: 'msgU', pExisting: 'msgE' }[from] || 'msgI', e);
   }
 };
 
@@ -448,8 +524,8 @@ function fitWindow() {
   }, 30);
 }
 new MutationObserver(fitWindow).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class'] });
-render();
-start().then(fitWindow).catch(e => alert(e));
+// der erste Aufbau wartet auf die erkannte Sprache (kein kurzes Aufblitzen der anderen)
+start().then(fitWindow).catch(e => { render(); alert(e); });
 </script>
 </body>
 </html>

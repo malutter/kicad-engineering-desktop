@@ -5,9 +5,10 @@
 //   --uninstall              Deinstallation (Fenster); so ruft Windows die uninstall.exe im Programmordner auf
 //   --do-install / --do-uninstall / --do-update   ohne Fenster, für den Teil mit Administratorrechten (alle Benutzer)
 //   --update --dir <Ordner> [--pid <PID>] [--lang de|en]
-//                            stilles Update aus dem laufenden Programm: ohne Fenster warten, bis das Programm beendet
-//                            ist, im selben Ordner aktualisieren (Einstellungen, Lager, Bibliothek bleiben) und das
-//                            Programm wieder starten
+//                            Update aus dem laufenden Programm: kleines Fenster mit Animation, sonst ohne Bedienung.
+//                            Wartet, bis das Programm beendet ist, aktualisiert im selben Ordner (Einstellungen,
+//                            Lager, Bibliothek bleiben) und startet das Programm wieder
+// Sprache beim Start: Anzeigesprache von Windows (Deutsch, sonst Englisch), im Fenster umschaltbar
 //
 // Nur für mich:      %LOCALAPPDATA%\Programs\KiCadEngineeringDesktop, Startmenü/Desktop des Benutzers, HKCU
 // Für alle Benutzer: %ProgramFiles%\KiCadEngineeringDesktop, gemeinsames Startmenü/Desktop, HKLM (Administratorrechte)
@@ -21,8 +22,24 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-// Sprache der Meldungen: Englisch (Standard) oder Deutsch, umschaltbar im Setup-Fenster
+// Sprache der Meldungen: Deutsch oder Englisch, beim Start wie Windows, umschaltbar im Setup-Fenster
 static GERMAN: AtomicBool = AtomicBool::new(false);
+// Installation, Update oder Deinstallation läuft: Fenster nicht schließen (sonst bliebe die Installation halb fertig)
+static BUSY: AtomicBool = AtomicBool::new(false);
+
+// setzt BUSY und nimmt es am Ende des Befehls in jedem Fall zurück
+struct Busy;
+impl Busy {
+    fn start() -> Busy {
+        BUSY.store(true, Ordering::SeqCst);
+        Busy
+    }
+}
+impl Drop for Busy {
+    fn drop(&mut self) {
+        BUSY.store(false, Ordering::SeqCst);
+    }
+}
 // nach der Installation zu startendes Programm: erst beim Schließen des Setups starten
 static LAUNCH: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 fn tr(de: &str, en: &str) -> String {
@@ -42,6 +59,36 @@ const DIR_NAME: &str = "KiCadEngineeringDesktop";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 // ------------------------------------------------------------------ Hilfsfunktionen
+// Ist Deutsch die Anzeigesprache von Windows (alle Länder)?
+fn system_german() -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetUserDefaultUILanguage() -> u16;
+    }
+    // untere 10 Bit: Hauptsprache, 0x07 = LANG_GERMAN
+    unsafe { GetUserDefaultUILanguage() & 0x3ff == 0x07 }
+}
+
+// Neuinstallation: das Programm startet in der Sprache des Setups. Eine schon gespeicherte Sprache bleibt, ebenso
+// alles nach einer früheren Benutzung (FirstRunDone).
+fn store_language() {
+    let dir = env_path("APPDATA").join(DIR_NAME);
+    let f = dir.join("settings.txt");
+    let old = fs::read_to_string(&f).unwrap_or_default();
+    let has = |k: &str| {
+        old.trim_start_matches('\u{feff}').lines().any(|l| l.split('=').next().map(|x| x.trim().eq_ignore_ascii_case(k)).unwrap_or(false))
+    };
+    if has("Language") || has("FirstRunDone") || fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let mut t = if old.is_empty() { String::from("\u{feff}") } else { old.clone() };
+    if !old.is_empty() && !t.ends_with('\n') {
+        t.push_str("\r\n");
+    }
+    t.push_str(if GERMAN.load(Ordering::Relaxed) { "Language=de\r\n" } else { "Language=en\r\n" });
+    let _ = fs::write(&f, t);
+}
+
 fn env_path(k: &str) -> PathBuf {
     std::env::var_os(k).map(PathBuf::from).unwrap_or_default()
 }
@@ -322,11 +369,11 @@ fn message_box(text: &str, error: bool) {
     unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), if error { 0x10 } else { 0x40 } | 0x0001_0000) }; // MB_ICONERROR/INFO, MB_SETFOREGROUND
 }
 
-// Stilles Update aus dem laufenden Programm (Argument --update): kein Setup-Fenster. Wartet, bis das Programm
-// beendet ist, aktualisiert es im selben Ordner und startet es wieder. Nur bei einem Fehler erscheint eine Meldung.
+// Update aus dem laufenden Programm (Argument --update): wartet, bis das Programm beendet ist, aktualisiert es im
+// selben Ordner und startet es wieder. Nur bei einem Fehler erscheint eine Meldung. Das Fenster mit der Animation
+// zeigt update_window; diese Funktion läuft dabei im Hintergrund.
 fn silent_update(args: &[String]) -> i32 {
     let arg = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
-    GERMAN.store(arg("--lang").map(|l| l == "de").unwrap_or(false), Ordering::Relaxed);
     let _ = std::env::set_current_dir(std::env::temp_dir());
     let me = std::env::current_exe().unwrap_or_default();
     // Zielordner: vom Programm übergeben, sonst die vorhandene Installation
@@ -438,7 +485,7 @@ fn delete_later(paths: &[PathBuf]) {
         return;
     }
     // kurze Wartezeit (ping als Pause), unsichtbar: CREATE_NO_WINDOW gilt auch für ping
-    let mut c = String::from("ping -n 4 127.0.0.1 >nul");
+    let mut c = String::from("ping -n 8 127.0.0.1 >nul");
     for p in paths {
         let q = s(p);
         if p.is_dir() {
@@ -454,6 +501,7 @@ fn delete_later(paths: &[PathBuf]) {
 #[derive(Serialize)]
 struct Info {
     mode: String,
+    lang: String,
     version: String,
     default_user: String,
     default_all: String,
@@ -466,6 +514,7 @@ struct Info {
 
 struct Mode {
     uninstall: bool,
+    update: bool,
     dir: PathBuf,
 }
 
@@ -473,12 +522,13 @@ struct Mode {
 fn info(mode: tauri::State<Mode>) -> Info {
     let all = is_all_users_dir(&mode.dir);
     Info {
-        mode: if mode.uninstall { "uninstall".into() } else { "install".into() },
+        mode: if mode.update { "update".into() } else if mode.uninstall { "uninstall".into() } else { "install".into() },
+        lang: if GERMAN.load(Ordering::Relaxed) { "de".into() } else { "en".into() },
         version: VERSION.into(),
         default_user: s(&default_user_dir()),
         default_all: s(&default_all_dir()),
-        existing: if mode.uninstall { None } else { existing() },
-        others: if mode.uninstall { vec![] } else { existing_list().into_iter().skip(1).map(|e| e.dir).collect() },
+        existing: if mode.uninstall || mode.update { None } else { existing() },
+        others: if mode.uninstall || mode.update { vec![] } else { existing_list().into_iter().skip(1).map(|e| e.dir).collect() },
         uninstall_dir: s(&mode.dir),
         uninstall_all: all,
         data_dir: s(&env_path("APPDATA").join(DIR_NAME)),
@@ -522,6 +572,7 @@ fn close_app() {
 
 #[tauri::command]
 async fn install(dir: String, all: bool, desktop: bool, startmenu: bool, launch: bool) -> Result<String, String> {
+    let _busy = Busy::start();
     let dir = PathBuf::from(dir.trim());
     if !dir.is_absolute() {
         return Err(tr("Bitte einen vollständigen Pfad angeben, z. B. C:\\Program Files\\KiCadEngineeringDesktop.", "Please enter a full path, e.g. C:\\Program Files\\KiCadEngineeringDesktop."));
@@ -546,6 +597,7 @@ async fn install(dir: String, all: bool, desktop: bool, startmenu: bool, launch:
     } else {
         do_install(&dir, all, desktop, startmenu)?;
     }
+    store_language();
     let exe = dir.join(EXE_NAME);
     // gestartet wird erst, wenn das Setup geschlossen wird (Schließen-Knopf oder Fenster-X)
     if let Ok(mut l) = LAUNCH.lock() {
@@ -556,6 +608,7 @@ async fn install(dir: String, all: bool, desktop: bool, startmenu: bool, launch:
 
 #[tauri::command]
 async fn uninstall(mode: tauri::State<'_, Mode>, dir: Option<String>, remove_data: bool) -> Result<(), String> {
+    let _busy = Busy::start();
     if app_running() {
         return Err(tr("KiCad Engineering Desktop läuft noch. Bitte zuerst schließen.", "KiCad Engineering Desktop is still running. Please close it first."));
     }
@@ -618,7 +671,9 @@ fn fit_height(window: tauri::WebviewWindow, h: f64) {
 #[tauri::command]
 fn set_lang(window: tauri::WebviewWindow, mode: tauri::State<Mode>, lang: String) {
     GERMAN.store(lang == "de", Ordering::Relaxed);
-    let _ = window.set_title(&window_title(mode.uninstall));
+    if !mode.update {
+        let _ = window.set_title(&window_title(mode.uninstall));
+    }
 }
 
 fn window_title(uninstall: bool) -> String {
@@ -675,6 +730,69 @@ mod single {
     }
 }
 
+// Fenster mit Animation, während das Update im Hintergrund läuft. Lässt sich das Fenster nicht öffnen, läuft das
+// Update trotzdem (dann ohne Anzeige).
+fn update_window(args: Vec<String>) -> i32 {
+    if let Some(i) = args.iter().position(|a| a == "--lang") {
+        GERMAN.store(args.get(i + 1).map(|l| l == "de").unwrap_or(false), Ordering::Relaxed);
+    }
+    BUSY.store(true, Ordering::SeqCst);
+    let _ = std::env::set_current_dir(std::env::temp_dir());
+    let webview = std::env::temp_dir().join(format!("KED_Setup_webview_{}", std::process::id()));
+    let data = webview.clone();
+    let worker = args.clone();
+    let app = tauri::Builder::default()
+        .manage(Mode { uninstall: false, update: true, dir: PathBuf::new() })
+        .setup(move |app| {
+            // das Update zuerst starten: es darf nicht vom Fenster abhängen
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let code = silent_update(&worker);
+                // Fenster stehen lassen, bis das neu gestartete Programm zu sehen ist
+                if code == 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                }
+                BUSY.store(false, Ordering::SeqCst);
+                handle.exit(code);
+                // Sicherheitsnetz, falls das Fenster hängt
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                std::process::exit(code);
+            });
+            if let Some(mut cfg) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() {
+                cfg.title = "KiCad Engineering Desktop – Update".into();
+                cfg.width = 520.0;
+                cfg.height = 320.0;
+                if let Ok(b) = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg) {
+                    let _ = b.data_directory(data.clone()).build();
+                }
+            }
+            Ok(())
+        })
+        .on_window_event(keep_open)
+        .invoke_handler(tauri::generate_handler![info, fit_height, set_lang])
+        .build(tauri::generate_context!());
+    match app {
+        Ok(app) => {
+            app.run(move |_, e| {
+                if let tauri::RunEvent::Exit = e {
+                    delete_later(&[webview.clone()]);
+                }
+            });
+            0
+        }
+        Err(_) => silent_update(&args),
+    }
+}
+
+// Schließen (X, Alt+F4) wird ignoriert, solange Dateien geschrieben oder gelöscht werden
+fn keep_open(_: &tauri::Window, e: &tauri::WindowEvent) {
+    if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+        if BUSY.load(Ordering::SeqCst) {
+            api.prevent_close();
+        }
+    }
+}
+
 // ------------------------------------------------------------------ Start
 fn arg_flag(v: &str) -> bool {
     v == "1"
@@ -711,8 +829,9 @@ fn main() {
         std::process::exit(code);
     }
     if args.iter().any(|a| a == "--update") {
-        std::process::exit(silent_update(&args));
+        std::process::exit(update_window(args));
     }
+    GERMAN.store(system_german(), Ordering::Relaxed);
     let me = std::env::current_exe().unwrap_or_default();
     // Arbeitsordner nie im Programmordner (sonst lässt er sich beim Deinstallieren nicht löschen)
     let _ = std::env::set_current_dir(std::env::temp_dir());
@@ -749,7 +868,7 @@ fn main() {
     let webview = std::env::temp_dir().join(format!("KED_Setup_webview_{}", std::process::id()));
     cleanup.insert(0, webview.clone());
     tauri::Builder::default()
-        .manage(Mode { uninstall: un_mode, dir })
+        .manage(Mode { uninstall: un_mode, update: false, dir })
         .setup(move |app| {
             if let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() {
                 let mut cfg = cfg;
@@ -760,6 +879,7 @@ fn main() {
             }
             Ok(())
         })
+        .on_window_event(keep_open)
         .invoke_handler(tauri::generate_handler![info, pick_folder, running, close_app, install, uninstall, open_folder, fit_height, set_lang, quit])
         .build(tauri::generate_context!())
         .expect("Setup konnte nicht gestartet werden")

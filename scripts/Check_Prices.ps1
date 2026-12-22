@@ -127,6 +127,8 @@ try {
         }
     }
     if ($Teil -and $parts.Count -eq 0) { throw "Keines der ausgewaehlten Bauteile hat eine LCSC-Nummer." }
+    # leere Bibliothek: nichts abzufragen, also auch keinen leeren Preisbericht anlegen
+    if ($parts.Count -eq 0) { throw "Die Bibliothek enthaelt keine Bauteile mit LCSC-Nummer. Es wird kein Preisbericht angelegt." }
     # eigenes Lager (stock.json neben settings.txt, Schluessel = LCSC-Nummer bzw. "Bibliothek:Symbol")
     $ownFile = Join-Path $env:APPDATA "KiCadEngineeringDesktop\stock.json"
     if (Test-Path -LiteralPath $ownFile) {

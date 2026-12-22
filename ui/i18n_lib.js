@@ -328,3 +328,17 @@ I18N.build({
   'Gesperrt, solange ein Werkzeug läuft': 'Locked while a tool is running',
   'Gesperrt, solange „Preise & Lager prüfen“ läuft': 'Locked while “Check prices & stock” is running',
 });
+
+// Ergänzungen 0.2.20: leere Bibliothek, KiCad nicht installiert
+I18N.build({
+  'Bibliothek ist leer': 'Library is empty',
+  'Es sind keine Bauteile vorhanden, die Bibliothek ist leer.': 'There are no parts, the library is empty.',
+  'Neue Bauteile legst du im Library Desktop unter „Bauteile verwalten“ an.': 'Add new parts in the Library Desktop under “Manage parts”.',
+  'Keine abfragbaren Bauteile': 'No parts to query',
+  'Kein Bauteil der Bibliothek hat eine LCSC-Nummer. Preise und Lagerbestand können deshalb nicht abgefragt werden.': 'No part in the library has an LCSC number, so prices and stock cannot be queried.',
+  'KiCad ist nicht installiert': 'KiCad is not installed',
+  'Auf diesem PC wurde kein KiCad gefunden. Soll die Downloadseite von KiCad geöffnet werden, um die aktuelle Version herunterzuladen?': 'KiCad was not found on this PC. Open the KiCad download page to get the current version?',
+  'Nach der Installation erkennt das Programm KiCad von selbst.': 'After the installation, the program detects KiCad by itself.',
+  'Downloadseite öffnen': 'Open download page', 'KiCad herunterladen …': 'Download KiCad …',
+  'Downloadseite von KiCad geöffnet': 'KiCad download page opened',
+});

@@ -116,6 +116,43 @@ const msg = {
   }),
 };
 
+// ---------------------------------------------------------------- KiCad vorhanden?
+// Ohne KiCad sind alle Knöpfe ausgegraut, die KiCad oder kicad-cli brauchen (Projekt/Schaltplan/Layout öffnen,
+// Platinenbild, BOM, Gerber, Bestückung, Fertigungspaket, Prüfung).
+const KiCad = {
+  URL: 'https://www.kicad.org/download/windows/',
+  NONE: 'KiCad ist nicht installiert',
+  titles: new WeakMap(),      // Knopf -> eigentlicher (deutscher) Hinweistext
+  // solange die Übersicht noch nicht eingelesen ist, gilt KiCad als vorhanden
+  ok() { return !App.ov || App.ov.kicads.length > 0; },
+  // Hinweistext eines Knopfs: ohne KiCad der Grund, warum er ausgegraut ist
+  hint(b) {
+    if (!b) return;
+    if (!this.titles.has(b)) { const o = I18N.attrs.get(b); this.titles.set(b, (o && o.title && o.title.de) || b.title); }
+    const t = this.ok() ? this.titles.get(b) : this.NONE;
+    const cur = I18N.attrs.get(b);
+    if (((cur && cur.title && cur.title.de) || b.title) !== t) b.title = t;
+  },
+  sync() {
+    const ok = this.ok();
+    ['#ovKiCad', '#lpKicad'].forEach(id => { const b = $(id); if (b) { b.disabled = !ok; this.hint(b); } });
+    Tools.syncRun();
+    if (ok !== this.last && this.last !== undefined && Tools.current === 'KiCad einrichten' && !Tools.running) Tools.show(Tools.current);
+    this.last = ok;
+    if (Projects.card) Projects.updateButtons();
+  },
+  openDownload() { openPath(this.URL); status('Downloadseite von KiCad geöffnet'); },
+  // Fenster „KiCad fehlt“ mit dem Vorschlag, die Downloadseite zu öffnen
+  async offer() {
+    const r = await dialog({
+      kind: 'warning', title: 'KiCad ist nicht installiert',
+      text: 'Auf diesem PC wurde kein KiCad gefunden. Soll die Downloadseite von KiCad geöffnet werden, um die aktuelle Version herunterzuladen?\n\nNach der Installation erkennt das Programm KiCad von selbst.',
+      buttons: [{ label: 'Downloadseite öffnen', value: true, primary: true }, { label: 'Abbrechen', value: false }],
+    });
+    if (r) this.openDownload();
+  },
+};
+
 // Formulardialog: fields = [{id, label, type, value, placeholder}] -> Werte oder null
 function formDialog({ title, text, fields, ok = 'OK', kind = 'question', validate, extraButtons, cols, ic }) {
   return new Promise(resolve => {

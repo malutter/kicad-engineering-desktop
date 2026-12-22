@@ -423,7 +423,8 @@ const LibDesk = {
     $('#lpRen').onclick = () => this.cur && this.rename(this.cur);
     $('#lpMove').onclick = () => this.moveSel();
     $('#lpDel').onclick = () => this.deleteSel();
-    $('#lpStatus').onclick = () => { this.status.sel = new Set(this.sel); App.go('libstatus'); this.queryStatus([...this.sel].map(k => this.find(k)).filter(Boolean)); };
+    $('#lpStatus').onclick = async () => {
+      if (!await partsAvailable()) return; this.status.sel = new Set(this.sel); App.go('libstatus'); this.queryStatus([...this.sel].map(k => this.find(k)).filter(Boolean)); };
     $('#lpDs').onclick = () => this.cur && Parts.openDatasheet(this.cur);
     $('#lpKicad').onclick = () => this.openKicad(this.cur);
     $('#lpSearch').oninput = e => { this.search = e.target.value.toLowerCase().trim(); this.renderList(); };
@@ -504,7 +505,9 @@ const LibDesk = {
   updateButtons() {
     const one = !!this.cur, any = this.sel.size > 0;
     ['#lpDup', '#lpRen', '#lpDs'].forEach(id => { $(id).disabled = !one || this.sel.size > 1; });
-    ['#lpMove', '#lpDel', '#lpStatus'].forEach(id => { $(id).disabled = !any; });
+    ['#lpMove', '#lpDel'].forEach(id => { $(id).disabled = !any; });
+    $('#lpKicad').disabled = !KiCad.ok(); KiCad.hint($('#lpKicad'));
+    $('#lpStatus').disabled = !any && !!Parts.all.length;     // leere Bibliothek: Knopf zeigt den Hinweis
   },
 
   async click(p, e) {
@@ -1168,9 +1171,9 @@ const LibDesk = {
   },
 
   async openKicad(p) {
-    if (p) await copyText(p.symbol);
     const k = (App.ov && App.ov.kicads) || [];
-    if (!k.length) { msg.warn('KiCad wurde nicht gefunden.'); return; }
+    if (!k.length) { KiCad.offer(); return; }
+    if (p) await copyText(p.symbol);
     try { await invoke('start_program', { path: k[0].kicad_exe }); }
     catch (e) { msg.warn('KiCad konnte nicht gestartet werden:\n' + e); return; }
     msg.info(p ? `KiCad wird gestartet. Dort „Symbol-Editor“ öffnen und in der Bibliothek „${p.library}“ das Symbol „${p.symbol}“ wählen (der Name ist bereits in der Zwischenablage, Strg+V in das Suchfeld).\n\nNach dem Speichern in KiCad hier mit F5 neu einlesen.` : 'KiCad wird gestartet. Symbole bearbeitet man dort im Symbol-Editor; danach hier mit F5 neu einlesen.');
@@ -1211,13 +1214,17 @@ const LibDesk = {
     $('#lsSearch').oninput = e => { this.stock.search = e.target.value.toLowerCase().trim(); this.renderStock(); };
     $('#lsKnown').onchange = e => { this.stock.onlyKnown = e.target.checked; this.renderStock(); };
     $('#lsLow').onchange = e => { this.stock.onlyLow = e.target.checked; this.renderStock(); };
-    const cur = () => this.stock.sel && this.find(this.stock.sel);
-    $('#lsIn').onclick = () => cur() ? this.bookDialog(cur(), 1) : msg.info('Bitte zuerst ein Bauteil in der Liste markieren.');
-    $('#lsOut').onclick = () => cur() ? this.bookDialog(cur(), -1) : msg.info('Bitte zuerst ein Bauteil in der Liste markieren.');
-    $('#lsInv').onclick = () => cur() ? this.bookDialog(cur(), 0) : msg.info('Bitte zuerst ein Bauteil in der Liste markieren.');
-    $('#lsMeta').onclick = () => cur() ? this.metaDialog(cur()) : msg.info('Bitte zuerst ein Bauteil in der Liste markieren.');
-    $('#lsImp').onclick = () => this.importStock();
-    $('#lsExp').onclick = () => this.exportStock();
+    const withCur = fn => async () => {
+      if (!await partsAvailable()) return;
+      const p = this.stock.sel && this.find(this.stock.sel);
+      if (p) fn(p); else msg.info('Bitte zuerst ein Bauteil in der Liste markieren.');
+    };
+    $('#lsIn').onclick = withCur(p => this.bookDialog(p, 1));
+    $('#lsOut').onclick = withCur(p => this.bookDialog(p, -1));
+    $('#lsInv').onclick = withCur(p => this.bookDialog(p, 0));
+    $('#lsMeta').onclick = withCur(p => this.metaDialog(p));
+    $('#lsImp').onclick = async () => { if (await partsAvailable()) this.importStock(); };
+    $('#lsExp').onclick = async () => { if (await partsAvailable()) this.exportStock(); };
   },
 
   renderStock() {
@@ -1396,8 +1403,9 @@ const LibDesk = {
     applyIcons(el);
     this.grids.st.bind();
     $('#stSearch').oninput = e => { this.status.search = e.target.value.toLowerCase().trim(); this.renderStatus(); };
-    $('#stQuery').onclick = () => { const l = [...this.status.sel].map(k => this.find(k)).filter(Boolean); l.length ? this.queryStatus(l) : msg.info('Bitte zuerst Bauteile markieren (Strg-/Umschalt-Klick für mehrere).'); };
+    $('#stQuery').onclick = async () => { if (!await partsAvailable()) return; const l = [...this.status.sel].map(k => this.find(k)).filter(Boolean); l.length ? this.queryStatus(l) : msg.info('Bitte zuerst Bauteile markieren (Strg-/Umschalt-Klick für mehrere).'); };
     $('#stQueryAll').onclick = async () => {
+      if (!await partsAvailable()) return;
       const l = this.statusRows || [];
       if (l.length > 30 && !await msg.ask(`${l.length} Bauteile abfragen? Das dauert etwa ${Math.ceil(l.length * 2.5 / 60)} Minuten.`)) return;
       this.queryStatus(l);
@@ -1687,7 +1695,7 @@ const LibDesk = {
   },
 
   async runCheck() {
-    if (!App.lib) return;
+    if (!App.lib || !await partsAvailable()) return;
     $('#lcRun').disabled = true;
     $('#lcInfo').textContent = 'wird geprüft …';
     try {
