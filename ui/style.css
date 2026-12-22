@@ -473,12 +473,6 @@ tr.k-pro .fname .ico, tr.k-sch .fname .ico, tr.k-pcb .fname .ico { color: var(--
   background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-lg);
   animation: pop .09s ease-out;
 }
-/* laufender Balken im Fenster „Update wird geladen“ (bewusst auch bei reduzierten Animationen) */
-.busy-bar { position: relative; height: 4px; margin: 0 22px 20px; border-radius: 2px; overflow: hidden; background: var(--accent-soft); }
-.busy-bar i { position: absolute; inset: 0 auto 0 0; width: 35%; border-radius: 2px; background: var(--accent); animation: busyBar 1.4s ease-in-out infinite; }
-@keyframes busyBar { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
-.upd-busy .d-icon .ico { animation: busySpin 1.6s linear infinite; }
-@keyframes busySpin { to { transform: rotate(360deg); } }
 @keyframes pop { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
 .menu .mi { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 6px; cursor: default; white-space: nowrap; }
 .menu .mi:hover:not(.dis) { background: var(--accent-soft); color: var(--accent-text); }
@@ -1166,6 +1160,7 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 .pd-pick:hover { border-color: color-mix(in srgb, var(--sc) 55%, var(--border)); }
 .pd-pick.on { border-color: var(--sc); background: color-mix(in srgb, var(--sc) 9%, var(--surface-2)); box-shadow: inset 0 0 0 1px var(--sc); }
 .pd-pick:focus-visible { outline: 2px solid color-mix(in srgb, var(--sc) 50%, transparent); outline-offset: 2px; }
+.pd-pick.by-mouse:focus-visible { outline: none; }
 .pd-cb { padding: 0; gap: 6px; align-items: center; }
 .pd-cb input { width: 14px; height: 14px; margin: 0; border-radius: 4px; }
 .pd-cb input:checked { background: var(--sc); border-color: var(--sc); }

@@ -12,11 +12,17 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.2.22
+## What's new in 0.2.23
 
-- **Update from the program:** the window with the progress bar now always opens in front of all other windows and
-  stays visible for at least 2 seconds. The program closes only after this window has appeared.
-- **Removing the program:** the progress bar is shown for at least 2 seconds here as well.
+- **Stock history:** if there is no price report from today, the graph shows the current values of the part under
+  today's date.
+- **Faster Mouser queries:** queries are sent one after another without a fixed pause. The program only waits when
+  Mouser's limit of 30 calls per minute is about to be reached.
+- **New price break:** *Cancel* on the *Tools* page is greyed out while all parts are being updated for it.
+- **Part details:** no second frame around a card after Shift+click.
+- **One update window:** download and installation are shown in one window that looks like the setup, with DE / EN at
+  the top right. This applies to updates started from 0.2.23 on.
+- **Update ready:** once shown, the button stays visible in the settings as well until the update is installed.
 
 ## Getting started
 
@@ -54,7 +60,7 @@ highlights as soon as the mouse is anywhere over it.
 | # | Element | What it does |
 |---|---|---|
 | 1 | Pages | The pages of the current area (Ctrl+1 … Ctrl+7) |
-| 2 | Update ready | Shown when a newer version is available and the update question was cancelled or the version was found under *Settings → Version* and the settings were left without installing. Hidden while the settings are open. Click to update. |
+| 2 | Update ready | Shown when a newer version is available and the update question was cancelled or the version was found under *Settings → Version* and the settings were left without installing. Stays until the update is installed. Click to update. |
 | 3 | Area switch | Engineering Desktop ↔ Library Desktop (Ctrl+Shift+L) |
 | 4 | Light / Auto / Dark | *Auto* follows the Windows setting |
 | 5 | Back / Forward | Undo or redo the last step (also mouse side buttons, Alt+←/→, Ctrl+Z/Y) |
@@ -114,6 +120,7 @@ The *Stock* section lists the main source, the 2nd / 3rd source and the own stoc
 | Check mark in front of LCSC / Mouser | Whether this supplier is counted for its source |
 | Check mark in front of *Own stock* | Own stock in addition to the current graph |
 
+If there is no price report from today, the last point shows the current values of the part under today's date.
 The history comes from the price reports; for the own stock also from the bookings in the Library Desktop.
 Own stock that was never entered counts as 0. All points of today show the current own stock.
 
@@ -152,11 +159,14 @@ Tips:
 - Fiducials, test points and programming ports never appear in a BOM.
 - Parts with status EOL, NRND or *Gesperrt* (locked) are reported in red.
 - If the library is empty, queries and checks of parts show a notice instead, and no price report is created.
-- Mouser needs a free API key (*Settings → Prices and stock*).
+- Mouser needs a free API key (*Settings → Prices and stock*). Mouser allows
+  [30 calls per minute and 1,000 per day](https://www.mouser.com/en/api-search/). One call covers up to 10 parts; the
+  program waits by itself when the limit per minute is about to be reached.
 - A query of part groups or single parts creates a *partial report*. It adds to the stock history but does not
   count as a check of the whole library.
 - A new price break (*Settings → Prices and stock*) applies to the whole library: after a confirmation all parts are
-  updated right away. If the confirmation or the update is cancelled, the previous price break stays.
+  updated right away. *Cancel* on the *Tools* page is greyed out during this update. If the confirmation is cancelled or
+  the update fails, the previous price break stays.
 
 ## Library Desktop
 
@@ -192,9 +202,10 @@ Tips:
 2. *Cancel* keeps the current version; the **Update ready** button then appears at the bottom left on every
    start until the new version is installed. A newer version found with *Settings → Version → Check for updates*
    can be installed there with *Install update …*; if not, the button appears as soon as the settings are left,
-   without asking again at the next start. While the settings are open, the button stays hidden.
-3. After confirming, a short *Downloading update …* window appears. A small window in front of all others then
-   shows the running update for at least 2 seconds, the program closes and starts again by itself.
+   without asking again at the next start. Once shown, it also stays visible in the settings.
+3. After confirming, one window in front of all others shows the whole update. It looks like the setup, with DE / EN at
+   the top right: first the download with its progress, then the installation. The program closes when this window
+   appears and starts again by itself. If the download fails, the previous version starts again.
 
 The update keeps library, settings, own stock and reports.
 

@@ -800,7 +800,9 @@ const Tools = {
     this.running = r;
     this.syncRun();
     const stop = $('#btnStop');
-    if (stop) stop.disabled = !r;
+    // neue Preisstaffel: alle Bauteile müssen aktualisiert werden, der Lauf lässt sich hier nicht abbrechen
+    const forced = r && !!this.pendingQty;
+    if (stop) { stop.disabled = !r || forced; stop.title = forced ? 'Bei einer neuen Preisstaffel müssen alle Bauteile aktualisiert werden, Abbrechen ist hier nicht möglich.' : ''; }
     const st = $('#runState');
     if (st) { st.classList.toggle('busy', r); $('#runLabel').textContent = r ? 'Läuft: ' + this.runTitle + ' …' : 'Bereit'; }
     $('#navRunning').hidden = !r;
@@ -886,7 +888,7 @@ const Tools = {
   },
 
   async stop() {
-    if (!this.running) return;
+    if (!this.running || this.pendingQty) return;
     if (!await msg.ask(this.runTitle + ' wirklich abbrechen?')) return;
     this.stopRequested = true;
     invoke('stop_tool');

@@ -71,8 +71,20 @@ function histBreakdownHtml(x, srcs, off) {
     const a = histSource(x, s.n);
     return `<tr><td>${esc(s.label)}<div class="muted">${esc(s.part)}</div></td>${cell(s.n, 'L', a.L)}${cell(s.n, 'M', a.M)}</tr>`;
   }).join('');
+  const live = x.live ? '<div class="muted">Aktueller Wert aus dem Bauteil (heute kein Preisbericht)</div>' : '';
   const old = srcs.some(s => s.n > 1) && !x.alt ? '<div class="muted">Bericht ohne Lager der weiteren Quellen (vor Version 0.2.3)</div>' : '';
-  return `<table class="sc-tip-t"><thead><tr><th></th><th>LCSC</th><th>Mouser</th></tr></thead><tbody>${rows}</tbody></table>${old}`;
+  return `<table class="sc-tip-t"><thead><tr><th></th><th>LCSC</th><th>Mouser</th></tr></thead><tbody>${rows}</tbody></table>${old}${live}`;
+}
+// Gibt es für heute keinen Preisbericht mit diesem Bauteil, zeigt der Lagerverlauf unter dem heutigen Datum die Werte,
+// die im Bauteil stehen (live = kein Bericht). Ohne Lagerwerte im Bauteil bleibt es bei den Berichten.
+function withCurrentStock(srcs, points) {
+  const now = Date.now(), midnight = new Date(now).setHours(0, 0, 0, 0);
+  if (points.some(x => x.t >= midnight)) return points;
+  const x = { t: now, live: true, stock: -1, mstock: -1, alt: {}, own: -1 };
+  srcs.forEach(s => {
+    if (s.n === 1) { x.stock = s.stock; x.mstock = s.mstock; } else x.alt[s.n] = { l: s.stock, m: s.mstock };
+  });
+  return srcs.some(s => s.stock >= 0 || s.mstock >= 0) ? [...points, x] : points;
 }
 // Verlauf des eigenen Lagers: Stand in den Preisberichten, Buchungen (stock_log.json) und heutiger Bestand.
 // Nicht erfasst zählt als 0. Berichte ohne Spalte „Eigenes Lager“ nehmen den Stand der letzten Buchung davor (sonst 0).
@@ -82,9 +94,10 @@ function ownHistory(p, reports) {
   const booked = StockMeta.log.filter(e => e.part === k || e.key === key).map(e => ({ t: new Date(e.t).getTime(), v: Math.max(0, +e.n || 0) }))
     .filter(e => !isNaN(e.t)).sort((a, b) => a.t - b.t);
   const before = t => { let v = 0; booked.forEach(b => { if (b.t <= t) v = b.v; }); return v; };
-  const now = Date.now(), cur = Math.max(0, Lager.get(p));
+  // gleicher Zeitpunkt wie der Punkt mit den aktuellen Werten der Lieferanten (withCurrentStock)
+  const live = reports.find(x => x.live), now = live ? live.t : Date.now(), cur = Math.max(0, Lager.get(p));
   const midnight = new Date(now).setHours(0, 0, 0, 0);
-  return [...reports.map(x => ({ t: x.t, v: x.own >= 0 ? x.own : before(x.t) })), ...booked, { t: now, v: cur }]
+  return [...reports.filter(x => !x.live).map(x => ({ t: x.t, v: x.own >= 0 ? x.own : before(x.t) })), ...booked, { t: now, v: cur }]
     .map(x => x.t >= midnight ? { t: x.t, v: cur } : x)
     .sort((a, b) => a.t - b.t);
 }
@@ -647,25 +660,23 @@ async function restartApp() {
 }
 
 // Update: ein einziges Fenster zum Bestätigen oder Abbrechen. Danach wird das Setup des neuesten Releases von
-// GitHub geladen und gestartet (kleines Fenster mit Ladebalken, ohne Bedienung); das Programm schließt sich, das Setup ersetzt die
-// Programmdateien im selben Ordner und startet das Programm wieder. Bibliothek, Einstellungen, Lager und Berichte
+// GitHub geladen und installiert. Beides zeigt ein einziges Fenster, das des Setups (gleicher Aufbau wie bei der Installation);
+// das Programm schließt sich, sobald es zu sehen ist, und wird nach dem Update von selbst wieder gestartet. Bibliothek, Einstellungen, Lager und Berichte
 // bleiben unverändert.
 async function installUpdate(r, confirmed) {
   if (Tools.running) { msg.info('Es läuft gerade: ' + Tools.runTitle + '. Bitte warten, bis es fertig ist.'); return; }
+  if (Updates.installing) return;      // das Fenster des Setups öffnet sich gerade
   if (!r.asset) { openPath(r.url); return; }
   if (!confirmed && !await confirmUpdate(r)) return;
-  // während das Update geladen wird, erscheint der Knopf unten links nicht (auch nicht bei einem Seitenwechsel)
+  // bis sich das Programm schließt, erscheint der Knopf unten links nicht neu (auch nicht bei einem Seitenwechsel)
   Updates.installing = true;
-  const busyEl = h(`<div class="backdrop"><div class="dialog upd-busy" role="dialog"><div class="d-body"><div class="d-icon info">${icon('refresh')}</div>
-    <div><div class="d-title">Update wird geladen …</div><div class="d-text">Das Update wird geladen. Danach schließt sich das Programm, wird aktualisiert und startet von selbst wieder.</div></div></div><div class="busy-bar"><i></i></div></div></div>`);
-  $('#modalLayer').appendChild(busyEl);
   status('Update wird geladen …');
   try {
-    await invoke('install_release', { url: r.asset, name: r.name, repo: await Updates.repo(), lang: I18N.lang });
+    await invoke('install_release', { url: r.asset, name: r.name, version: r.remote_version, repo: await Updates.repo(), lang: I18N.lang });
   } catch (e) {
-    busyEl.remove();
     Updates.installing = false;
     Updates.reveal();
+    status('Bereit');
     msg.warn('Das Update konnte nicht geladen werden:\n' + e);
     return;
   }
@@ -961,14 +972,11 @@ const Updates = {
     b.onclick = () => installUpdate(this.found);
     this.reveal();
   },
-  // In den Einstellungen steht „Update installieren …“ schon unter Version: solange die Seite offen ist, bleibt
-  // der Knopf unten links verborgen. Er erscheint erst beim Wechsel auf einen anderen Reiter (App.go ruft
-  // Updates.onPage auf). Wird das Update direkt installiert, schließt sich das Programm vorher, der Knopf kommt nicht.
+  // In den Einstellungen steht „Update installieren …“ schon unter Version: wird die neue Version dort gefunden,
+  // erscheint der Knopf unten links erst beim Wechsel auf einen anderen Reiter (App.go ruft Updates.onPage auf).
+  // War er schon zu sehen, bleibt er auch beim Öffnen der Einstellungen stehen, bis das Update installiert ist.
   onPage(page) {
-    const b = $('#updSwitch');
-    if (!b) return;
-    if (page === 'settings') { b.hidden = true; b.classList.remove('in'); }
-    else this.reveal();
+    if (page !== 'settings') this.reveal();
   },
   reveal() {
     const b = $('#updSwitch');

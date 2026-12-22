@@ -245,7 +245,7 @@ I18N.build({
   'Projekt bereinigen: Fertigungsdaten, Stücklisten, Metadaten und temporäre Dateien auswählen und in den Papierkorb legen': 'Clean up project: choose manufacturing data, BOMs, metadata and temporary files and move them to the Recycle Bin',
   'Update installieren?': 'Install update?', 'Neue Version auf GitHub:': 'New version on GitHub:', 'Installierte Version:': 'Installed version:',
   'Das Programm wird geschlossen, aktualisiert und danach automatisch wieder geöffnet. Bibliothek, Einstellungen, Lager und Berichte bleiben erhalten.': 'The program is closed, updated and then opened again automatically. Library, settings, stock and reports are kept.',
-  'Update wird geladen …': 'Downloading update …', 'Das Update wird geladen. Danach schließt sich das Programm, wird aktualisiert und startet von selbst wieder.': 'The update is being downloaded. The program then closes, is updated and starts again by itself.',
+  'Update wird geladen …': 'Downloading update …',
   'Update wird installiert …': 'Installing update …', 'Das Update konnte nicht geladen werden:': 'The update could not be downloaded:',
   'Aktionen': 'Actions', 'Hauptquelle: {0}': 'Main source: {0}', 'wirksam': 'in effect', 'Status je Quelle': 'Status per source',
   'Status je Quelle – die {0} hat den besseren Status, er gilt für das Bauteil': 'Status per source – the {0} has the better status, it applies to the part',
@@ -341,4 +341,11 @@ I18N.build({
   'Nach der Installation erkennt das Programm KiCad von selbst.': 'After the installation, the program detects KiCad by itself.',
   'Downloadseite öffnen': 'Open download page', 'KiCad herunterladen …': 'Download KiCad …',
   'Downloadseite von KiCad geöffnet': 'KiCad download page opened',
+});
+
+// Ergänzungen 0.2.23: aktueller Wert im Lagerverlauf, Abbrechen bei neuer Preisstaffel gesperrt
+I18N.build({
+  'Aktueller Wert aus dem Bauteil (heute kein Preisbericht)': 'Current value from the part (no price report today)',
+  'Kein Preisbericht vorhanden, aktueller Wert aus dem Bauteil': 'No price report available, current value from the part',
+  'Bei einer neuen Preisstaffel müssen alle Bauteile aktualisiert werden, Abbrechen ist hier nicht möglich.': 'A new price break requires updating all parts, so it cannot be cancelled here.',
 });

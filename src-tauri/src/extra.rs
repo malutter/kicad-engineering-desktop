@@ -655,10 +655,14 @@ $a = @($r.assets | Where-Object { $_.name -like '*Setup*.exe' })[0]
     })
 }
 
-// Setup des Releases laden und als stilles Update starten (--update): es wartet, bis dieses Programm beendet
-// ist, ersetzt die Programmdateien im Installationsordner und startet das Programm wieder. Zu sehen ist dabei nur ein kleines
-// Fenster mit Ladebalken, ohne Bedienung.
-pub fn install_release(url: &str, name: &str, repo: &str, lang: &str) -> Result<(), String> {
+// Kennzeichen in der uninstall.exe (Kopie des Setups): sie kann ein Update selbst laden (ab 0.2.23, WEB_UPDATE in setup\src\main.rs)
+const WEB_UPDATE: &[u8] = b"KED-SETUP-WEB-UPDATE-1";
+
+// Update starten. Es gibt nur ein Fenster, das des Setups: die uninstall.exe im Programmordner ist eine Kopie des
+// Setups; eine Kopie davon im Temp-Ordner zeigt das Fenster, lädt das neue Setup, wartet, bis dieses Programm beendet
+// ist, lässt das neue Setup die Programmdateien ersetzen und startet das Programm wieder.
+// Fehlt sie oder ist sie zu alt, wird das Setup hier geladen und zeigt dann selbst dasselbe Fenster.
+pub fn install_release(url: &str, name: &str, version: &str, repo: &str, lang: &str) -> Result<(), String> {
     let (owner, rname) = parse_repo(repo)?;
     let prefix = format!("https://github.com/{}/{}/releases/download/", owner, rname).to_lowercase();
     if !url.to_lowercase().starts_with(&prefix)
@@ -671,6 +675,14 @@ pub fn install_release(url: &str, name: &str, repo: &str, lang: &str) -> Result<
     // echter Temp-Ordner des Benutzers (nicht der Programmordner, den das Setup ersetzt)
     let dir = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Temp");
     let _ = fs::create_dir_all(&dir);
+    let helper = env::install_dir().join("uninstall.exe");
+    if fs::read(&helper).map(|b| b.windows(WEB_UPDATE.len()).any(|w| w == WEB_UPDATE)).unwrap_or(false) {
+        let file = dir.join(format!("KED_Update_{}.exe", std::process::id()));
+        if fs::copy(&helper, &file).is_ok() {
+            let version: String = version.chars().filter(|c| c.is_ascii_alphanumeric() || ".-".contains(*c)).collect();
+            return start_update(&file, &dir, lang, &["--url", url, "--name", name, "--version", &version]);
+        }
+    }
     let file = dir.join(name);
     let script = r#"
 $ErrorActionPreference = 'Stop'
@@ -679,7 +691,12 @@ $ProgressPreference = 'SilentlyContinue'
 Invoke-WebRequest -Uri $env:KED_URL -OutFile $env:KED_FILE -UserAgent 'KiCadEngineeringDesktop' -UseBasicParsing -TimeoutSec 300
 "#;
     env::run_ps_capture(script, &[("KED_URL", url.to_string()), ("KED_FILE", file.to_string_lossy().to_string())])?;
-    let mut c = std::process::Command::new(&file);
+    start_update(&file, &dir, lang, &[])
+}
+
+// Setup (file) mit --update starten und warten, bis sein Fenster zu sehen ist
+fn start_update(file: &Path, dir: &Path, lang: &str, extra: &[&str]) -> Result<(), String> {
+    let mut c = std::process::Command::new(file);
     c.arg("--update")
         .arg("--dir")
         .arg(env::install_dir())
@@ -687,10 +704,15 @@ Invoke-WebRequest -Uri $env:KED_URL -OutFile $env:KED_FILE -UserAgent 'KiCadEngi
         .arg(std::process::id().to_string())
         .arg("--lang")
         .arg(if lang == "de" { "de" } else { "en" })
-        .current_dir(&dir);
+        .args(extra)
+        .current_dir(dir);
     let mut child = c.spawn().map_err(|e| e.to_string())?;
     wait_update_window(&mut child);
-    Ok(())
+    // gleich wieder beendet: dieses Programm bleibt offen
+    match child.try_wait() {
+        Ok(Some(st)) if !st.success() => Err(format!("Setup: {}", st)),
+        _ => Ok(()),
+    }
 }
 
 // Dieses Programm bleibt offen, bis das Update-Fenster des Setups zu sehen ist (höchstens 10 s): so entsteht keine

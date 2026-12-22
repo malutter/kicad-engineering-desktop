@@ -534,10 +534,10 @@ async fn latest_release(repo: Option<String>) -> Result<String, String> {
     extra::latest_release(repo.as_deref().unwrap_or(""))
 }
 
-// Setup des Releases in den Temp-Ordner des Benutzers laden und als stilles Update starten
+// Update starten: das Fenster des Setups lädt das Setup des Releases und installiert es
 #[tauri::command]
-async fn install_release(url: String, name: String, repo: Option<String>, lang: Option<String>) -> Result<(), String> {
-    extra::install_release(&url, &name, repo.as_deref().unwrap_or(""), lang.as_deref().unwrap_or("en"))
+async fn install_release(url: String, name: String, version: Option<String>, repo: Option<String>, lang: Option<String>) -> Result<(), String> {
+    extra::install_release(&url, &name, version.as_deref().unwrap_or(""), repo.as_deref().unwrap_or(""), lang.as_deref().unwrap_or("en"))
 }
 
 #[tauri::command]

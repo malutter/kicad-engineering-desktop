@@ -661,9 +661,14 @@ const Parts = {
       update();
     };
     cards.forEach(c => {
+      // Den Rahmen für die Tastaturbedienung (:focus-visible) nicht zusätzlich zur Markierung zeigen, wenn die Karte mit der
+      // Maus gewählt wurde: Chromium zeigt ihn sonst, sobald dabei Umschalt oder Strg gedrückt ist
+      c.addEventListener('blur', () => c.classList.remove('by-mouse'));
       // Umschalt+Klick wählt Karten, statt Text zu markieren
       c.addEventListener('mousedown', e => {
-        if (!e.shiftKey || e.button !== 0 || e.target.closest('.pd-cb')) return;
+        if (e.target.closest('.pd-cb')) return;
+        c.classList.add('by-mouse');
+        if (!e.shiftKey || e.button !== 0) return;
         e.preventDefault();
         window.getSelection().removeAllRanges();
         c.focus({ preventScroll: true });
@@ -694,7 +699,7 @@ const Parts = {
     update();
     Promise.all([Hist.load(), StockMeta.log.length ? null : StockMeta.load().catch(() => {})]).then(([m]) => {
       if (gen !== this.detGen) return;
-      points = m[partKey(p)] || [];
+      points = withCurrentStock(srcs, m[partKey(p)] || []);
       update();
     });
   },
@@ -726,15 +731,16 @@ const Parts = {
       return `<div class="pd-chart-h">${multi ? `<span class="sc-key ${s.cls}"></span>` : ''}<span>${esc(s.label)}</span><b>${last ? nf0.format(last.v) + ' Stück' : '–'}</b></div>`;
     }).join('');
     const ownOnly = !multi && series[0].id === 'own';
-    const reps = new Set(series.filter(s => s.id !== 'own').flatMap(s => s.pts.map(x => x.t)));
+    const reps = new Set(series.filter(s => s.id !== 'own').flatMap(s => s.pts.filter(x => !x.live).map(x => x.t)));
     const from = Math.min(...pts.map(x => x.t)), to = Math.max(...pts.map(x => x.t));
     const span = `${fmtDate(from).slice(0, 10)} bis ${fmtDate(to).slice(0, 10)}`;
     box.innerHTML = `${head}<div class="pd-chart" id="pdChT"></div><div class="muted small">${ownOnly
       ? `Buchungen und Preisberichte, ${span} · Punkt überfahren oder anklicken für Datum und Bestand`
+      : !reps.size ? 'Kein Preisbericht vorhanden, aktueller Wert aus dem Bauteil'
       : `${reps.size} Berichte, ${span} · Punkt überfahren oder anklicken für Datum, Bestand und Aufschlüsselung`}</div>`;
     const shown = series[0].id === 'all' ? srcs : srcs.filter(s => s.n === series[0].id);
     stockChart($('#pdChT', box), series, {
-      xTitle: st.shown.has('own') ? 'Datum' : null, prevText: ownOnly ? 'seit dem Stand davor' : null,
+      xTitle: st.shown.has('own') || points.some(x => x.live) ? 'Datum' : null, prevText: ownOnly ? 'seit dem Stand davor' : null,
       tip: ownOnly ? null : x => histBreakdownHtml(x, shown, st.off),
     });
   },

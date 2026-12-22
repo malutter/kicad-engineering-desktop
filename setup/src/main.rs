@@ -4,8 +4,10 @@
 //   ohne Argumente           Installation (Fenster)
 //   --uninstall              Deinstallation (Fenster); so ruft Windows die uninstall.exe im Programmordner auf
 //   --do-install / --do-uninstall / --do-update   ohne Fenster, für den Teil mit Administratorrechten (alle Benutzer)
-//   --update --dir <Ordner> [--pid <PID>] [--lang de|en]
-//                            Update aus dem laufenden Programm: kleines Fenster mit Animation, sonst ohne Bedienung.
+//   --update --dir <Ordner> [--pid <PID>] [--lang de|en] [--url <Adresse> --name <Datei> --version <Version>]
+//                            Update aus dem laufenden Programm: Fenster wie bei der Installation, ohne weitere Fragen.
+//                            Mit --url (Kopie der uninstall.exe) wird das neue Setup im selben Fenster erst geladen
+//                            und ersetzt dann ohne eigenes Fenster (--do-update) die Programmdateien.
 //                            Wartet, bis das Programm beendet ist, aktualisiert im selben Ordner (Einstellungen,
 //                            Lager, Bibliothek bleiben) und startet das Programm wieder
 // Sprache beim Start: Anzeigesprache von Windows (Deutsch, sonst Englisch), im Fenster umschaltbar
@@ -21,10 +23,11 @@ mod kicad;
 
 use serde::Serialize;
 use std::fs;
+use std::io::BufRead;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 // Sprache der Meldungen: Deutsch oder Englisch, beim Start wie Windows, umschaltbar im Setup-Fenster
 static GERMAN: AtomicBool = AtomicBool::new(false);
@@ -38,6 +41,14 @@ static SHOWN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new
 // So lange ist der Ladebalken mindestens zu sehen, auch wenn die Arbeit früher fertig ist
 // (bei Installation und Deinstallation im Fenster: MIN_WORK_MS in ui\index.html)
 const MIN_WORK: std::time::Duration = std::time::Duration::from_millis(2000);
+
+// Kennzeichen: dieses Setup kann ein Update selbst laden (--url); das Programm sucht es in der uninstall.exe
+// (install_release in src-tauri\src\extra.rs)
+static WEB_UPDATE: [u8; 22] = *b"KED-SETUP-WEB-UPDATE-1";
+// Stand des Downloads für das Fenster (Bytes); LOADING: es wird noch geladen
+static LOADING: AtomicBool = AtomicBool::new(false);
+static LOAD_DONE: AtomicU64 = AtomicU64::new(0);
+static LOAD_TOTAL: AtomicU64 = AtomicU64::new(0);
 
 // setzt BUSY und nimmt es am Ende des Befehls in jedem Fall zurück
 struct Busy;
@@ -405,11 +416,101 @@ fn wait_min_work() {
     }
 }
 
+fn arg_value(args: &[String], k: &str) -> Option<String> {
+    args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned()
+}
+
+// Neues Setup von GitHub in den Temp-Ordner laden (gleiche Systemeinstellungen für Proxy und TLS wie das Programm).
+// PowerShell meldet den Fortschritt zeilenweise als „<geladen> <gesamt>“.
+fn download(url: &str, name: &str) -> Result<PathBuf, String> {
+    let u = url.to_lowercase();
+    if !u.starts_with("https://github.com/")
+        || !u.contains("/releases/download/")
+        || name.contains(['\\', '/', ':'])
+        || !name.to_lowercase().ends_with(".exe")
+    {
+        return Err(tr("Unerwartete Download-Adresse.", "Unexpected download address."));
+    }
+    let file = std::env::temp_dir().join(name);
+    let script = r#"
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $q = [Net.HttpWebRequest]::Create($env:KED_URL)
+    $q.UserAgent = 'KiCadEngineeringDesktop'; $q.Timeout = 30000; $q.ReadWriteTimeout = 60000
+    $r = $q.GetResponse()
+    $total = $r.ContentLength; $done = [int64]0; $last = [DateTime]::MinValue
+    $in = $r.GetResponseStream()
+    $out = [IO.File]::Create($env:KED_FILE)
+    try {
+        $buf = New-Object byte[] 65536
+        while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+            $out.Write($buf, 0, $n); $done += $n
+            if (([DateTime]::UtcNow - $last).TotalMilliseconds -ge 100) { $last = [DateTime]::UtcNow; [Console]::Out.WriteLine("$done $total") }
+        }
+    } finally { $out.Dispose(); $r.Dispose() }
+    [Console]::Out.WriteLine("$done $total")
+    if ($total -gt 0 -and $done -ne $total) { throw 'Download unvollstaendig / incomplete download' }
+} catch { [Console]::Error.Write($_.Exception.Message); exit 1 }
+"#;
+    let mut c = hidden("powershell.exe")
+        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
+        .env("KED_URL", url)
+        .env("KED_FILE", &file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("PowerShell: {}", e))?;
+    if let Some(o) = c.stdout.take() {
+        for l in std::io::BufReader::new(o).lines().map_while(Result::ok) {
+            let mut it = l.split_whitespace().map(|x| x.parse::<i64>().unwrap_or(0).max(0) as u64);
+            if let (Some(d), Some(t)) = (it.next(), it.next()) {
+                LOAD_TOTAL.store(t, Ordering::Relaxed);
+                LOAD_DONE.store(d, Ordering::Relaxed);
+            }
+        }
+    }
+    let o = c.wait_with_output().map_err(|e| e.to_string())?;
+    if !o.status.success() {
+        let _ = fs::remove_file(&file);
+        return Err(format!("{} {}", tr("Das Update konnte nicht geladen werden.", "The update could not be downloaded."), String::from_utf8_lossy(&o.stderr).trim()));
+    }
+    Ok(file)
+}
+
+// Geladenes Setup die Programmdateien ersetzen lassen (--do-update, ohne Fenster)
+fn run_new_setup(exe: &Path, dir: &Path, all: bool) -> Result<(), String> {
+    let args: Vec<String> = vec!["--do-update".into(), s(dir), if all { "1".into() } else { "0".into() }];
+    if all && !is_admin() {
+        return run_elevated(exe, &args);
+    }
+    let result = std::env::temp_dir().join(format!("KED_Setup_{}.txt", std::process::id()));
+    let _ = fs::remove_file(&result);
+    let st = hidden(&s(exe))
+        .args(&args)
+        .args(["--lang", if GERMAN.load(Ordering::Relaxed) { "de" } else { "en" }, "--result"])
+        .arg(&result)
+        .status()
+        .map_err(|e| e.to_string())?;
+    let msg = fs::read_to_string(&result).unwrap_or_default();
+    let _ = fs::remove_file(&result);
+    if st.success() {
+        Ok(())
+    } else if msg.trim().is_empty() {
+        Err(tr("Das Setup der neuen Version wurde mit einem Fehler beendet.", "The setup of the new version ended with an error."))
+    } else {
+        Err(msg)
+    }
+}
+
 // Update aus dem laufenden Programm (Argument --update): wartet, bis das Programm beendet ist, aktualisiert es im
 // selben Ordner und startet es wieder. Nur bei einem Fehler erscheint eine Meldung. Das Fenster mit der Animation
 // zeigt update_window; diese Funktion läuft dabei im Hintergrund.
 fn silent_update(args: &[String], window: bool) -> i32 {
-    let arg = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
+    let arg = |k: &str| arg_value(args, k);
     let _ = std::env::set_current_dir(std::env::temp_dir());
     let me = std::env::current_exe().unwrap_or_default();
     // Zielordner: vom Programm übergeben, sonst die vorhandene Installation
@@ -421,6 +522,16 @@ fn silent_update(args: &[String], window: bool) -> i32 {
         message_box(&tr("Das Update konnte nicht installiert werden: Es wurde keine Installation von KiCad Engineering Desktop gefunden.", "The update could not be installed: no installation of KiCad Engineering Desktop was found."), true);
         return 1;
     };
+    // neues Setup laden, während sich das Programm schließt; bei einem Fehler startet unten die bisherige Version wieder
+    let mut loaded: Option<PathBuf> = None;
+    let mut failed: Option<String> = None;
+    if let Some(url) = arg("--url") {
+        match download(&url, &arg("--name").unwrap_or_default()) {
+            Ok(f) => loaded = Some(f),
+            Err(e) => failed = Some(e),
+        }
+    }
+    LOADING.store(false, Ordering::SeqCst);
     // warten, bis das Programm beendet ist (es schließt sich nach dem Start des Updates selbst), notfalls beenden
     for _ in 0..60 {
         if !app_running() {
@@ -434,10 +545,14 @@ fn silent_update(args: &[String], window: bool) -> i32 {
     }
     let all = is_all_users_dir(&dir);
     // ohne passendes KiCad kein Update: die bisherige Version bleibt
-    let r = if let Some(p) = kicad_problem() {
+    let r = if let Some(e) = failed {
+        Err(e)
+    } else if let Some(p) = kicad_problem() {
         Err(p)
+    } else if let Some(f) = &loaded {
+        run_new_setup(f, &dir, all)
     } else if all && !is_admin() {
-        run_elevated(&["--do-update".into(), s(&dir), "1".into()])
+        run_elevated(&me, &["--do-update".into(), s(&dir), "1".into()])
     } else {
         do_update(&dir, all)
     };
@@ -459,10 +574,12 @@ fn silent_update(args: &[String], window: bool) -> i32 {
     if exe.is_file() {
         let _ = Command::new("explorer.exe").arg(&exe).spawn();
     }
-    // heruntergeladenes Setup aus dem Temp-Ordner entfernen
+    // Setup und geladenes neues Setup aus dem Temp-Ordner entfernen
+    let mut old: Vec<PathBuf> = loaded.into_iter().collect();
     if me.parent().map(|p| same_path(p, &std::env::temp_dir()) || s(p).to_lowercase().ends_with("\\temp")).unwrap_or(false) {
-        delete_later(&[me]);
+        old.push(me);
     }
+    delete_later(&old);
     code
 }
 
@@ -496,9 +613,8 @@ fn do_uninstall(dir: &Path, all: bool) -> Result<(), String> {
     Err(format!("{} {}: {}", tr("Ordner kann nicht vollständig gelöscht werden:", "Cannot delete the folder completely:"), dir.display(), last))
 }
 
-// Teil mit Administratorrechten: dieselbe .exe erhöht starten (Benutzerkontensteuerung) und auf das Ende warten
-fn run_elevated(args: &[String]) -> Result<(), String> {
-    let me = s(&std::env::current_exe().map_err(|e| e.to_string())?);
+// Teil mit Administratorrechten: exe (dieses oder das geladene Setup) erhöht starten (Benutzerkontensteuerung) und auf das Ende warten
+fn run_elevated(exe: &Path, args: &[String]) -> Result<(), String> {
     let result = std::env::temp_dir().join(format!("KED_Setup_{}.txt", std::process::id()));
     let _ = fs::remove_file(&result);
     let mut all_args: Vec<String> = args.to_vec();
@@ -509,7 +625,7 @@ fn run_elevated(args: &[String]) -> Result<(), String> {
     let arglist = all_args.iter().map(|a| format!("\"{}\"", a)).collect::<Vec<_>>().join(" ");
     let script = format!(
         "try {{ $p = Start-Process -FilePath {} -ArgumentList {} -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode }} catch {{ exit 1223 }}",
-        ps_quote(&me),
+        ps_quote(&s(exe)),
         ps_quote(&arglist)
     );
     let st = hidden("powershell.exe")
@@ -523,6 +639,10 @@ fn run_elevated(args: &[String]) -> Result<(), String> {
         Some(1223) => Err(tr("Die Administratorrechte wurden nicht erteilt. Für die Installation für alle Benutzer sind sie nötig.", "Administrator rights were not granted. They are required to install for all users.")),
         _ => Err(if msg.trim().is_empty() { tr("Der Schritt mit Administratorrechten ist fehlgeschlagen.", "The step with administrator rights failed.") } else { msg }),
     }
+}
+
+fn me() -> Result<PathBuf, String> {
+    std::env::current_exe().map_err(|e| e.to_string())
 }
 
 // Ordner nach dem Ende dieses Prozesses löschen (WebView-Daten, temporäre uninstall.exe)
@@ -561,7 +681,21 @@ struct Info {
 struct Mode {
     uninstall: bool,
     update: bool,
+    version: String, // Version, die installiert wird
     dir: PathBuf,
+}
+
+// Update-Fenster: Stand des Downloads (loading = false: es wird installiert)
+#[derive(Serialize)]
+struct Load {
+    loading: bool,
+    done: u64,
+    total: u64,
+}
+
+#[tauri::command]
+fn load_state() -> Load {
+    Load { loading: LOADING.load(Ordering::SeqCst), done: LOAD_DONE.load(Ordering::Relaxed), total: LOAD_TOTAL.load(Ordering::Relaxed) }
 }
 
 // Update-Fenster: der Ladebalken ist gezeichnet, ab jetzt zählt MIN_WORK
@@ -576,7 +710,7 @@ fn info(mode: tauri::State<Mode>) -> Info {
     Info {
         mode: if mode.update { "update".into() } else if mode.uninstall { "uninstall".into() } else { "install".into() },
         lang: if GERMAN.load(Ordering::Relaxed) { "de".into() } else { "en".into() },
-        version: VERSION.into(),
+        version: mode.version.clone(),
         default_user: s(&default_user_dir()),
         default_all: s(&default_all_dir()),
         existing: if mode.uninstall || mode.update { None } else { existing() },
@@ -658,7 +792,7 @@ async fn install(dir: String, all: bool, desktop: bool, startmenu: bool, launch:
     }
     if all && !is_admin() {
         let b = |x: bool| if x { "1".to_string() } else { "0".to_string() };
-        run_elevated(&["--do-install".into(), s(&dir), "1".into(), b(desktop), b(startmenu)])?;
+        run_elevated(&me()?, &["--do-install".into(), s(&dir), "1".into(), b(desktop), b(startmenu)])?;
         refresh_icons(); // Symbol-Cache auch für diesen (nicht erhöhten) Benutzer
     } else {
         do_install(&dir, all, desktop, startmenu)?;
@@ -681,7 +815,7 @@ async fn uninstall(mode: tauri::State<'_, Mode>, dir: Option<String>, remove_dat
     let dir = dir.map(PathBuf::from).unwrap_or_else(|| mode.dir.clone());
     let all = is_all_users_dir(&dir);
     if all && !is_admin() {
-        run_elevated(&["--do-uninstall".into(), s(&dir), "1".into()])?;
+        run_elevated(&me()?, &["--do-uninstall".into(), s(&dir), "1".into()])?;
     } else {
         do_uninstall(&dir, all)?;
     }
@@ -796,19 +930,21 @@ mod single {
     }
 }
 
-// Fenster mit Animation, während das Update im Hintergrund läuft. Lässt sich das Fenster nicht öffnen, läuft das
+// Fenster wie bei der Installation, während das Update im Hintergrund geladen und installiert wird. Lässt sich das Fenster nicht öffnen, läuft das
 // Update trotzdem (dann ohne Anzeige).
 fn update_window(args: Vec<String>) -> i32 {
     if let Some(i) = args.iter().position(|a| a == "--lang") {
         GERMAN.store(args.get(i + 1).map(|l| l == "de").unwrap_or(false), Ordering::Relaxed);
     }
     BUSY.store(true, Ordering::SeqCst);
+    LOADING.store(arg_value(&args, "--url").is_some(), Ordering::SeqCst);
+    let version = arg_value(&args, "--version").filter(|v| !v.is_empty()).unwrap_or_else(|| VERSION.into());
     let _ = std::env::set_current_dir(std::env::temp_dir());
     let webview = std::env::temp_dir().join(format!("KED_Setup_webview_{}", std::process::id()));
     let data = webview.clone();
     let worker = args.clone();
     let app = tauri::Builder::default()
-        .manage(Mode { uninstall: false, update: true, dir: PathBuf::new() })
+        .manage(Mode { uninstall: false, update: true, version, dir: PathBuf::new() })
         .setup(move |app| {
             // das Update zuerst starten: es darf nicht vom Fenster abhängen
             let handle = app.handle().clone();
@@ -826,8 +962,7 @@ fn update_window(args: Vec<String>) -> i32 {
             });
             if let Some(mut cfg) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() {
                 cfg.title = "KiCad Engineering Desktop – Update".into();
-                cfg.width = 520.0;
-                cfg.height = 320.0;
+                cfg.height = 411.0; // Breite wie bei der Installation, die Höhe passt die Seite an
                 // immer im Vordergrund: das Programm schließt sich gerade, Windows holt dann ein anderes Fenster nach
                 // vorn und würde dieses sonst dahinter öffnen
                 cfg.always_on_top = true;
@@ -844,7 +979,7 @@ fn update_window(args: Vec<String>) -> i32 {
             Ok(())
         })
         .on_window_event(keep_open)
-        .invoke_handler(tauri::generate_handler![info, work_shown, fit_height, set_lang])
+        .invoke_handler(tauri::generate_handler![info, load_state, work_shown, fit_height, set_lang])
         .build(tauri::generate_context!());
     match app {
         Ok(app) => {
@@ -903,6 +1038,8 @@ fn main() {
     if let Some(code) = headless(&args) {
         std::process::exit(code);
     }
+    // Kennzeichen in der .exe behalten (black_box: sonst entfernt es der Compiler als unbenutzt)
+    std::hint::black_box(&WEB_UPDATE);
     if args.iter().any(|a| a == "--update") {
         std::process::exit(update_window(args));
     }
@@ -943,7 +1080,7 @@ fn main() {
     let webview = std::env::temp_dir().join(format!("KED_Setup_webview_{}", std::process::id()));
     cleanup.insert(0, webview.clone());
     tauri::Builder::default()
-        .manage(Mode { uninstall: un_mode, update: false, dir })
+        .manage(Mode { uninstall: un_mode, update: false, version: VERSION.into(), dir })
         .setup(move |app| {
             if let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() {
                 let mut cfg = cfg;

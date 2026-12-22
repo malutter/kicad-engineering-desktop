@@ -91,6 +91,8 @@
   .bar { position: relative; height: 6px; margin: 20px auto 0; max-width: 420px; border-radius: 3px; overflow: hidden; background: var(--accent-soft); }
   .bar i { position: absolute; inset: 0 auto 0 0; width: 35%; border-radius: 3px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); animation: wBar 1.5s ease-in-out infinite; }
   @keyframes wBar { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+  /* Download: Balken zeigt den Fortschritt */
+  .bar.load i { width: 0; animation: none; transition: width .2s linear; }
   /* reduzierte Animationen in Windows: nur der Balken läuft weiter, er zeigt, dass gearbeitet wird */
   @media (prefers-reduced-motion: reduce) { .w-pulse, .w-chip, .w-arrow { animation: none; } }
   .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
@@ -182,7 +184,8 @@
     </svg>
     <h2 id="busyTitle"></h2>
     <p id="busyText"></p>
-    <div class="bar" role="progressbar"><i></i></div>
+    <div class="bar" id="busyBar" role="progressbar"><i></i></div>
+    <div class="hint" id="busyInfo">&nbsp;</div>
   </div>
 </main>
 
@@ -229,7 +232,9 @@ const T = {
     title_existing: 'KiCad Engineering Desktop is already installed',
     title_uninstall: 'Remove KiCad Engineering Desktop',
     title_update: 'KiCad Engineering Desktop is being updated',
-    busy_install: 'Installing …', busy_update: 'Installing update …', busy_remove: 'Removing …',
+    busy_install: 'Installing …', busy_update: 'Installing update …', busy_remove: 'Removing …', busy_download: 'Downloading update …',
+    busy_download_s: 'The update is then installed and the program starts again by itself.',
+    mb: '{a} of {b} MB',
     busy_install_s: 'Program files, shortcuts and the entry under “Apps” are being set up. This takes a few seconds.',
     busy_update_s: 'The program files are being replaced. Settings, stock and library are kept.',
     busy_selfupdate_s: 'The program files are being replaced. The program then starts again by itself.',
@@ -278,7 +283,9 @@ const T = {
     title_existing: 'KiCad Engineering Desktop ist bereits installiert',
     title_uninstall: 'KiCad Engineering Desktop entfernen',
     title_update: 'KiCad Engineering Desktop wird aktualisiert',
-    busy_install: 'Wird installiert …', busy_update: 'Update wird installiert …', busy_remove: 'Wird entfernt …',
+    busy_install: 'Wird installiert …', busy_update: 'Update wird installiert …', busy_remove: 'Wird entfernt …', busy_download: 'Update wird geladen …',
+    busy_download_s: 'Danach wird das Update installiert und das Programm startet von selbst wieder.',
+    mb: '{a} von {b} MB',
     busy_install_s: 'Programmdateien, Verknüpfungen und der Eintrag unter „Apps“ werden angelegt. Das dauert ein paar Sekunden.',
     busy_update_s: 'Die Programmdateien werden ersetzt. Einstellungen, Lager und Bibliothek bleiben erhalten.',
     busy_selfupdate_s: 'Die Programmdateien werden ersetzt. Danach startet das Programm von selbst wieder.',
@@ -377,6 +384,13 @@ function render() {
   }
   if (work) {
     $('busyTitle').textContent = t('busy_' + (work.kind === 'selfupdate' ? 'update' : work.kind));
+    // Download: Balken und Zeile darunter zeigen den Fortschritt, sonst läuft der Balken durch
+    const load = work.kind === 'download';
+    $('busyBar').classList.toggle('load', load);
+    $('busyBar').firstElementChild.style.width = load ? (work.total ? Math.min(100, work.done / work.total * 100) : 0) + '%' : '';
+    const mb = n => (n / 1e6).toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    $('busyInfo').classList.toggle('hidden', info.mode !== 'update');
+    $('busyInfo').textContent = load && work.total ? t('mb', { a: mb(work.done), b: mb(work.total) }) : '\u00A0';
     $('busyText').textContent = t(`busy_${work.kind}_s`) + (work.admin ? t('busy_admin') : '');
   }
 }
@@ -437,11 +451,18 @@ let started = false;
 async function start() {
   info = await invoke('info');
   if (!started) { started = true; lang = info.lang === 'de' ? 'de' : 'en'; }
-  if (info.mode === 'update') {        // Update aus dem Programm: nur die Arbeitsanzeige, ohne Bedienung
-    document.querySelector('footer').classList.add('hidden');
-    document.querySelector('.lang').classList.add('hidden');
-    $('title').style.paddingRight = 0;
-    startWork('selfupdate', false);
+  if (info.mode === 'update') {        // Update aus dem Programm: gleiche Arbeitsanzeige wie bei der Installation, läuft von selbst
+    const first = await invoke('load_state');
+    startWork(first.loading ? 'download' : 'selfupdate', false);
+    if (first.loading) {
+      const timer = setInterval(async () => {
+        const l = await invoke('load_state').catch(() => null);
+        if (!l || !work) return;
+        if (!l.loading) { clearInterval(timer); work.kind = 'selfupdate'; }
+        work.done = l.done; work.total = l.total;
+        render();
+      }, 150);
+    }
     // erst nach dem ersten gezeichneten Bild melden; Ersatz, falls Windows das Zeichnen zurückhält
     const shown = () => invoke('work_shown').catch(() => {});
     requestAnimationFrame(() => requestAnimationFrame(shown));

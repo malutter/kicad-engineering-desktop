@@ -1561,8 +1561,8 @@ const LibDesk = {
       $('#statusDot').classList.add('busy');
       this.status.results[partKey(p)] = await this.queryOne(p);
       if (App.page === 'libstatus') this.renderStatus();
-      // Mouser erlaubt höchstens 30 Abfragen pro Minute
-      if (i < list.length && prop(p, 'MPN')) await new Promise(r => setTimeout(r, 2100));
+      // das Limit von Mouser (30 Abfragen pro Minute) hält das Backend ein (mouser_slot in libedit.rs)
+      if (i < list.length) await new Promise(r => setTimeout(r, 250));
     }
     this.status.running = false;
     $('#statusDot').classList.remove('busy');

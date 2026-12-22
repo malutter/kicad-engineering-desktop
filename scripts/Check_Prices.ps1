@@ -294,6 +294,29 @@ try {
         if ($r.SearchResults -and $r.SearchResults.Parts) { return @($r.SearchResults.Parts) }
         return @()
     }
+    # Mouser erlaubt hoechstens 30 Abfragen pro Minute (und 1000 pro Tag), Quelle: https://www.mouser.com/en/api-search/
+    # Statt nach jeder Abfrage zu warten, gehen die Abfragen direkt nacheinander los; gewartet wird erst, wenn in den
+    # letzten 61 s schon 28 liefen. Die Zeitpunkte (Unix-ms, eine Zeile je Abfrage) stehen in mouser_calls.txt, damit auch
+    # mehrere Laeufe und die Einzelabfragen des Programms (src-tauri/src/libedit.rs, mouser_slot) gemeinsam zaehlen.
+    function Wait-MouserSlot {
+        $f = Join-Path $env:APPDATA "KiCadEngineeringDesktop\mouser_calls.txt"
+        $told = $false
+        while ($true) {
+            $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            $calls = @()
+            try {
+                if (Test-Path -LiteralPath $f) {
+                    $calls = @([IO.File]::ReadAllLines($f) | Where-Object { $_ -match '^\d{1,15}$' } | ForEach-Object { [int64]$_ } |
+                        Where-Object { $_ -gt $now - 61000 -and $_ -le $now } | Sort-Object)
+                }
+            } catch {}
+            if ($calls.Count -lt 28) { break }
+            $wait = [int]([math]::Max(50, $calls[$calls.Count - 28] + 61000 - $now))
+            if (-not $told) { Write-Host ("   Mouser erlaubt 30 Abfragen pro Minute: {0} s Pause ..." -f [math]::Ceiling($wait / 1000)) -ForegroundColor DarkGray; $told = $true }
+            Start-Sleep -Milliseconds $wait
+        }
+        try { [IO.File]::WriteAllLines($f, [string[]]@(@($calls) + $now)) } catch { Start-Sleep -Milliseconds 2100 }
+    }
     $mouserHits = @{}     # normierte MPN -> Liste der Mouser-Treffer
     $mouserCalls = 0
     if ($useMouser) {
@@ -304,6 +327,7 @@ try {
         for ($i = 0; $i -lt $mpns.Count; $i += 10) { $batches.Add(@($mpns[$i..([math]::Min($i + 9, $mpns.Count - 1))])) }
         $bn = 0
         $mAbort = $false
+        $mRetry = 0
         foreach ($b in $batches) {
             if ($mAbort) { break }
             $bn++
@@ -311,7 +335,7 @@ try {
             $queue.Add($b)
             while ($queue.Count) {
                 $q = $queue[0]; $queue.RemoveAt(0)
-                if ($mouserCalls -gt 0) { Start-Sleep -Milliseconds 2100 }    # hoechstens 30 Abfragen pro Minute
+                Wait-MouserSlot
                 $mouserCalls++
                 try {
                     $res = Invoke-Mouser $q
@@ -324,6 +348,18 @@ try {
                     if ($q.Count -gt 1 -and $res.Count -eq 0) { foreach ($x in $q) { $queue.Add(@($x)) } }
                 } catch {
                     $em = ([string]$_.Exception.Message).Replace($MouserKey, "***")
+                    if ($em -match 'per day|daily') {
+                        Write-Host ("Mouser: Tageslimit erreicht ({0}). Mouser wird fuer diesen Lauf ausgelassen." -f $em) -ForegroundColor Red
+                        $mAbort = $true; $queue.Clear(); break
+                    }
+                    if ($em -match '429|too ?many|per minute' -and $mRetry -lt 3) {
+                        # Limit pro Minute erreicht (z. B. derselbe Key auf einem zweiten PC): eine Minute warten, dann dieselbe Abfrage noch einmal
+                        $mRetry++
+                        Write-Host "   Mouser: Limit pro Minute erreicht, 60 s Pause ..." -ForegroundColor Yellow
+                        Start-Sleep -Seconds 60
+                        $queue.Insert(0, $q)
+                        continue
+                    }
                     if ($em -match 'Invalid|Unauthori|401|403|key|Schl') {
                         # Key falsch oder gesperrt: Mouser auslassen, LCSC normal weiter
                         Write-Host ("Mouser hat die Abfrage abgelehnt: {0}" -f $em) -ForegroundColor Red

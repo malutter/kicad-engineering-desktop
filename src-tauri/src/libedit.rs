@@ -264,6 +264,34 @@ pub fn create_library(lib: &Path, name: &str) -> Result<String, String> {
     Ok(file.to_string_lossy().to_string())
 }
 
+// Mouser erlaubt höchstens 30 Abfragen pro Minute: warten, bis in den letzten 61 s weniger als 28 liefen, und diese
+// Abfrage eintragen. Die Datei teilen sich die Einzelabfragen mit Check_Prices.ps1 (Wait-MouserSlot).
+fn mouser_slot() {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let f = env::app_data_dir().join("mouser_calls.txt");
+    loop {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+        let mut calls: Vec<i64> = fs::read_to_string(&f)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.trim().parse().ok())
+            .filter(|t| *t > now - 61_000 && *t <= now)
+            .collect();
+        calls.sort_unstable();
+        if calls.len() < 28 {
+            calls.push(now);
+            let text: String = calls.iter().map(|t| format!("{}\r\n", t)).collect();
+            if fs::write(&f, text).is_err() {
+                std::thread::sleep(std::time::Duration::from_millis(2100));
+            }
+            return;
+        }
+        let wait = (calls[calls.len() - 28] + 61_000 - now).max(50) as u64;
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+    }
+}
+
 // Bauteilstatus einzeln abfragen: LCSC über die LCSC-Nummer, Mouser über die Herstellernummer (mit API-Key).
 // Rückgabe JSON: { lcsc: {status, raw, stock, model, error}, mouser: {...} }
 pub fn query_part_status(lcsc: &str, mpn: &str, manufacturer: &str) -> Result<String, String> {
@@ -334,6 +362,9 @@ if ($env:KED_MPN -and $env:KED_KEY) {
     if lc.is_empty() && mpn.trim().is_empty() {
         return Err("Für die Abfrage braucht das Bauteil eine LCSC-Nummer oder eine Herstellernummer (MPN).".into());
     }
+    if !mpn.trim().is_empty() && !key.is_empty() {
+        mouser_slot();
+    }
     env::run_ps_capture(
         script,
         &[("KED_LCSC", lc), ("KED_MPN", mpn.trim().to_string()), ("KED_MAN", manufacturer.trim().to_string()), ("KED_KEY", key)],
@@ -386,5 +417,6 @@ try {
     [Console]::Out.Write(($out | ConvertTo-Json -Compress))
 } catch { [Console]::Error.Write(([string]$_.Exception.Message).Replace($env:KED_KEY, '***')); exit 1 }
 "#;
+    mouser_slot();
     env::run_ps_capture(script, &[("KED_NR", nr.to_string()), ("KED_KEY", key)])
 }
