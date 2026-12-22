@@ -12,14 +12,13 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.2.20
+## What's new in 0.2.21
 
-- **Setup in your language:** the setup starts in German on a German Windows, otherwise in English. After a new
-  installation the program uses the same language.
-- **Visible progress:** installing, updating and removing show an animation while the setup is working.
-- **Empty library:** price, stock and status queries show a window saying that there are no parts. Empty price
-  reports are no longer created.
-- **Without KiCad:** buttons that need KiCad are greyed out, and *Set up KiCad* offers to open the KiCad download page.
+- **KiCad is required:** the setup checks for KiCad 9.0 or newer before installing. If it is missing or too old, the
+  installation does not start and the setup offers to open the KiCad download page.
+- **Check at every start:** without a suitable KiCad the program explains the reason and does not start.
+- **KiCad in any folder:** installations outside the default folders are found as well.
+- **Visible progress bar:** installing and updating show the progress bar for at least 2 seconds.
 
 ## Getting started
 
@@ -33,10 +32,10 @@ Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed ver
    `KICAD_LIBRARY` in KiCad.
 4. Run **Tools → Check prices & stock** to fill in prices and stock of all parts.
 
-Requirements: Windows 10/11 and an installed [KiCad](https://www.kicad.org/download/windows/). Without KiCad the parts
-library works as usual, but everything that needs KiCad is greyed out: opening projects, schematics and layouts, the
-board picture and the tools for BOM, Gerber, pick & place, manufacturing package and project check. *Set up KiCad* then
-offers to open the download page. Once KiCad is installed, the buttons become available by themselves.
+Requirements: Windows 10/11 and [KiCad](https://www.kicad.org/download/windows/) **9.0 or newer**, in any folder. The
+setup checks this before installing and the program checks it at every start. If KiCad is missing or too old, neither
+the installation nor the program starts; a window explains why and offers to open the download page. The setup continues
+by itself once KiCad is installed. An update is not installed either; the previous version stays.
 
 ## Typical workflow
 

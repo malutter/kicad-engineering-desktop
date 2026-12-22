@@ -6,6 +6,7 @@
 mod env;
 mod extra;
 mod files;
+mod kicad;
 mod libedit;
 mod library;
 mod runner;
@@ -999,9 +1000,44 @@ fn restart_app(app: AppHandle, state: State<AppState>) -> Result<(), String> {
     Ok(())
 }
 
+// Start nur mit passendem KiCad: fehlt es oder ist es zu alt, erklärt ein Fenster den Grund und schlägt die
+// Downloadseite von KiCad vor. Das Programm startet dann nicht.
+fn kicad_present() -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn MessageBoxW(h: *mut std::ffi::c_void, text: *const u16, caption: *const u16, kind: u32) -> i32;
+    }
+    let c = kicad::check();
+    if c.ok {
+        return true;
+    }
+    let german = env::get_setting("Language").filter(|l| !l.is_empty()).map(|l| l == "de").unwrap_or_else(|| env::system_language() == "de");
+    let reason = match (&c.found, german) {
+        (None, true) => "KiCad ist auf diesem PC nicht installiert.".to_string(),
+        (None, false) => "KiCad is not installed on this PC.".to_string(),
+        (Some(v), true) => format!("Das installierte KiCad {} ist zu alt.", v),
+        (Some(v), false) => format!("The installed KiCad {} is too old.", v),
+    };
+    let text = if german {
+        format!("{}\n\nKiCad Engineering Desktop braucht KiCad {} oder neuer und kann ohne nicht starten.\n\nSoll die Downloadseite von KiCad geöffnet werden?", reason, c.min)
+    } else {
+        format!("{}\n\nKiCad Engineering Desktop needs KiCad {} or newer and cannot start without it.\n\nOpen the KiCad download page?", reason, c.min)
+    };
+    let w = |x: &str| x.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (t, cap) = (w(&text), w("KiCad Engineering Desktop"));
+    // MB_YESNO, MB_ICONWARNING, MB_SETFOREGROUND; Antwort 6 = Ja
+    if unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), cap.as_ptr(), 0x4 | 0x30 | 0x0001_0000) } == 6 {
+        let _ = files::open_path(kicad::DOWNLOAD_URL);
+    }
+    false
+}
+
 fn main() {
     let restart = std::env::args().any(|a| a == "--restart");
     if !single::acquire(restart) {
+        return;
+    }
+    if !kicad_present() {
         return;
     }
     use_program_temp();

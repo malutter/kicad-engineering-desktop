@@ -66,6 +66,11 @@
   .done { text-align: center; padding: 20px 0 10px; }
   .done .ic { font-size: 44px; color: var(--ok); }
   .done h2 { margin: 6px 0; font-weight: 600; }
+  .need { display: flex; gap: 16px; align-items: flex-start; padding: 16px 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+  .need .ic { flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--danger); color: #fff; font-size: 20px; font-weight: 700; line-height: 34px; text-align: center; }
+  .need h2 { margin: 4px 0 6px; font-size: 16px; font-weight: 600; }
+  .need p { margin: 0; color: var(--muted); }
+  .need + .hint { margin-top: 14px; }
   code { background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; user-select: text; }
   .hidden { display: none !important; }
   /* Arbeitsanzeige: Chip mit Leiterbahnen, über die Impulse in den Chip laufen, darunter ein laufender Balken */
@@ -128,6 +133,18 @@
     <label><input type="checkbox" id="launch" checked> <span data-t="launch"></span></label>
   </div>
   <div class="msg" id="msgI"></div>
+</main>
+
+<!-- KiCad fehlt oder ist zu alt: keine Installation -->
+<main id="pKicad" class="hidden">
+  <div class="need">
+    <div class="ic">!</div>
+    <div>
+      <h2 id="kiHead"></h2>
+      <p id="kiText"></p>
+    </div>
+  </div>
+  <div class="hint" data-t="ki_auto"></div>
 </main>
 
 <!-- bereits installiert -->
@@ -248,6 +265,12 @@ const T = {
     done_removed_data: 'Your settings and the stock were deleted as well.',
     done_kept: 'Your settings and the stock are kept in {d}.',
     msg_removed: 'The existing installation was removed. You can install again now.',
+    title_kicad: 'KiCad is required',
+    ki_none: 'KiCad is not installed on this PC',
+    ki_old: 'The installed KiCad {v} is too old',
+    ki_text: 'KiCad Engineering Desktop needs KiCad {min} or newer. The installation can only start once a suitable version is installed.',
+    ki_auto: 'After installing KiCad, the setup continues here by itself.',
+    ki_download: 'Open KiCad download page',
     err_nodir: 'Please enter an installation folder.',
   },
   de: {
@@ -291,6 +314,12 @@ const T = {
     done_removed_data: 'Auch deine Einstellungen und das Lager wurden gelöscht.',
     done_kept: 'Deine Einstellungen und das Lager bleiben in {d} erhalten.',
     msg_removed: 'Die vorhandene Installation wurde entfernt. Du kannst jetzt neu installieren.',
+    title_kicad: 'KiCad wird benötigt',
+    ki_none: 'KiCad ist auf diesem PC nicht installiert',
+    ki_old: 'Das installierte KiCad {v} ist zu alt',
+    ki_text: 'KiCad Engineering Desktop braucht KiCad {min} oder neuer. Die Installation kann erst starten, wenn eine passende Version installiert ist.',
+    ki_auto: 'Nach der Installation von KiCad geht es hier automatisch weiter.',
+    ki_download: 'Downloadseite von KiCad öffnen',
     err_nodir: 'Bitte einen Installationsordner angeben.',
   },
 };
@@ -298,6 +327,8 @@ let lang = 'en';
 const t = (k, a = {}) => (T[lang][k] ?? T.en[k] ?? k).replace(/\{(\w+)\}/g, (_, n) => a[n] ?? '');
 
 let info = null, mode = 'user', dirs = { user: '', all: '' }, finished = false, installedExe = '';
+let kicad = null, kiTimer = null;          // Ergebnis der KiCad-Prüfung { ok, found, min }
+const MIN_WORK_MS = 2000;                  // so lange ist der Ladebalken bei Installation und Update mindestens zu sehen
 let page = '', work = null, done = null;   // work: laufende Arbeit { kind, admin, back }
 const msgs = {};   // Meldungsfeld -> { kind, key, args } oder { kind, raw } (Fehlertexte des Setups)
 
@@ -318,14 +349,19 @@ function render() {
   if (!info) return;
   const ex = info.existing;
   $('sub').textContent = t('version', { v: info.version });
-  $('title').textContent = t(info.mode === 'update' || (work && work.kind === 'update') ? 'title_update' : info.mode === 'uninstall' ? 'title_uninstall'
+  $('title').textContent = t(page === 'pKicad' ? 'title_kicad' : info.mode === 'update' || (work && work.kind === 'update') ? 'title_update' : info.mode === 'uninstall' ? 'title_uninstall'
     : page === 'pExisting' || (work && work.back === 'pExisting') ? 'title_existing' : 'title_install');
   $('update').textContent = t('update', { v: info.version });
   if (ex) {
     $('exInfo').textContent = (ex.version ? t('ex_ver', { v: ex.version }) : t('ex_ver_unknown'))
       + (info.others.length ? t('ex_others', { list: info.others.join(', ') }) : '');
   }
+  if (kicad) {
+    $('kiHead').textContent = kicad.found ? t('ki_old', { v: kicad.found }) : t('ki_none');
+    $('kiText').textContent = t('ki_text', { min: kicad.min });
+  }
   $('go').textContent = finished ? t('close')
+    : page === 'pKicad' ? t('ki_download')
     : page === 'pUninstall' ? t(info.uninstall_all ? 'remove_admin' : 'remove')
     : page === 'pExisting' ? t(ex && ex.all ? 'remove_admin' : 'remove')
     : t(mode === 'all' ? 'install_admin' : 'install');
@@ -353,7 +389,7 @@ document.querySelectorAll('.lang button').forEach(b => b.onclick = () => setLang
 
 function show(id) {
   page = id;
-  for (const p of ['pInstall', 'pExisting', 'pUninstall', 'pBusy', 'pDone']) $(p).classList.toggle('hidden', p !== id);
+  for (const p of ['pInstall', 'pKicad', 'pExisting', 'pUninstall', 'pBusy', 'pDone']) $(p).classList.toggle('hidden', p !== id);
   $('update').classList.toggle('hidden', id !== 'pExisting' || !canUpdate());
   render();
 }
@@ -375,6 +411,26 @@ function setMode(m) {
   $('browse').disabled = m === 'user';
   $('go').className = 'primary';
   render();
+}
+
+// Installation und Update nur mit passendem KiCad. Fehlt es, erscheint die Seite pKicad; sie prüft laufend neu
+// und zeigt danach die Seite next. Liefert true, wenn alles passt.
+async function needKicad(next) {
+  kicad = await invoke('kicad_check');
+  if (kicad.ok) return true;
+  const cls = $('go').className;
+  $('go').className = 'primary';
+  show('pKicad');
+  clearTimeout(kiTimer);
+  const again = async () => {
+    const k = await invoke('kicad_check').catch(() => null);
+    if (page !== 'pKicad') return;
+    if (k && k.ok) { kicad = k; $('go').className = cls; show(next); return; }
+    if (k && k.found !== kicad.found) { kicad = k; render(); }
+    kiTimer = setTimeout(again, 2000);
+  };
+  kiTimer = setTimeout(again, 2000);
+  return false;
 }
 
 let started = false;
@@ -408,7 +464,7 @@ async function start() {
   $('dir').value = dirs.user;
   mode = 'user';
   setMode('user');
-  show('pInstall');
+  if (await needKicad('pInstall')) show('pInstall');
 }
 
 document.querySelectorAll('.opt').forEach(o => o.addEventListener('click', () => setMode(o.dataset.mode)));
@@ -434,7 +490,7 @@ function ensureClosed() {
 
 // Arbeitsanzeige zeigen; endWork kehrt zur vorherigen Seite zurück (nach einem Fehler)
 function startWork(kind, admin) {
-  work = { kind, admin, back: page };
+  work = { kind, admin, back: page, since: performance.now() };
   document.querySelector('footer').classList.add('hidden');
   show('pBusy');
 }
@@ -460,11 +516,13 @@ async function doInstall(dir, all) {
     dir, all, desktop: $('desktop').checked, startmenu: $('startmenu').checked, launch: $('launch').checked
   });
   $('dir').value = dir;
+  await new Promise(r => setTimeout(r, Math.max(0, MIN_WORK_MS - (performance.now() - work.since))));
   finish('done_installed', null, { v: info.version }, true);
 }
 
 $('update').onclick = async () => {
   const ex = info.existing;
+  if (!await needKicad('pExisting')) return;
   if (!await ensureClosed()) return;
   startWork('update', ex.all);
   try { await doInstall(ex.dir, ex.all); }
@@ -473,6 +531,7 @@ $('update').onclick = async () => {
 
 $('go').onclick = async () => {
   if (finished) { invoke('quit'); return; }
+  if (page === 'pKicad') { invoke('open_kicad_download'); return; }
   if (!await ensureClosed()) return;
   const from = page;
   try {
@@ -493,6 +552,7 @@ $('go').onclick = async () => {
       setMsg('msgI');
       const dir = $('dir').value.trim();
       if (!dir) { setMsg('msgI', 'err', 'err_nodir'); return; }
+      if (!await needKicad('pInstall')) return;
       startWork('install', mode === 'all');
       await doInstall(dir, mode === 'all');
     }

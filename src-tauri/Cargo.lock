@@ -1938,7 +1938,7 @@ dependencies = [
 
 [[package]]
 name = "kicad-engineering-desktop"
-version = "0.2.20"
+version = "0.2.21"
 dependencies = [
  "rfd",
  "serde",

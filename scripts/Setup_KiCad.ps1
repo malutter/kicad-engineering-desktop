@@ -1,7 +1,7 @@
 ﻿<#
   KiCad fuer diese Bibliothek einrichten (einmalig pro Rechner)
 
-  Voraussetzung: KiCad 10 ist installiert und GESCHLOSSEN.
+  Voraussetzung: KiCad 9.0 oder neuer ist installiert und GESCHLOSSEN.
   Aufruf:        KiCad Engineering Desktop -> Werkzeuge -> KiCad einrichten
 
   Was passiert:

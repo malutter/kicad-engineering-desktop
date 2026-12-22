@@ -15,6 +15,10 @@
 // Die Daten jedes Benutzers (%APPDATA%\KiCadEngineeringDesktop) legt das Programm selbst an.
 #![windows_subsystem = "windows"]
 
+// Suche und Mindestversion von KiCad: dieselbe Datei wie im Programm
+#[path = "../../src-tauri/src/kicad.rs"]
+mod kicad;
+
 use serde::Serialize;
 use std::fs;
 use std::os::windows::process::CommandExt;
@@ -26,6 +30,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static GERMAN: AtomicBool = AtomicBool::new(false);
 // Installation, Update oder Deinstallation läuft: Fenster nicht schließen (sonst bliebe die Installation halb fertig)
 static BUSY: AtomicBool = AtomicBool::new(false);
+
+// Update-Fenster: seit wann der Ladebalken zu sehen ist
+static SHOWN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+// So lange ist der Ladebalken mindestens zu sehen, auch wenn die Arbeit früher fertig ist
+// (bei der Installation im Fenster: MIN_WORK_MS in ui\index.html)
+const MIN_WORK: std::time::Duration = std::time::Duration::from_millis(2000);
 
 // setzt BUSY und nimmt es am Ende des Befehls in jedem Fall zurück
 struct Busy;
@@ -369,10 +379,34 @@ fn message_box(text: &str, error: bool) {
     unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), if error { 0x10 } else { 0x40 } | 0x0001_0000) }; // MB_ICONERROR/INFO, MB_SETFOREGROUND
 }
 
+// Grund, warum nicht installiert werden darf (KiCad fehlt oder ist zu alt); None: alles in Ordnung
+fn kicad_problem() -> Option<String> {
+    let c = kicad::check();
+    if c.ok {
+        return None;
+    }
+    Some(match c.found {
+        None => tr("KiCad ist auf diesem PC nicht installiert.", "KiCad is not installed on this PC."),
+        Some(v) => format!("{} {}.", tr("Das installierte KiCad ist zu alt: Version", "The installed KiCad is too old: version"), v),
+    } + &format!(" {} {} {}", tr("KiCad Engineering Desktop braucht KiCad", "KiCad Engineering Desktop needs KiCad"), c.min, tr("oder neuer.", "or newer.")))
+}
+
+// Update-Fenster: warten, bis der Ladebalken MIN_WORK lang zu sehen war. Das Fenster kann etwas später als das
+// Update erscheinen; kommt es gar nicht, wird nicht länger als 5 s gewartet.
+fn wait_min_work() {
+    let begin = std::time::Instant::now();
+    while begin.elapsed() < std::time::Duration::from_secs(5) {
+        if SHOWN.get().map(|t| t.elapsed() >= MIN_WORK).unwrap_or(false) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 // Update aus dem laufenden Programm (Argument --update): wartet, bis das Programm beendet ist, aktualisiert es im
 // selben Ordner und startet es wieder. Nur bei einem Fehler erscheint eine Meldung. Das Fenster mit der Animation
 // zeigt update_window; diese Funktion läuft dabei im Hintergrund.
-fn silent_update(args: &[String]) -> i32 {
+fn silent_update(args: &[String], window: bool) -> i32 {
     let arg = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
     let _ = std::env::set_current_dir(std::env::temp_dir());
     let me = std::env::current_exe().unwrap_or_default();
@@ -397,9 +431,19 @@ fn silent_update(args: &[String]) -> i32 {
         std::thread::sleep(std::time::Duration::from_millis(1500));
     }
     let all = is_all_users_dir(&dir);
-    let r = if all && !is_admin() { run_elevated(&["--do-update".into(), s(&dir), "1".into()]) } else { do_update(&dir, all) };
+    // ohne passendes KiCad kein Update: die bisherige Version bleibt
+    let r = if let Some(p) = kicad_problem() {
+        Err(p)
+    } else if all && !is_admin() {
+        run_elevated(&["--do-update".into(), s(&dir), "1".into()])
+    } else {
+        do_update(&dir, all)
+    };
     if r.is_ok() {
         refresh_icons();
+        if window {
+            wait_min_work();
+        }
     }
     let exe = dir.join(EXE_NAME);
     let code = match &r {
@@ -520,6 +564,7 @@ struct Mode {
 
 #[tauri::command]
 fn info(mode: tauri::State<Mode>) -> Info {
+    let _ = SHOWN.set(std::time::Instant::now()); // die Seite ist geladen, die Arbeitsanzeige erscheint
     let all = is_all_users_dir(&mode.dir);
     Info {
         mode: if mode.update { "update".into() } else if mode.uninstall { "uninstall".into() } else { "install".into() },
@@ -559,6 +604,17 @@ async fn pick_folder(window: tauri::WebviewWindow, start: Option<String>) -> Opt
     })
 }
 
+// KiCad vorhanden und neu genug? (vor der Installation)
+#[tauri::command]
+async fn kicad_check() -> kicad::Check {
+    kicad::check()
+}
+
+#[tauri::command]
+fn open_kicad_download() {
+    let _ = Command::new("rundll32.exe").raw_arg(format!("url.dll,FileProtocolHandler {}", kicad::DOWNLOAD_URL)).spawn();
+}
+
 #[tauri::command]
 fn running() -> bool {
     app_running()
@@ -579,6 +635,9 @@ async fn install(dir: String, all: bool, desktop: bool, startmenu: bool, launch:
     }
     if app_running() {
         return Err(tr("KiCad Engineering Desktop läuft noch. Bitte zuerst schließen.", "KiCad Engineering Desktop is still running. Please close it first."));
+    }
+    if let Some(p) = kicad_problem() {
+        return Err(p);
     }
     // nur eine Installation je PC: anderer Ordner nur nach Deinstallation der vorhandenen
     if let Some(e) = existing() {
@@ -747,7 +806,7 @@ fn update_window(args: Vec<String>) -> i32 {
             // das Update zuerst starten: es darf nicht vom Fenster abhängen
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                let code = silent_update(&worker);
+                let code = silent_update(&worker, true);
                 // Fenster stehen lassen, bis das neu gestartete Programm zu sehen ist
                 if code == 0 {
                     std::thread::sleep(std::time::Duration::from_millis(1500));
@@ -780,7 +839,7 @@ fn update_window(args: Vec<String>) -> i32 {
             });
             0
         }
-        Err(_) => silent_update(&args),
+        Err(_) => silent_update(&args, false),
     }
 }
 
@@ -880,7 +939,7 @@ fn main() {
             Ok(())
         })
         .on_window_event(keep_open)
-        .invoke_handler(tauri::generate_handler![info, pick_folder, running, close_app, install, uninstall, open_folder, fit_height, set_lang, quit])
+        .invoke_handler(tauri::generate_handler![info, kicad_check, open_kicad_download, pick_folder, running, close_app, install, uninstall, open_folder, fit_height, set_lang, quit])
         .build(tauri::generate_context!())
         .expect("Setup konnte nicht gestartet werden")
         .run(move |_, e| {

@@ -1,5 +1,4 @@
 // Umgebung: Einstellungen, Geheimnisse (DPAPI), Bibliotheks- und Projektordner, KiCad-Installationen, Git
-use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -355,57 +354,8 @@ pub fn same_path(a: &str, b: &str) -> bool {
 }
 
 // ------------------------------------------------------------------ KiCad
-#[derive(Serialize, Clone)]
-pub struct KiCadInstall {
-    pub version: String,
-    pub dir: String,
-    pub kicad_exe: String,
-    pub cli_exe: Option<String>,
-}
-
-fn version_key(v: &str) -> Vec<u32> {
-    v.split('.').map(|p| p.trim().parse::<u32>().unwrap_or(0)).collect()
-}
-
-pub fn find_kicad() -> Vec<KiCadInstall> {
-    let mut bases: Vec<PathBuf> = Vec::new();
-    for var in ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"] {
-        if let Some(p) = env_path(var) {
-            bases.push(p);
-        }
-    }
-    if let Some(p) = env_path("LOCALAPPDATA") {
-        bases.push(p.join("Programs"));
-    }
-    let mut list: Vec<KiCadInstall> = Vec::new();
-    for b in bases {
-        let k = b.join("KiCad");
-        let rd = match fs::read_dir(&k) {
-            Ok(r) => r,
-            Err(_) => continue,
-        };
-        for e in rd.flatten() {
-            let d = e.path();
-            let exe = d.join("bin").join("kicad.exe");
-            if !exe.is_file() {
-                continue;
-            }
-            let ds = d.to_string_lossy().to_string();
-            if list.iter().any(|x| x.dir.eq_ignore_ascii_case(&ds)) {
-                continue;
-            }
-            let cli = d.join("bin").join("kicad-cli.exe");
-            list.push(KiCadInstall {
-                version: e.file_name().to_string_lossy().to_string(),
-                dir: ds,
-                kicad_exe: exe.to_string_lossy().to_string(),
-                cli_exe: if cli.is_file() { Some(cli.to_string_lossy().to_string()) } else { None },
-            });
-        }
-    }
-    list.sort_by(|a, b| version_key(&b.version).cmp(&version_key(&a.version)));
-    list
-}
+// Suche der Installationen und Mindestversion: kicad.rs (auch vom Setup genutzt)
+pub use crate::kicad::{find_kicad, KiCadInstall};
 
 // "10.0.8" -> "10.0"
 pub fn config_version(v: &str) -> String {

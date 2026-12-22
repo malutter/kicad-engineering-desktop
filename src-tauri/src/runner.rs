@@ -153,6 +153,10 @@ pub fn start(
     cmd.arg(&launcher);
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd.env("KED_HOST", "1");
+    // kicad-cli der gefundenen Installation (auch außerhalb der Standardordner)
+    if let Some(cli) = env::find_kicad().into_iter().find_map(|k| k.cli_exe) {
+        cmd.env("KED_KICAD_CLI", cli);
+    }
     for (k, v) in envs {
         cmd.env(k, v); // z. B. API-Keys (nicht in der Befehlszeile)
     }

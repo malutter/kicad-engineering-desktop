@@ -90,7 +90,8 @@ try {
     }
 
     # ---- 2. kicad-cli suchen -------------------------------------------------------------
-    $cli = (Get-Command kicad-cli.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+    $cli = $env:KED_KICAD_CLI   # vom Programm gefunden
+    if (-not $cli -or -not (Test-Path -LiteralPath $cli)) { $cli = (Get-Command kicad-cli.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
     if (-not $cli) {
         $cands = @()
         foreach ($pf in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, (Join-Path $env:LOCALAPPDATA "Programs"))) {
