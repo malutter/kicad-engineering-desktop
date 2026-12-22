@@ -647,7 +647,7 @@ async function restartApp() {
 }
 
 // Update: ein einziges Fenster zum Bestätigen oder Abbrechen. Danach wird das Setup des neuesten Releases von
-// GitHub geladen und still gestartet (ohne Setup-Fenster); das Programm schließt sich, das Setup ersetzt die
+// GitHub geladen und gestartet (kleines Fenster mit Ladebalken, ohne Bedienung); das Programm schließt sich, das Setup ersetzt die
 // Programmdateien im selben Ordner und startet das Programm wieder. Bibliothek, Einstellungen, Lager und Berichte
 // bleiben unverändert.
 async function installUpdate(r, confirmed) {

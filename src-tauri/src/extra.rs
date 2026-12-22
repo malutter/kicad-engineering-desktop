@@ -656,7 +656,8 @@ $a = @($r.assets | Where-Object { $_.name -like '*Setup*.exe' })[0]
 }
 
 // Setup des Releases laden und als stilles Update starten (--update): es wartet, bis dieses Programm beendet
-// ist, ersetzt die Programmdateien im Installationsordner und startet das Programm wieder – ohne Setup-Fenster.
+// ist, ersetzt die Programmdateien im Installationsordner und startet das Programm wieder. Zu sehen ist dabei nur ein kleines
+// Fenster mit Ladebalken, ohne Bedienung.
 pub fn install_release(url: &str, name: &str, repo: &str, lang: &str) -> Result<(), String> {
     let (owner, rname) = parse_repo(repo)?;
     let prefix = format!("https://github.com/{}/{}/releases/download/", owner, rname).to_lowercase();
@@ -687,8 +688,35 @@ Invoke-WebRequest -Uri $env:KED_URL -OutFile $env:KED_FILE -UserAgent 'KiCadEngi
         .arg("--lang")
         .arg(if lang == "de" { "de" } else { "en" })
         .current_dir(&dir);
-    c.spawn().map(|_| ()).map_err(|e| e.to_string())
+    let mut child = c.spawn().map_err(|e| e.to_string())?;
+    wait_update_window(&mut child);
+    Ok(())
 }
+
+// Dieses Programm bleibt offen, bis das Update-Fenster des Setups zu sehen ist (höchstens 10 s): so entsteht keine
+// Lücke ohne Anzeige, und das Setup darf sein Fenster nach vorn holen.
+#[cfg(windows)]
+fn wait_update_window(child: &mut std::process::Child) {
+    use std::ffi::c_void;
+    #[link(name = "user32")]
+    extern "system" {
+        fn AllowSetForegroundWindow(pid: u32) -> i32;
+        fn FindWindowW(class: *const u16, title: *const u16) -> *mut c_void;
+        fn IsWindowVisible(h: *mut c_void) -> i32;
+    }
+    // Titel wie in update_window (setup\src\main.rs)
+    let title: Vec<u16> = "KiCad Engineering Desktop – Update".encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe { AllowSetForegroundWindow(child.id()) };
+    for _ in 0..100 {
+        let h = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
+        if (!h.is_null() && unsafe { IsWindowVisible(h) } != 0) || !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+#[cfg(not(windows))]
+fn wait_update_window(_: &mut std::process::Child) {}
 
 // ================================================================== LCSC
 // Produktdaten von LCSC (wie in Check_Prices.ps1), Rückgabe als JSON-Text

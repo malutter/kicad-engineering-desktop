@@ -328,7 +328,7 @@ const t = (k, a = {}) => (T[lang][k] ?? T.en[k] ?? k).replace(/\{(\w+)\}/g, (_, 
 
 let info = null, mode = 'user', dirs = { user: '', all: '' }, finished = false, installedExe = '';
 let kicad = null, kiTimer = null;          // Ergebnis der KiCad-Prüfung { ok, found, min }
-const MIN_WORK_MS = 2000;                  // so lange ist der Ladebalken bei Installation und Update mindestens zu sehen
+const MIN_WORK_MS = 2000;                  // so lange ist der Ladebalken bei Installation, Update und Deinstallation mindestens zu sehen
 let page = '', work = null, done = null;   // work: laufende Arbeit { kind, admin, back }
 const msgs = {};   // Meldungsfeld -> { kind, key, args } oder { kind, raw } (Fehlertexte des Setups)
 
@@ -442,6 +442,10 @@ async function start() {
     document.querySelector('.lang').classList.add('hidden');
     $('title').style.paddingRight = 0;
     startWork('selfupdate', false);
+    // erst nach dem ersten gezeichneten Bild melden; Ersatz, falls Windows das Zeichnen zurückhält
+    const shown = () => invoke('work_shown').catch(() => {});
+    requestAnimationFrame(() => requestAnimationFrame(shown));
+    setTimeout(shown, 1500);
     return;
   }
   if (info.mode === 'uninstall') {
@@ -511,12 +515,15 @@ function finish(title, text, args, withDir, raw) {
   show('pDone');
 }
 
+// warten, bis der Ladebalken MIN_WORK_MS lang zu sehen war
+const minWork = () => new Promise(r => setTimeout(r, Math.max(0, MIN_WORK_MS - (performance.now() - work.since))));
+
 async function doInstall(dir, all) {
   installedExe = await invoke('install', {
     dir, all, desktop: $('desktop').checked, startmenu: $('startmenu').checked, launch: $('launch').checked
   });
   $('dir').value = dir;
-  await new Promise(r => setTimeout(r, Math.max(0, MIN_WORK_MS - (performance.now() - work.since))));
+  await minWork();
   finish('done_installed', null, { v: info.version }, true);
 }
 
@@ -540,11 +547,13 @@ $('go').onclick = async () => {
       startWork('remove', info.uninstall_all);
       const rd = $('removeData').checked;
       await invoke('uninstall', { dir: null, removeData: rd });
+      await minWork();
       finish('done_removed', rd ? 'done_removed_data' : 'done_kept', { d: info.data_dir }, false);
     } else if (from === 'pExisting') {
       setMsg('msgE');
       startWork('remove', info.existing.all);
       await invoke('uninstall', { dir: info.existing.dir, removeData: $('exRemoveData').checked });
+      await minWork();
       endWork();
       await start();
       setMsg('msgI', 'info', 'msg_removed');

@@ -31,10 +31,12 @@ static GERMAN: AtomicBool = AtomicBool::new(false);
 // Installation, Update oder Deinstallation läuft: Fenster nicht schließen (sonst bliebe die Installation halb fertig)
 static BUSY: AtomicBool = AtomicBool::new(false);
 
-// Update-Fenster: seit wann der Ladebalken zu sehen ist
+// Update-Fenster: ließ sich nicht öffnen, also nicht darauf warten
+static NO_WINDOW: AtomicBool = AtomicBool::new(false);
+// Update-Fenster: seit wann der Ladebalken zu sehen ist (meldet die Seite mit work_shown)
 static SHOWN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 // So lange ist der Ladebalken mindestens zu sehen, auch wenn die Arbeit früher fertig ist
-// (bei der Installation im Fenster: MIN_WORK_MS in ui\index.html)
+// (bei Installation und Deinstallation im Fenster: MIN_WORK_MS in ui\index.html)
 const MIN_WORK: std::time::Duration = std::time::Duration::from_millis(2000);
 
 // setzt BUSY und nimmt es am Ende des Befehls in jedem Fall zurück
@@ -376,7 +378,7 @@ fn message_box(text: &str, error: bool) {
     }
     let w = |x: &str| x.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
     let (t, c) = (w(text), w(DISPLAY_NAME));
-    unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), if error { 0x10 } else { 0x40 } | 0x0001_0000) }; // MB_ICONERROR/INFO, MB_SETFOREGROUND
+    unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), if error { 0x10 } else { 0x40 } | 0x0005_0000) }; // MB_ICONERROR/INFO, MB_SETFOREGROUND, MB_TOPMOST (vor dem Update-Fenster)
 }
 
 // Grund, warum nicht installiert werden darf (KiCad fehlt oder ist zu alt); None: alles in Ordnung
@@ -391,11 +393,11 @@ fn kicad_problem() -> Option<String> {
     } + &format!(" {} {} {}", tr("KiCad Engineering Desktop braucht KiCad", "KiCad Engineering Desktop needs KiCad"), c.min, tr("oder neuer.", "or newer.")))
 }
 
-// Update-Fenster: warten, bis der Ladebalken MIN_WORK lang zu sehen war. Das Fenster kann etwas später als das
-// Update erscheinen; kommt es gar nicht, wird nicht länger als 5 s gewartet.
+// Update-Fenster: warten, bis der Ladebalken MIN_WORK lang zu sehen war. Das Fenster kann deutlich später als das
+// Update erscheinen (erster Start von WebView2); kommt es gar nicht, wird nicht länger als 20 s gewartet.
 fn wait_min_work() {
     let begin = std::time::Instant::now();
-    while begin.elapsed() < std::time::Duration::from_secs(5) {
+    while begin.elapsed() < std::time::Duration::from_secs(20) && !NO_WINDOW.load(Ordering::SeqCst) {
         if SHOWN.get().map(|t| t.elapsed() >= MIN_WORK).unwrap_or(false) {
             return;
         }
@@ -562,9 +564,14 @@ struct Mode {
     dir: PathBuf,
 }
 
+// Update-Fenster: der Ladebalken ist gezeichnet, ab jetzt zählt MIN_WORK
+#[tauri::command]
+fn work_shown() {
+    let _ = SHOWN.set(std::time::Instant::now());
+}
+
 #[tauri::command]
 fn info(mode: tauri::State<Mode>) -> Info {
-    let _ = SHOWN.set(std::time::Instant::now()); // die Seite ist geladen, die Arbeitsanzeige erscheint
     let all = is_all_users_dir(&mode.dir);
     Info {
         mode: if mode.update { "update".into() } else if mode.uninstall { "uninstall".into() } else { "install".into() },
@@ -821,14 +828,23 @@ fn update_window(args: Vec<String>) -> i32 {
                 cfg.title = "KiCad Engineering Desktop – Update".into();
                 cfg.width = 520.0;
                 cfg.height = 320.0;
-                if let Ok(b) = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg) {
-                    let _ = b.data_directory(data.clone()).build();
+                // immer im Vordergrund: das Programm schließt sich gerade, Windows holt dann ein anderes Fenster nach
+                // vorn und würde dieses sonst dahinter öffnen
+                cfg.always_on_top = true;
+                let w = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg).and_then(|b| b.data_directory(data.clone()).build());
+                match w {
+                    Ok(w) => {
+                        let _ = w.set_focus();
+                    }
+                    Err(_) => NO_WINDOW.store(true, Ordering::SeqCst),
                 }
+            } else {
+                NO_WINDOW.store(true, Ordering::SeqCst);
             }
             Ok(())
         })
         .on_window_event(keep_open)
-        .invoke_handler(tauri::generate_handler![info, fit_height, set_lang])
+        .invoke_handler(tauri::generate_handler![info, work_shown, fit_height, set_lang])
         .build(tauri::generate_context!());
     match app {
         Ok(app) => {

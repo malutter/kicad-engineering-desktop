@@ -12,13 +12,11 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.2.21
+## What's new in 0.2.22
 
-- **KiCad is required:** the setup checks for KiCad 9.0 or newer before installing. If it is missing or too old, the
-  installation does not start and the setup offers to open the KiCad download page.
-- **Check at every start:** without a suitable KiCad the program explains the reason and does not start.
-- **KiCad in any folder:** installations outside the default folders are found as well.
-- **Visible progress bar:** installing and updating show the progress bar for at least 2 seconds.
+- **Update from the program:** the window with the progress bar now always opens in front of all other windows and
+  stays visible for at least 2 seconds. The program closes only after this window has appeared.
+- **Removing the program:** the progress bar is shown for at least 2 seconds here as well.
 
 ## Getting started
 
@@ -195,8 +193,8 @@ Tips:
    start until the new version is installed. A newer version found with *Settings → Version → Check for updates*
    can be installed there with *Install update …*; if not, the button appears as soon as the settings are left,
    without asking again at the next start. While the settings are open, the button stays hidden.
-3. After confirming, a short *Downloading update …* window appears. The program then closes, a small
-   window with an animation shows the running update, and the program starts again by itself.
+3. After confirming, a short *Downloading update …* window appears. A small window in front of all others then
+   shows the running update for at least 2 seconds, the program closes and starts again by itself.
 
 The update keeps library, settings, own stock and reports.
 
