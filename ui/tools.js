@@ -22,7 +22,7 @@ const TOOL_DESC = {
   'BOM erzeugen': 'Erzeugt aus einem Schaltplan (.kicad_sch oder .kicad_pro) im Unterordner „bom“ die gewählten Stücklisten (CSV) für Bestellung, Kosten und Bestückung. Die Datei kann auch auf das Fenster gezogen werden.',
   'Gerber-Daten erzeugen': 'Fertigungsdaten der Leiterplatte (.kicad_pcb) für den Leiterplattenhersteller – Gerber, ODB++ oder IPC-2581, jedes Format in einem eigenen Ordner.',
   'Bestückungsdaten erzeugen': 'Pick-&-Place-Daten aller Bauteile der Leiterplatte.',
-  'Preise & Lager prüfen': 'Fragt Preis und Lagerbestand aller Bauteile ab, trägt sie in die Symbole ein und speichert einen Bericht (HTML) unter %APPDATA%\\KiCadEngineeringDesktop\\log.',
+  'Preise & Lager prüfen': 'Fragt Preis und Lagerbestand aller oder ausgewählter Bauteile ab, trägt sie in die Symbole ein und speichert einen Bericht (HTML) unter %APPDATA%\\KiCadEngineeringDesktop\\log.',
   'Fertigungspaket': 'Alles für die Fertigung mit einem Klick: Gerber- und Bohrdaten, Bestückungsdaten, Stückliste, Schaltplan als PDF und 3D-Modell (STEP) – in einem Ordner mit Revision und Datum und als ZIP.',
   'Projekt prüfen': 'Ampel vor dem Bestellen: Schaltplan (ERC), Leiterplatte (DRC und Abgleich mit dem Schaltplan), LCSC-Nummern, Preise, Lager für die gewünschte Platinenanzahl, aktuelle Gerber-Daten – dazu die Kosten. Ergebnis ist ein übersichtlicher Prüfbericht (HTML) im Ordner „.misc“ der Revision.',
   'KiCad einrichten': 'Trägt KICAD_LIBRARY, alle Symbol- und Footprint-Bibliotheken, Vorlagen und Zeichnungsrahmen in KiCad ein (bestehende Einträge bleiben erhalten). KiCad muss dafür geschlossen sein.',
@@ -85,7 +85,8 @@ const Tools = {
       gerberDrc: true, gerberZip: true, gerberOpen: true,
       posFormat: (await g('PosFormat', 'Allgemein')) === 'JLCPCB' ? 'JLCPCB' : 'Allgemein',
       posSmd: false, posDnp: true, posOpen: true,
-      menge: 500, mengeInit: false,
+      menge: parseInt(await g('TauriPriceQty', '0'), 10) || 0,      // Preisstaffel aus den Einstellungen, 0 = wie in der Bibliothek
+      priceScope: 'all', priceLibs: new Set(), priceParts: new Set(),
       lagerMin: (n => isNaN(n) || n < 0 ? 1000 : n)(parseInt(await g('TauriLagerMin', '1000'), 10)),
       bomOwn: (await g('TauriBomOwn', '0')) === '1', bomMouser: (await g('TauriBomMouser', '0')) === '1',
       bomFiles: await (async () => {
@@ -275,23 +276,25 @@ const Tools = {
   },
 
   formPrices(b) {
-    if (!this.v.mengeInit && Parts.lastMenge) { this.v.menge = Parts.lastMenge; this.v.mengeInit = true; }
     const hint = h('<div class="hint-text warn" hidden></div>');
     const nur = this.check('nurBericht', 'Nur Bericht erstellen, nichts in die Bibliothek eintragen');
     const upd = () => {
-      const changed = this.mengeChanged();
+      const changed = this.mengeChanged() && this.v.priceScope === 'all';
       hint.hidden = !changed;
-      hint.textContent = `Andere Preisstaffel als in der Bibliothek (${nf0.format(Parts.lastMenge)} Stück): alle Preise werden für ${nf0.format(this.v.menge)} Stück neu eingetragen, die Felder werden umbenannt.`;
+      hint.textContent = `Andere Preisstaffel als in der Bibliothek (${nf0.format(Parts.lastMenge)} Stück): alle Preise werden für ${nf0.format(this.priceQty())} Stück neu eingetragen, die Felder werden umbenannt.`;
       const cb = nur.querySelector('input');
       if (changed) { cb.checked = false; this.v.nurBericht = false; }
       cb.disabled = changed;
     };
-    const menge = this.input('menge', { type: 'number', min: 1, change: upd });
+    const pick = h('<div class="price-pick"></div>');
+    const scope = this.select('priceScope', [['all', 'Alle Bauteile'], ['libs', 'Bauteilgruppen (Bibliotheken)'], ['parts', 'Einzelne Bauteile']], () => { this.fillPricePick(pick); upd(); });
+    this.fillPricePick(pick);
     const keyBtn = h(`<button class="btn">${icon('key')}API-Key …</button>`);
     keyBtn.onclick = () => this.editMouserKey();
     b.append(
-      this.section('Preis', 1),
-      this.row('Preisstaffel:', menge, h('<span class="muted">Stück</span>')),
+      this.section('Bauteile', 1),
+      this.row('Abfragen:', scope),
+      pick,
       hint,
       this.section('Lieferanten', 2),
       this.row('LCSC:', h('<span class="pill info">wird immer abgefragt</span>')),
@@ -301,6 +304,87 @@ const Tools = {
       this.check('browser', 'Bericht danach im Browser öffnen'),
       this.runBtn('Preise & Lager prüfen', () => this.doPrices()));
     upd();
+  },
+
+  // Auswahl unter „Abfragen“: Häkchenliste der Bibliotheken bzw. Aufklappliste mit Suche für einzelne Bauteile
+  fillPricePick(box) {
+    box.innerHTML = '';
+    const all = Parts.all.filter(priceable);
+    const count = h('<div class="muted small pp-count"></div>');
+    const upd = () => { const n = this.priceKeys().length; count.textContent = n === 1 ? '1 Bauteil wird abgefragt' : `${nf0.format(n)} Bauteile werden abgefragt`; };
+    if (this.v.priceScope === 'libs') {
+      const list = h('<div class="multi-pick pp-libs"></div>');
+      Parts.libs.forEach(l => {
+        const n = all.filter(p => p.library === l).length;
+        if (!n) return;
+        const c = h(`<label class="check mp-item"><input type="checkbox"><b data-no-i18n>${esc(l)}</b><span class="muted small pp-n">${nf0.format(n)}</span></label>`);
+        const i = $('input', c);
+        i.checked = this.v.priceLibs.has(l);
+        i.onchange = () => { if (i.checked) this.v.priceLibs.add(l); else this.v.priceLibs.delete(l); upd(); };
+        list.appendChild(c);
+      });
+      box.append(this.row('Bauteilgruppen:', list), count);
+    } else if (this.v.priceScope === 'parts') {
+      const combo = h(`<div class="pp-combo"><input class="field" placeholder="Bauteil auswählen oder suchen …" spellcheck="false" autocomplete="off">${icon('chevDown', 'pp-chev')}<div class="pp-list" hidden></div></div>`);
+      const q = $('input', combo), list = $('.pp-list', combo);
+      const chips = h('<div class="pp-chips"></div>');
+      let on = -1;
+      const items = () => $$('.pp-it', list);
+      const mark = i => {
+        const its = items();
+        on = its.length ? Math.max(0, Math.min(its.length - 1, i)) : -1;
+        its.forEach((x, k) => x.classList.toggle('on', k === on));
+        if (on >= 0) its[on].scrollIntoView({ block: 'nearest' });
+      };
+      const fill = () => {
+        const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+        let last = null;
+        const hits = all.filter(p => !this.v.priceParts.has(partKey(p)) && words.every(w => p._search.includes(w)))
+          .sort((a, b) => collator.compare(a.library, b.library) || a._i - b._i);
+        list.innerHTML = hits.map(p => {
+          const head = p.library !== last ? `<div class="pp-g">${esc(p.library)}</div>` : '';
+          last = p.library;
+          return `${head}<div class="pp-it" data-k="${esc(partKey(p))}"><span>${esc(p.symbol)}</span><span class="muted small">${esc([prop(p, 'Value'), prop(p, 'MPN'), prop(p, 'LCSC')].filter(Boolean).join(' · '))}</span></div>`;
+        }).join('') || '<div class="empty">Keine Bauteile gefunden</div>';
+        list.setAttribute('data-no-i18n', '');
+        if (!hits.length) list.removeAttribute('data-no-i18n');
+        on = -1;
+      };
+      const open = v => { if (v === !list.hidden) return; list.hidden = !v; if (v) fill(); };
+      const add = k => { this.v.priceParts.add(k); const top = list.scrollTop, i = on; q.value = ''; fill(); list.scrollTop = top; if (i >= 0) mark(i); show(); };
+      const show = () => {
+        chips.innerHTML = '';
+        [...this.v.priceParts].forEach(k => {
+          const p = all.find(x => partKey(x) === k);
+          if (!p) { this.v.priceParts.delete(k); return; }
+          const c = h(`<span class="pp-chip" data-no-i18n title="${esc([p.library, prop(p, 'MPN'), prop(p, 'LCSC')].filter(Boolean).join(' · '))}">${esc(p.symbol)}<button>${icon('x')}</button></span>`);
+          $('button', c).onclick = () => { this.v.priceParts.delete(k); show(); if (!list.hidden) fill(); };
+          chips.appendChild(c);
+        });
+        chips.hidden = !this.v.priceParts.size;
+        upd();
+      };
+      q.onfocus = () => open(true);
+      q.onclick = () => open(true);
+      q.onblur = () => open(false);
+      q.oninput = () => { open(true); fill(); if (q.value.trim()) mark(0); };
+      q.onkeydown = e => {
+        if (e.key === 'ArrowDown') { e.preventDefault(); if (list.hidden) open(true); mark(on + 1); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); mark(on - 1); }
+        else if (e.key === 'Enter' && on >= 0 && !list.hidden) { e.preventDefault(); add(items()[on].dataset.k); }
+        else if (e.key === 'Escape') open(false);
+      };
+      // mousedown statt click: das Eingabefeld behält den Fokus, die Liste bleibt für das nächste Bauteil offen
+      list.onmousedown = e => { e.preventDefault(); const it = e.target.closest('.pp-it'); if (it && e.button === 0) add(it.dataset.k); };
+      box.append(this.row('Bauteil:', combo), chips, count);
+      show();
+    }
+    upd();
+  },
+  // Schlüssel (Bibliothek:Symbol) der ausgewählten Bauteile
+  priceKeys() {
+    const s = this.v.priceScope;
+    return Parts.all.filter(p => priceable(p) && (s === 'all' || (s === 'libs' ? this.v.priceLibs.has(p.library) : this.v.priceParts.has(partKey(p))))).map(partKey);
   },
 
   // Die KiCad-Version bestimmt den Einstellungsordner %APPDATA%\kicad\<Version> (z. B. 10.0), in den die
@@ -456,16 +540,46 @@ const Tools = {
     }
   },
 
-  mengeChanged() { return Parts.lastMenge && this.v.menge !== Parts.lastMenge; },
+  // Preisstaffel: Wert aus den Einstellungen, ohne eigene Angabe die Staffel der Bibliothek
+  priceQty() { return this.v.menge || Parts.lastMenge; },
+  mengeChanged() { return !!Parts.lastMenge && this.priceQty() !== Parts.lastMenge; },
+  async setPriceQty(n) {
+    this.v.menge = n;
+    await Settings.set('TauriPriceQty', String(n));
+    if (this.current === 'Preise & Lager prüfen' && !this.running) this.show(this.current);
+  },
 
-  async doPrices() {
-    let nicht = this.v.nurBericht && !this.mengeChanged();
+  // ein Bauteil aus dem Reiter Bauteile abfragen (Rechtsklickmenü): läuft im Hintergrund, der Reiter bleibt offen
+  queryPart(p) { return this.doPrices({ parts: [partKey(p)], quiet: p.symbol }); },
+
+  // o.all: alle Bauteile, unabhängig von der Auswahl im Werkzeug (automatische Preisprüfung)
+  // o.parts: nur diese Bauteile (Bibliothek:Symbol); o.quiet: Name für die Meldung, ohne Wechsel zu „Werkzeuge“ und ohne Ergebnisfenster
+  async doPrices(o = {}) {
+    if (this.running) { msg.info('Es läuft bereits: ' + this.runTitle); return; }
+    const scope = o.all ? 'all' : o.parts ? 'parts' : this.v.priceScope;
+    const keys = o.parts || (scope === 'all' ? [] : this.priceKeys());
+    if (scope !== 'all' && !keys.length) { msg.info(scope === 'libs' ? 'Bitte mindestens eine Bauteilgruppe wählen.' : 'Bitte mindestens ein Bauteil wählen.'); return; }
+    let partial = scope !== 'all', menge = this.priceQty();
+    // Die Preisfelder tragen die Staffel im Namen: eine neue Staffel gilt immer für die ganze Bibliothek
+    if (partial && this.mengeChanged()) {
+      const r = await dialog({
+        kind: 'question', title: 'Neue Preisstaffel',
+        text: `In den Einstellungen ist die Preisstaffel ${nf0.format(menge)} Stück gewählt, in der Bibliothek stehen Preise für ${nf0.format(Parts.lastMenge)} Stück.\n\nDie neue Preisstaffel lässt sich nur für alle Bauteile zusammen eintragen.`,
+        buttons: [{ label: 'Alle Bauteile abfragen', value: 'all', primary: true }, { label: `Auswahl mit ${nf0.format(Parts.lastMenge)} Stück abfragen`, value: 'old' }, { label: 'Abbrechen', value: 'cancel' }],
+        defaultValue: 'cancel',
+      });
+      if (r === 'all') { partial = false; o = {}; }
+      else if (r === 'old') menge = Parts.lastMenge;
+      else return;
+    }
+    const newTier = menge !== Parts.lastMenge;
+    let nicht = this.v.nurBericht && !newTier && !o.quiet;
     const extra = [];
     const running = await invoke('running_kicad');
-    if (this.mengeChanged() && running.length) {
+    if (newTier && running.length) {
       const ok = await dialog({
         kind: 'question', title: 'KiCad ist geöffnet',
-        text: `Mit der neuen Preisstaffel (${nf0.format(this.v.menge)} Stück) müssen alle Preise in die Bibliothek eingetragen werden.\n\nDanach in KiCad die Bibliotheken neu laden.`,
+        text: `Mit der neuen Preisstaffel (${nf0.format(menge)} Stück) müssen alle Preise in die Bibliothek eingetragen werden.\n\nDanach in KiCad die Bibliotheken neu laden.`,
         buttons: [{ label: 'Eintragen', value: true, primary: true }, { label: 'Nicht starten', value: false }],
       });
       if (!ok) return;
@@ -479,11 +593,14 @@ const Tools = {
       if (r === 'cancel') return;
       if (r === 'yes') extra.push(['-Ja']); else nicht = true;
     }
-    const a = [['-LibraryRoot', App.lib], ['-Menge', String(this.v.menge)], ['-LagerMin', String(this.v.lagerMin)]];
-    if (!this.v.browser) a.push(['-KeinBrowser']);
+    const a = [['-LibraryRoot', App.lib], ['-Menge', String(menge)], ['-LagerMin', String(this.v.lagerMin)]];
+    if (!this.v.browser || o.quiet) a.push(['-KeinBrowser']);
     if (nicht) a.push(['-NichtEintragen']);
     a.push(...extra);
     const envs = {};
+    // Auswahl als Umgebungsvariable (eine Zeile je Bibliothek bzw. Bauteil), Symbolnamen können Sonderzeichen enthalten
+    if (partial && scope === 'libs') envs.KED_PRICE_LIBS = [...this.v.priceLibs].join('\n');
+    else if (partial) envs.KED_PRICE_PARTS = keys.join('\n');
     if (this.v.mouser) {
       let key = await invoke('get_secret', { key: 'MouserApiKey' });
       if (!key) {
@@ -496,21 +613,24 @@ const Tools = {
       envs.KED_MOUSER_KEY = key;
     }
     const min = this.v.lagerMin;
-    this.run('Preise & Lager prüfen', 'Check_Prices.ps1', a, async () => {
+    const what = !partial ? 'alle' : scope === 'libs' ? `${[...this.v.priceLibs].join(', ')}  (${keys.length})` : keys.length <= 5 ? keys.map(k => k.slice(k.indexOf(':') + 1)).join(', ') : `${keys.length} ausgewählte`;
+    await this.run('Preise & Lager prüfen', 'Check_Prices.ps1', a, async () => {
       // Grenzwert während der Prüfung geändert: den neuen Bericht gleich anpassen
       if (this.v.lagerMin !== min) await ReportColors.all(this.v.lagerMin).catch(() => {});
       // komplette Ausgabe als Protokoll neben den Berichten ablegen
       try { if (App.logDir) await invoke('write_text', { path: P.join(App.logDir, 'last_run_log.txt'), text: this.plain }); } catch { /* egal */ }
+      Hist.data = null;
       await App.refreshAll();
+      if (Parts.detail) Parts.renderDetail(Parts.cur);
     }, envs, () => {
-      const r = App.ov && App.ov.last_report;
+      const r = (App.reports || [])[0];          // neuester Bericht, auch ein Teilbericht
       return {
-        lines: [['Preisstaffel', nf0.format(this.v.menge) + ' Stück'], ['Lieferanten', this.v.mouser ? 'LCSC und Mouser' : 'LCSC'],
+        lines: [['Bauteile', what], ['Preisstaffel', nf0.format(menge) + ' Stück'], ['Lieferanten', this.v.mouser ? 'LCSC und Mouser' : 'LCSC'],
           ['In die Bibliothek eingetragen', nicht ? 'nein (nur Bericht)' : 'ja – in KiCad die Bibliotheken neu laden'],
           ['Bericht', r ? r.path : App.logDir]],
         file: r ? r.path : null, fileLabel: 'Bericht öffnen',
       };
-    });
+    }, o.quiet);
   },
 
   async editMouserKey() {
@@ -561,11 +681,13 @@ const Tools = {
 
   // ------------------------------------------------------------ Ausführen
   // info(): liefert nach dem Lauf die Angaben für das Ergebnisfenster ({lines:[[Bezeichnung, Wert]], folder, file, url})
-  async run(title, script, args, after, envs, info) {
+  // quiet: Name für die Meldung am Ende; der Reiter wird nicht gewechselt und es erscheint kein Ergebnisfenster (nur bei Fehlern)
+  async run(title, script, args, after, envs, info, quiet) {
     if (this.running) { msg.info('Es läuft bereits: ' + this.runTitle); return; }
     this.resultInfo = info || null;
     if (!App.scriptsDir) { msg.error('Die Skripte sind nicht verfügbar.' + (App.scriptsError ? '\n\n' + App.scriptsError : '')); return; }
-    App.go('tools');
+    this.quiet = quiet || '';
+    if (!quiet) App.go('tools');
     $('#log').innerHTML = '';
     this.plain = '';
     this.runTitle = title;
@@ -579,6 +701,7 @@ const Tools = {
       await invoke('run_tool', { script, args, envs: envs || {} });
     } catch (e) {
       this.append('Red', 'FEHLER beim Start: ' + e + '\n');
+      if (quiet) msg.error('FEHLER beim Start: ' + e);
       this.after = null;
       this.setRunning(false);
     }
@@ -602,7 +725,7 @@ const Tools = {
     this.show('Preise & Lager prüfen');
     const kb = this.v.browser;
     this.v.browser = false;
-    try { await this.doPrices(); } finally { this.v.browser = kb; }
+    try { await this.doPrices({ all: true }); } finally { this.v.browser = kb; }
   },
 
   setRunning(r) {
@@ -672,6 +795,7 @@ const Tools = {
       dialog({ kind: 'error', title: 'Mit Fehlern beendet', html: `„${esc(this.runTitle)}“ ist mit Fehlern beendet.${table(proj)}<div class="muted" style="margin-top:8px">Die Details stehen im Protokoll unter Werkzeuge.</div>` });
       return;
     }
+    if (this.quiet) { const t2 = `${this.quiet}: Preise und Lagerbestand aktualisiert`; status(t2); toast(t2); return; }
     this.showResult(inf);
   },
 

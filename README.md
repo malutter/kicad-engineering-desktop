@@ -12,13 +12,15 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.2.16
+## What's new in 0.2.17
 
-- **Update ready button only when it is needed:** a newer version found with *Settings → Version → Check for
-  updates* no longer shows the **Update ready** button at the bottom left right away. It appears only after
-  leaving the settings without installing. If *Install update …* is clicked there, the button does not appear.
-- **Same at the start:** when the update question at the start is cancelled, the button appears; when the
-  update is installed right away, it does not.
+- **Stock history by source:** in the part details, click a source or the own stock to see only its history,
+  Ctrl+click to compare several. Every line has its own color. The check marks in front of LCSC and Mouser choose
+  which supplier is counted.
+- **Check prices & stock for a selection:** all parts, whole part groups (libraries) or single parts.
+- **Query one part:** right-click a part on the page *Parts* → *Query prices and stock*.
+- **Price break in the settings:** moved from the tool to *Settings → Prices and stock*.
+- **Reports:** a new column shows the price break each report was created with.
 
 ## Getting started
 
@@ -96,8 +98,22 @@ Windows, only a still picture is shown.
 |---|---|
 | Overview | See key figures, start KiCad and browse projects (tree and file list). Right-click a project for all tools. |
 | Tools | Run a tool (list below). The log is shown on the right. |
-| Parts | Search all parts with price, stock and status. Space opens the details. |
-| Reports | Open or delete price reports. *Open* works once a report is selected; *Show in Explorer* opens the reports folder or highlights the selected report. |
+| Parts | Search all parts with price, stock and status. Space opens the details, right-click → *Query prices and stock* updates the selected part. |
+| Reports | Open or delete price reports. The column *Price break* shows the quantity a report was created with. *Open* works once a report is selected; *Show in Explorer* opens the reports folder or highlights the selected report. |
+
+### Part details and stock history
+
+The *Stock* section lists the main source, the 2nd / 3rd source and the own stock. It controls the graph below:
+
+| Action | Graph shows |
+|---|---|
+| Nothing selected (default) | Total stock of all sources, LCSC + Mouser |
+| Click a source or *Own stock* | Only this history; click again for the total stock |
+| Ctrl+click | Several histories together, each in its own color |
+| Check mark in front of LCSC / Mouser | Whether this supplier is counted for its source |
+| Check mark in front of *Own stock* | Own stock in addition to the current graph |
+
+The history comes from the price reports; for the own stock also from the bookings in the Library Desktop.
 
 ### Projects
 
@@ -125,7 +141,7 @@ New projects and revisions get this layout:
 | Generate Gerber files | `cam-data\` in Gerber Standard, Gerber JLCPCB, ODB++ or IPC-2581 |
 | Generate pick & place | `production\bestueckung\`, general or JLCPCB format |
 | Check project | Traffic light for ERC, DRC, LCSC numbers, prices, stock and cost (HTML report in `.misc`) |
-| Check prices & stock | Updates price, stock and status of all parts from LCSC (and Mouser) |
+| Check prices & stock | Updates price, stock and status from LCSC (and Mouser) for all parts, part groups or single parts |
 | Set up KiCad | Registers the library, templates and `KICAD_LIBRARY` in KiCad |
 
 Tips:
@@ -134,6 +150,9 @@ Tips:
 - Fiducials, test points and programming ports never appear in a BOM.
 - Parts with status EOL, NRND or *Gesperrt* (locked) are reported in red.
 - Mouser needs a free API key (*Settings → Prices and stock*).
+- A query of part groups or single parts creates a *partial report*. It adds to the stock history but does not
+  count as a check of the whole library.
+- A new price break is always written for all parts together, so the library never mixes price breaks.
 
 ## Library Desktop
 
@@ -157,7 +176,7 @@ Tips:
 |---|---|
 | Folders | Library and project folder |
 | Appearance | Colors, scaling, sidebar animation (see [Appearance](#appearance)) |
-| Prices and stock | Critical stock level (red below it), Mouser on/off, Mouser API key |
+| Prices and stock | Price break (quantity the prices apply to), critical stock level (red below it), Mouser on/off, Mouser API key |
 | Check prices automatically | Daily or weekly at a set time |
 | Version | Installed and latest version, check at start, *Check for updates* |
 

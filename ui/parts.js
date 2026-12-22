@@ -83,6 +83,8 @@ function isNonPart(p) {
   if (ref === 'FID' || ref === 'TP') return true;
   return /fiducial|test[ _-]?point|testpunkt|passermarke|^prog_|[ :_]prog_|avr[ _-]?isp|arm[ _-]?swd|\bswd\b|\bisp\b|programmierport|programming[ _-]?port/i.test([p.symbol, prop(p, 'Value'), prop(p, 'Footprint')].join(' '));
 }
+// von „Preise & Lager prüfen“ abfragbar: Bauteil mit LCSC-Nummer (gleiche Regel wie in Check_Prices.ps1)
+function priceable(p) { return !p._np && /^C\d+$/i.test(prop(p, 'LCSC')); }
 // Status je Quelle: Hauptquelle im Feld „Lifecycle“ (von Hand gesetzt, wenn „Lifecycle Source“ mit „Benutzer“ beginnt),
 // 2./3. Quelle in „Lifecycle 2“ / „Lifecycle 3“ (aus „Preise & Lager prüfen“ bzw. der Abfrage). Der zuletzt aus dem
 // Internet ermittelte Status der Hauptquelle steht zusätzlich in „Lifecycle Auto“ (für „Zurück auf automatisch“).
@@ -157,6 +159,9 @@ function lcIcon(st, src) {
   return `<span class="lc ${d.cls}" title="${esc(d.label + ' – ' + d.text + (src ? '\nQuelle: ' + src : ''))}">${icon(d.ic)}</span>`;
 }
 
+// Hinweis an den anklickbaren Karten unter „Lager“ in den Details
+const PICK_TITLE = 'Anklicken: nur diesen Verlauf unten zeigen · Strg+Klick: mehrere Verläufe zusammen · erneut anklicken: Gesamtlager';
+
 const PART_COLS = [
   { key: 'st', head: 'Status', menu: 'Status (Ampel)', w: 34, num: true, html: p => lcIcon(lcOf(p), lcSrc(p)), headHtml: () => icon('dot', 'lc-head'),
     get: p => { const d = LIFECYCLE[lcOf(p)]; return d ? d.rank : -1; }, text: p => lcOf(p) || 'unbekannt' },
@@ -192,6 +197,7 @@ const Parts = {
   detGen: 0,
   svgCache: {},
   expanded: new Set(), // aufgeklappte Bauteile mit weiteren Quellen (partKey)
+  histSel: { key: '', shown: new Set(['all']), off: new Set() },   // Auswahl im Lagerverlauf der Details (siehe bindHistory)
   pdH: {},             // Höhe der Vorschau Symbol/Footprint im Detailbereich
 
   async build() {
@@ -553,6 +559,7 @@ const Parts = {
     const fp = prop(p, 'Footprint').trim();
     const own = Lager.get(p);
     const srcs = partSources(p);
+    if (this.histSel.key !== partKey(p)) this.histSel = { key: partKey(p), shown: new Set(['all']), off: new Set() };
     const field = (k, v) => v ? `<div class="k">${esc(k)}</div><div class="v selectable">${esc(v)}</div>` : '';
     el.innerHTML = `<div class="pd-head"><div class="pd-t">${esc(p.symbol)}</div><div class="muted small">${esc(p.library)}</div></div>
       <div class="pd-prev"><div class="pd-img" id="pdSym"><span class="muted small">Symbol wird gezeichnet …</span></div><div class="pd-grip" data-k="sym"></div>
@@ -562,7 +569,7 @@ const Parts = {
       <div class="pd-sec">Lager${srcs.length > 1 ? `<span class="pd-sec-n">${srcs.length}</span>` : ''}</div>
       <div class="pd-srcs">${srcs.map(sr => this.sourceHtml(sr, srcs)).join('')}</div>
       ${p._alt.length ? '' : '<div class="muted small">Keine 2. oder 3. Quelle eingetragen (wird im Library Desktop gepflegt).</div>'}
-      <div class="pd-own"><div class="pd-own-t">Eigenes Lager</div>
+      <div class="pd-own pd-pick" data-src="own" tabindex="0" title="${esc(PICK_TITLE)}"><div class="pd-own-t"><label class="check pd-cb" title="Im Lagerverlauf anzeigen"><input type="checkbox" data-own></label>Eigenes Lager</div>
         <div class="d-info pd-info"><div class="k">Bestand</div><div class="v">${own >= 0 ? nf0.format(own) + ' Stück' : '<span class="muted">nicht erfasst</span>'}</div></div>
       </div>
       <div class="pd-sec">Lagerverlauf</div><div id="pdHist"><span class="muted small">wird aus den Berichten gelesen …</span></div>
@@ -586,16 +593,7 @@ const Parts = {
       .then(u => { put('pdSym', `<img src="${u}" alt="Symbol" draggable="false">`); const b = $('#pdSym', el); if (gen === this.detGen && b && $('img', b)) makeZoomable(b, $('img', b)); }).catch(e => put('pdSym', `<span class="muted small">Keine Vorschau: ${esc(String(e)).slice(0, 160)}</span>`));
     if (fp) this.svg('fp', fp, () => invoke('render_footprint', { lib: App.lib, fp }))
       .then(u => { put('pdFp', `<img src="${u}" alt="Footprint" draggable="false">`); const b = $('#pdFp', el); if (gen === this.detGen && b && $('img', b)) makeZoomable(b, $('img', b)); }).catch(e => put('pdFp', `<span class="muted small">Keine Vorschau: ${esc(String(e)).slice(0, 160)}</span>`));
-    Hist.load().then(m => {
-      const pts = (m[partKey(p)] || []).map(x => Object.assign({}, x, { total: histTotal(x) }));
-      if (!pts.length) { put('pdHist', '<span class="muted small">Noch keine Preisberichte mit diesem Bauteil.</span>'); return; }
-      const last = pts[pts.length - 1];
-      put('pdHist', `<div class="pd-chart-h"><span>Gesamtlager (LCSC + Mouser${srcs.length > 1 ? ', alle Quellen' : ''})</span><b>${last.total >= 0 ? nf0.format(last.total) + ' Stück' : '–'}</b></div><div class="pd-chart" id="pdChT"></div>
-        <div class="muted small">${pts.length} Berichte, ${fmtDate(pts[0].t).slice(0, 10)} bis ${fmtDate(last.t).slice(0, 10)} · Punkt überfahren oder anklicken für Datum, Bestand und Aufschlüsselung</div>`);
-      if (gen !== this.detGen) return;
-      const ct = $('#pdChT', el);
-      if (ct) stockChart(ct, pts, 'total', { tip: x => histBreakdownHtml(x, srcs) });
-    });
+    this.bindHistory(p, srcs, el, gen);
     Usage.of(p).then(us => {
       if (!us.length) { put('pdUse', '<span class="muted small">In keinem Projekt unter dem Projektordner.</span>'); return; }
       put('pdUse', '<div class="pd-use">' + us.map((u, i) => `<a href="#" data-u="${i}">${icon('project')}<span>${esc(u.project)}</span><span class="muted small">${u.count}×</span></a>`).join('') + '</div>');
@@ -603,21 +601,123 @@ const Parts = {
     }).catch(() => put('pdUse', '<span class="muted small">Projekte konnten nicht durchsucht werden.</span>'));
   },
 
+  // Lagerverlauf in den Details: Die Karten unter „Lager“ (Quellen und eigenes Lager) wählen, welche Linien der Graph zeigt.
+  // Klick = nur diese Karte (erneuter Klick: zurück zum Gesamtlager), Strg+Klick = mehrere, je Karte eine Linie in eigener Farbe.
+  // Die Häkchen vor LCSC und Mouser bestimmen, welche Lieferanten in die Linie ihrer Quelle (und ins Gesamtlager) eingehen.
+  // histSel.shown: 'all' (Gesamtlager, Standard), 1/2/3 (Quelle) und 'own'; histSel.off: abgewählte Lieferanten („1L“, „2M“ …)
+  bindHistory(p, srcs, el, gen) {
+    const st = this.histSel;
+    const cards = $$('.pd-pick', el);
+    const idOf = c => c.dataset.src === 'own' ? 'own' : +c.dataset.src;
+    let points = null;            // Berichtspunkte des Bauteils, null = noch nicht gelesen
+    const update = () => {
+      cards.forEach(c => {
+        const on = st.shown.has(idOf(c));
+        c.classList.toggle('on', on);
+        c.setAttribute('aria-pressed', on);
+      });
+      $$('.pd-cb input[data-sup]', el).forEach(i => { i.checked = !st.off.has(i.dataset.sup); });
+      $('.pd-cb input[data-own]', el).checked = st.shown.has('own');
+      if (points && gen === this.detGen) this.drawHistory(p, srcs, $('#pdHist', el), points);
+    };
+    const pick = (id, multi) => {
+      if (!multi) {
+        const only = st.shown.size === 1 && st.shown.has(id);
+        st.shown = new Set([only ? 'all' : id]);
+      } else {
+        if (st.shown.has(id)) st.shown.delete(id); else st.shown.add(id);
+        if (id !== 'own') st.shown.delete('all');       // einzelne Quellen ersetzen das Gesamtlager
+        if (!st.shown.size) st.shown.add('all');
+      }
+      update();
+    };
+    cards.forEach(c => {
+      c.addEventListener('click', e => {
+        if (e.target.closest('.pd-cb')) return;
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed && c.contains(sel.anchorNode)) return;     // Text markiert (z. B. Bestellnummer), kein Klick
+        pick(idOf(c), e.ctrlKey || e.metaKey);
+      });
+      c.addEventListener('keydown', e => {
+        if (e.target !== c || (e.key !== 'Enter' && e.key !== ' ')) return;
+        e.preventDefault();
+        pick(idOf(c), e.ctrlKey || e.metaKey);
+      });
+    });
+    $('.pd-cb input[data-own]', el).onchange = () => pick('own', true);
+    $$('.pd-cb input[data-sup]', el).forEach(i => i.onchange = () => {
+      const k = i.dataset.sup, n = +k[0];
+      if (i.checked) st.off.delete(k); else st.off.add(k);
+      // ein Lieferant je Quelle bleibt gewählt: beim Abwählen des letzten wechselt die Auswahl auf den anderen
+      const sib = $$(`.pd-cb input[data-sup^="${n}"]`, el).map(x => x.dataset.sup);
+      if (sib.every(x => st.off.has(x))) st.off.delete(sib.find(x => x !== k) || k);
+      // Häkchen einer Quelle, die der Graph gerade nicht zeigt: diese Quelle anzeigen
+      if (!st.shown.has('all') && !st.shown.has(n)) st.shown = new Set([n]);
+      update();
+    });
+    update();
+    Promise.all([Hist.load(), StockMeta.log.length ? null : StockMeta.load().catch(() => {})]).then(([m]) => {
+      if (gen !== this.detGen) return;
+      points = m[partKey(p)] || [];
+      update();
+    });
+  },
+
+  // Linien des Lagerverlaufs nach der Auswahl in histSel zeichnen
+  drawHistory(p, srcs, box, points) {
+    const st = this.histSel;
+    const series = [];
+    const add = (id, ns, name, cls) => {
+      const rows = $$('.pd-cb input[data-sup]').map(i => i.dataset.sup).filter(k => ns.includes(+k[0]));
+      const sup = d => rows.some(k => k[1] === d && !st.off.has(k));
+      const part = rows.some(k => st.off.has(k));
+      const which = !part && id === 'all' ? 'LCSC + Mouser' : [sup('L') && 'LCSC', sup('M') && 'Mouser'].filter(Boolean).join(' + ');
+      const tail = id === 'all' && srcs.length > 1 ? (part ? ', ausgewählte Lieferanten' : ', alle Quellen') : '';
+      series.push({ id, cls, label: name + (which ? ` (${which}${tail})` : ''),
+        pts: points.map(x => Object.assign({}, x, { v: histStock(x, ns, st.off) })).filter(x => x.v >= 0) });
+    };
+    if (st.shown.has('all')) add('all', srcs.map(s => s.n), 'Gesamtlager', 'sc-c1');
+    srcs.forEach(s => { if (st.shown.has(s.n)) add(s.n, [s.n], s.label, 'sc-c' + s.n); });
+    if (st.shown.has('own')) series.push({ id: 'own', cls: 'sc-own', label: 'Eigenes Lager', pts: ownHistory(p, points) });
+    const pts = series.flatMap(s => s.pts);
+    if (!pts.length) {
+      box.innerHTML = `<span class="muted small">${st.shown.has('own') && st.shown.size === 1 ? 'Für dieses Bauteil ist kein eigener Bestand erfasst.' : 'Noch keine Preisberichte mit diesem Bauteil.'}</span>`;
+      return;
+    }
+    const multi = series.length > 1;
+    const head = series.map(s => {
+      const last = s.pts[s.pts.length - 1];
+      return `<div class="pd-chart-h">${multi ? `<span class="sc-key ${s.cls}"></span>` : ''}<span>${esc(s.label)}</span><b>${last ? nf0.format(last.v) + ' Stück' : '–'}</b></div>`;
+    }).join('');
+    const ownOnly = !multi && series[0].id === 'own';
+    const reps = new Set(series.filter(s => s.id !== 'own').flatMap(s => s.pts.map(x => x.t)));
+    const from = Math.min(...pts.map(x => x.t)), to = Math.max(...pts.map(x => x.t));
+    const span = `${fmtDate(from).slice(0, 10)} bis ${fmtDate(to).slice(0, 10)}`;
+    box.innerHTML = `${head}<div class="pd-chart" id="pdChT"></div><div class="muted small">${ownOnly
+      ? `Buchungen und Preisberichte, ${span} · Punkt überfahren oder anklicken für Datum und Bestand`
+      : `${reps.size} Berichte, ${span} · Punkt überfahren oder anklicken für Datum, Bestand und Aufschlüsselung`}</div>`;
+    const shown = series[0].id === 'all' ? srcs : srcs.filter(s => s.n === series[0].id);
+    stockChart($('#pdChT', box), series, {
+      xTitle: st.shown.has('own') ? 'Datum' : null, prevText: ownOnly ? 'seit dem Stand davor' : null,
+      tip: ownOnly ? null : x => histBreakdownHtml(x, shown, st.off),
+    });
+  },
+
   // eine Bezugsquelle in den Details: Bauteil, Status, LCSC und Mouser mit Preis und Lager (günstigster Preis grün)
   sourceHtml(sr, srcs) {
     const prices = srcs.flatMap(x => [x.price, x.mprice]).filter(v => !isNaN(v) && v > 0);
     const best = prices.length > 1 ? Math.min(...prices) : NaN;
     const min = this.lagerMin();
-    const dist = (name, nr, price, stock) => nr || price > 0 || stock >= 0
-      ? `<div class="pd-src-d"><span class="pd-src-dn">${name}</span><span class="selectable mono small">${esc(nr || '–')}</span>
+    const dist = (d, name, nr, price, stock) => nr || price > 0 || stock >= 0
+      ? `<div class="pd-src-d"><label class="check pd-cb pd-src-dn" title="Im Lagerverlauf berücksichtigen"><input type="checkbox" data-sup="${sr.n}${d}" checked>${name}</label><span class="selectable mono small">${esc(nr || '–')}</span>
           <span class="pd-src-pr${price === best ? ' best' : ''}">${!isNaN(price) ? nf4.format(price) + ' €' : ''}</span>
           <span class="pd-src-st${stock >= 0 && stock < min ? ' low' : ''}">${stock >= 0 ? nf0.format(stock) + ' Stk.' : '–'}</span></div>` : '';
     const st = sr.st ? LIFECYCLE[sr.st] : null;
-    return `<div class="pd-src${sr.n === 1 ? ' main' : ''}">
+    return `<div class="pd-src pd-pick${sr.n === 1 ? ' main' : ''}" data-src="${sr.n}" tabindex="0" title="${esc(PICK_TITLE)}">
       <div class="pd-src-h"><span class="pd-src-n n${sr.n}">${sr.n === 1 ? 'H' : sr.n}</span><span class="pd-src-l">${esc(sr.label)}</span>
         ${lcIcon(sr.st, '')}<span class="muted small">${esc(st ? st.label : 'Status unbekannt')}</span></div>
       <div class="pd-src-p selectable" title="${esc(sr.part)}">${esc(sr.part)}</div>
-      ${dist('LCSC', sr.lcsc, sr.price, sr.stock)}${dist('Mouser', sr.mouser, sr.mprice, sr.mstock)}
+      ${dist('L', 'LCSC', sr.lcsc, sr.price, sr.stock)}${dist('M', 'Mouser', sr.mouser, sr.mprice, sr.mstock)}
     </div>`;
   },
 
@@ -753,6 +853,7 @@ const Parts = {
         ? { label: `Datenblätter öffnen (Ordner mit ${p._alt.length + 1} Bauteilen)`, icon: 'datasheet', bold: true, key: 'Eingabe', action: () => this.openDatasheet(p) }
         : { label: 'Datenblatt öffnen', icon: 'datasheet', bold: true, key: 'Eingabe', disabled: !fExists && !this.datasheetUrl(p), action: () => this.openDatasheet(p) },
       { label: 'Details anzeigen', icon: 'info', key: 'Leertaste', action: () => this.showDetails(p) },
+      { label: priceable(p) ? 'Preise und Lagerbestand abfragen' : 'Preise und Lagerbestand abfragen   (keine LCSC-Nummer)', icon: 'refresh', disabled: !priceable(p) || Tools.running, action: () => Tools.queryPart(p) },
       '-',
       { header: 'Alternativen suchen' },
       { label: 'Bei LCSC   (' + altQuery(p) + ')', icon: 'search', action: () => searchAlternatives(p, 'lcsc') },

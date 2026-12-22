@@ -50,28 +50,49 @@ function niceStep(raw) {
   const m = raw / p;
   return Math.max(1, (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p);
 }
-// Gesamtlager eines Berichtspunkts: LCSC + Mouser der Hauptquelle und (ab 0.2.3 im Bericht) der weiteren Quellen
-function histTotal(x) {
+// Lager einer Bezugsquelle (n = 1 Hauptquelle, 2/3 weitere Quelle) in einem Berichtspunkt je Lieferant, -1 = unbekannt
+function histSource(x, n) {
+  return n === 1 ? { L: x.stock, M: x.mstock } : { L: ((x.alt || {})[n] || { l: -1 }).l, M: ((x.alt || {})[n] || { m: -1 }).m };
+}
+// Lager eines Berichtspunkts: Summe der Quellen ns über alle Lieferanten, die nicht in off stehen („1L“ = Hauptquelle bei LCSC); -1 = unbekannt
+function histStock(x, ns, off) {
   let t = -1;
-  [x.stock, x.mstock, ...Object.values(x.alt || {}).flatMap(a => [a.l, a.m])].forEach(v => { if (v >= 0) t = (t < 0 ? 0 : t) + v; });
+  ns.forEach(n => {
+    const s = histSource(x, n);
+    ['L', 'M'].forEach(d => { if (s[d] >= 0 && !off.has(n + d)) t = (t < 0 ? 0 : t) + s[d]; });
+  });
   return t;
 }
-// Aufschlüsselung eines Berichtspunkts nach Bauteil und Distributor (für den Tooltip des Lagerverlaufs)
-function histBreakdownHtml(x, srcs) {
-  const val = v => v >= 0 ? nf0.format(v) : '–';
+// Aufschlüsselung eines Berichtspunkts nach Bauteil und Distributor (für den Tooltip des Lagerverlaufs);
+// abgewählte Lieferanten stehen blass in der Tabelle
+function histBreakdownHtml(x, srcs, off) {
+  const cell = (n, d, v) => `<td class="num${off.has(n + d) ? ' off' : ''}">${v >= 0 ? nf0.format(v) : '–'}</td>`;
   const rows = srcs.map(s => {
-    const a = s.n === 1 ? { l: x.stock, m: x.mstock } : (x.alt || {})[s.n] || { l: -1, m: -1 };
-    return `<tr><td>${esc(s.label)}<div class="muted">${esc(s.part)}</div></td><td class="num">${val(a.l)}</td><td class="num">${val(a.m)}</td></tr>`;
+    const a = histSource(x, s.n);
+    return `<tr><td>${esc(s.label)}<div class="muted">${esc(s.part)}</div></td>${cell(s.n, 'L', a.L)}${cell(s.n, 'M', a.M)}</tr>`;
   }).join('');
-  const old = srcs.length > 1 && !x.alt ? '<div class="muted">Bericht ohne Lager der weiteren Quellen (vor Version 0.2.3)</div>' : '';
+  const old = srcs.some(s => s.n > 1) && !x.alt ? '<div class="muted">Bericht ohne Lager der weiteren Quellen (vor Version 0.2.3)</div>' : '';
   return `<table class="sc-tip-t"><thead><tr><th></th><th>LCSC</th><th>Mouser</th></tr></thead><tbody>${rows}</tbody></table>${old}`;
 }
+// Verlauf des eigenen Lagers: Stand in den Preisberichten, Buchungen (stock_log.json) und heutiger Bestand
+function ownHistory(p, reports) {
+  const pts = reports.filter(x => x.own >= 0).map(x => ({ t: x.t, v: x.own }));
+  const k = partKey(p), key = Lager.key(p);
+  StockMeta.log.forEach(e => { const t = new Date(e.t).getTime(); if ((e.part === k || e.key === key) && e.n >= 0 && !isNaN(t)) pts.push({ t, v: +e.n }); });
+  const now = Lager.get(p);
+  if (now >= 0) pts.push({ t: Date.now(), v: now });
+  return pts.sort((a, b) => a.t - b.t);
+}
 
-// opts.tip(punkt) liefert zusätzliches HTML für den Tooltip (z. B. die Aufschlüsselung des Gesamtlagers)
-function stockChart(box, points, key, opts) {
+// series: [{ label, cls (Farbe, siehe style.css), pts: [{ t, v, … }] }], Punkte nach Zeit sortiert, eine gemeinsame y-Achse.
+// opts.tip(punkt) liefert bei einer einzelnen Linie zusätzliches HTML für den Tooltip (Aufschlüsselung), opts.xTitle die Achsenbeschriftung
+function stockChart(box, series, opts) {
   opts = opts || {};
-  const pts = points.filter(p => !isNaN(p[key]) && p[key] >= 0);
-  if (!pts.length) { box.innerHTML = '<div class="muted small">keine Daten</div>'; return; }
+  series = series.filter(s => s.pts.length);
+  if (!series.length) { box.innerHTML = '<div class="muted small">keine Daten</div>'; return; }
+  const all = series.flatMap(s => s.pts);
+  const times = [...new Set(all.map(p => p.t))].sort((a, b) => a - b);
+  const single = series.length === 1;
   box.classList.add('stock-chart');
   const day = t => { const d = new Date(t); return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${String(d.getFullYear()).slice(2)}`; };
   let pinned = -1, ro = null;
@@ -80,9 +101,9 @@ function stockChart(box, points, key, opts) {
     const W = Math.max(220, Math.floor(box.clientWidth) || 300), H = 160;
     const L = 50, R = 12, T = 10, B = 40;
     const pw = W - L - R, ph = H - T - B;
-    let x0 = Math.min(...pts.map(p => p.t)), x1 = Math.max(...pts.map(p => p.t));
+    let x0 = times[0], x1 = times[times.length - 1];
     if (x1 === x0) { x0 -= 43200000; x1 += 43200000; }
-    let y0 = Math.min(...pts.map(p => p[key])), y1 = Math.max(...pts.map(p => p[key]));
+    let y0 = Math.min(...all.map(p => p.v)), y1 = Math.max(...all.map(p => p.v));
     if (y1 === y0) { const d = Math.max(1, Math.round(y0 * 0.1)); y0 = Math.max(0, y0 - d); y1 += d; }
     const step = niceStep((y1 - y0) / 4);
     y0 = Math.floor(y0 / step) * step; y1 = Math.ceil(y1 / step) * step;
@@ -101,24 +122,37 @@ function stockChart(box, points, key, opts) {
       g += `<line class="sc-tick" x1="${x}" x2="${x}" y1="${T + ph}" y2="${T + ph + 4}"/><text class="sc-lbl" x="${x}" y="${T + ph + 15}" text-anchor="${anchor}">${day(t)}</text>`;
     }
     g += `<line class="sc-axis" x1="${L}" x2="${L + pw}" y1="${T + ph}" y2="${T + ph}"/><line class="sc-axis" x1="${L}" x2="${L}" y1="${T}" y2="${T + ph}"/>`;
-    g += `<text class="sc-title" x="${L + pw / 2}" y="${H - 4}" text-anchor="middle">Datum des Preisberichts</text>`;
+    g += `<text class="sc-title" x="${L + pw / 2}" y="${H - 4}" text-anchor="middle">${esc(opts.xTitle || 'Datum des Preisberichts')}</text>`;
     g += `<text class="sc-title" transform="translate(11 ${T + ph / 2}) rotate(-90)" text-anchor="middle">Lager (Stück)</text>`;
-    const d = pts.map((p, i) => (i ? 'L' : 'M') + sx(p.t).toFixed(1) + ' ' + sy(p[key]).toFixed(1)).join(' ');
-    const dots = pts.map((p, i) => `<circle class="sc-dot" data-i="${i}" cx="${sx(p.t).toFixed(1)}" cy="${sy(p[key]).toFixed(1)}" r="3.5"/>`).join('');
+    const lines = series.map(s => {
+      const d = s.pts.map((p, i) => (i ? 'L' : 'M') + sx(p.t).toFixed(1) + ' ' + sy(p.v).toFixed(1)).join(' ');
+      return `<g class="sc-s ${s.cls}"><path class="sc-line" d="${d}"/>${s.pts.map(p => `<circle class="sc-dot" data-t="${p.t}" cx="${sx(p.t).toFixed(1)}" cy="${sy(p.v).toFixed(1)}" r="3.5"/>`).join('')}</g>`;
+    }).join('');
     box.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${g}<line class="sc-cross" x1="0" x2="0" y1="${T}" y2="${T + ph}" visibility="hidden"/>`
-      + `<path d="${d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>${dots}`
+      + lines
       + `<rect class="sc-hit" x="${L - 8}" y="0" width="${pw + 16}" height="${T + ph + 6}" fill="transparent"/></svg><div class="sc-tip" hidden></div>`;
     const svg = $('svg', box), tip = $('.sc-tip', box), cross = $('.sc-cross', box), hit = $('.sc-hit', box);
     const show = i => {
       $$('.sc-dot.on', box).forEach(c => c.classList.remove('on'));
       if (i < 0) { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); return; }
-      const p = pts[i], x = sx(p.t), y = sy(p[key]);
-      $(`.sc-dot[data-i="${i}"]`, box).classList.add('on');
+      const t = times[i], x = sx(t);
+      $$(`.sc-dot[data-t="${t}"]`, box).forEach(c => c.classList.add('on'));
       cross.setAttribute('x1', x); cross.setAttribute('x2', x); cross.setAttribute('visibility', 'visible');
-      const prev = i > 0 ? p[key] - pts[i - 1][key] : null;
-      tip.innerHTML = `<div class="muted">${esc(fmtDate(p.t))}</div><b>${nf0.format(p[key])} Stück</b>`
-        + (prev != null ? `<div class="${prev < 0 ? 'down' : prev > 0 ? 'up' : 'muted'}">${prev > 0 ? '+' : ''}${nf0.format(prev)} seit dem Bericht davor</div>` : '')
-        + (opts.tip ? opts.tip(p) : '')
+      // Stand je Linie zu diesem Zeitpunkt (ohne eigenen Punkt: der letzte davor)
+      const at = series.map(s => { let k = -1; s.pts.forEach((p, j) => { if (p.t <= t) k = j; }); return k; });
+      let body, y;
+      if (single) {
+        const s = series[0], k = at[0], p = s.pts[k], prev = k > 0 ? p.v - s.pts[k - 1].v : null;
+        y = sy(p.v);
+        body = `<b>${nf0.format(p.v)} Stück</b>`
+          + (prev != null ? `<div class="${prev < 0 ? 'down' : prev > 0 ? 'up' : 'muted'}">${prev > 0 ? '+' : ''}${nf0.format(prev)} ${esc(opts.prevText || 'seit dem Bericht davor')}</div>` : '')
+          + (opts.tip ? opts.tip(p) : '');
+      } else {
+        const known = series.map((s, j) => at[j] >= 0 ? s.pts[at[j]].v : null);
+        y = Math.min(...known.filter(v => v != null).map(sy));
+        body = `<table class="sc-tip-t">${series.map((s, j) => `<tr><td><span class="sc-key ${s.cls}"></span>${esc(s.label)}</td><td class="num"><b>${known[j] != null ? nf0.format(known[j]) : '–'}</b></td></tr>`).join('')}</table>`;
+      }
+      tip.innerHTML = `<div class="muted">${esc(fmtDate(t))}</div>${body}`
         + (pinned === i ? '<div class="muted">festgehalten – erneut klicken zum Lösen</div>' : '');
       tip.hidden = false;
       const tw = tip.offsetWidth, th = tip.offsetHeight;
@@ -128,18 +162,18 @@ function stockChart(box, points, key, opts) {
     const nearest = e => {
       const r = svg.getBoundingClientRect(), mx = e.clientX - r.left;
       let best = 0, bd = Infinity;
-      pts.forEach((p, i) => { const dd = Math.abs(sx(p.t) - mx); if (dd < bd) { bd = dd; best = i; } });
+      times.forEach((t, i) => { const dd = Math.abs(sx(t) - mx); if (dd < bd) { bd = dd; best = i; } });
       return best;
     };
     hit.addEventListener('mousemove', e => { if (pinned < 0) show(nearest(e)); });
     hit.addEventListener('mouseleave', () => { if (pinned < 0) show(-1); });
     hit.addEventListener('click', e => { const i = nearest(e); pinned = pinned === i ? -1 : i; show(i); });
-    if (pinned >= 0 && pinned < pts.length) show(pinned);
+    if (pinned >= 0 && pinned < times.length) show(pinned);
   };
   draw();
   if (window.ResizeObserver) {
     let lw = box.clientWidth;
-    ro = new ResizeObserver(() => { if (Math.abs(box.clientWidth - lw) > 2) { lw = box.clientWidth; draw(); } });
+    ro = new ResizeObserver(() => { if (!box.isConnected) { ro.disconnect(); return; } if (Math.abs(box.clientWidth - lw) > 2) { lw = box.clientWidth; draw(); } });
     ro.observe(box);
   }
 }
@@ -154,20 +188,22 @@ const Hist = {
     this.loading = (async () => {
       const map = {}, times = [];
       try {
-        const reps = (await invoke('reports', { lib: App.lib }))
-          .filter(r => /^(prices|preise)_\d{4}-\d{2}-\d{2}_\d{4}\.html$/i.test(r.name)).slice(0, 60).reverse();
+        // die neuesten 60 vollständigen Berichte und dazu bis zu 100 Teilberichte (Abfrage einzelner Bauteile oder Gruppen)
+        const RX = /^(?:prices|preise)_(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})(_partial(?:-(\d+))?)?\.html$/i;
+        const found = (await invoke('reports', { lib: App.lib })).map(r => ({ r, m: RX.exec(r.name) })).filter(x => x.m)
+          .map(({ r, m }) => ({ path: r.path, partial: !!m[6], t: new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime() + (m[7] ? +m[7] * 1000 : 0) }));
+        const reps = [...found.filter(r => !r.partial).slice(0, 60), ...found.filter(r => r.partial).slice(0, 100)].sort((a, b) => a.t - b.t);
         for (const r of reps) {
-          const m = r.name.match(/(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})/);
-          const t = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime();
+          const t = r.t;
           let html;
           try { html = await invoke('read_text', { path: r.path }); } catch { continue; }
           const doc = new DOMParser().parseFromString(html, 'text/html');
           const ths = [...doc.querySelectorAll('thead th')].map(x => x.textContent.trim());
           const ix = re => ths.findIndex(x => re.test(x));
           const iB = ix(/^Bibliothek$/), iS = ix(/^Symbol$/), iP = ix(/^LCSC (EUR|€|USD)/i), iSt = ix(/^LCSC Lager/i),
-            iMP = ix(/^Mouser (EUR|€)/i), iMS = ix(/^Mouser Lager/i);
+            iMP = ix(/^Mouser (EUR|€)/i), iMS = ix(/^Mouser Lager/i), iO = ix(/^Eigenes Lager/i);
           if (iS < 0) continue;
-          times.push(t);
+          if (!r.partial) times.push(t);
           doc.querySelectorAll('tbody tr').forEach(tr => {
             const td = [...tr.children].map(x => x.textContent.trim());
             if (!td[iS]) return;
@@ -183,21 +219,23 @@ const Hist = {
             (map[key] = map[key] || []).push({
               t, price: iP >= 0 ? deNum(td[iP]) : NaN, stock: iSt >= 0 ? deStock(td[iSt]) : -1,
               mprice: iMP >= 0 ? deNum(td[iMP]) : NaN, mstock: iMS >= 0 ? deStock(td[iMS]) : -1, alt,
+              own: iO >= 0 ? deStock(td[iO]) : -1, partial: r.partial,
             });
           });
         }
       } catch (e) { console.warn(e); }
       this.data = map;
-      this.times = times;    // Zeitpunkte der gelesenen Preisberichte, älteste zuerst
+      this.times = times;    // Zeitpunkte der gelesenen vollständigen Preisberichte, älteste zuerst
       this.loading = null;
       return map;
     })();
     return this.loading;
   },
-  // Änderungen zwischen den beiden letzten Berichten
+  // Änderungen zwischen den beiden letzten vollständigen Berichten
   changes() {
     const out = [];
-    for (const [key, pts] of Object.entries(this.data || {})) {
+    for (const [key, all] of Object.entries(this.data || {})) {
+      const pts = all.filter(x => !x.partial);
       if (pts.length < 2) continue;
       const a = pts[pts.length - 2], b = pts[pts.length - 1];
       const dp = !isNaN(a.price) && !isNaN(b.price) && a.price > 0 ? (b.price - a.price) / a.price : 0;
@@ -371,10 +409,35 @@ const SettingsPage = {
     lm.addEventListener('change', lmUpd);
     lm.addEventListener('keydown', e => { if (e.key === 'Enter' && !lmBtn.disabled) applyLagerMin(); });
     lmUpd();
+    // Preisstaffel: Stückzahl, für die „Preise & Lager prüfen“ die Preise einträgt (ebenfalls erst mit „Übernehmen“)
+    const pq = h(`<input class="field" type="number" min="1" step="1" value="${Tools.priceQty()}">`);
+    const pqVal = () => { const n = parseInt(pq.value, 10); return isNaN(n) || n < 1 ? null : n; };
+    const pqBtn = btn('check', 'Übernehmen', () => applyPq(), 'primary');
+    const pqHint = h('<div class="hint-text"></div>');
+    const pqUpd = () => {
+      const n = pqVal();
+      pqBtn.disabled = n == null || n === Tools.priceQty();
+      pqHint.hidden = !Tools.mengeChanged();
+      pqHint.textContent = `In der Bibliothek stehen noch Preise für ${nf0.format(Parts.lastMenge)} Stück. Bei der nächsten Prüfung aller Bauteile werden sie für ${nf0.format(Tools.priceQty())} Stück neu eingetragen.`;
+    };
+    const applyPq = async () => {
+      const n = pqVal();
+      if (n == null || n === Tools.priceQty()) return;
+      pqBtn.disabled = true;
+      await Tools.setPriceQty(n);
+      pqUpd();
+      toast(`Preisstaffel: ${nf0.format(n)} Stück`);
+    };
+    pq.addEventListener('input', pqUpd);
+    pq.addEventListener('change', pqUpd);
+    pq.addEventListener('keydown', e => { if (e.key === 'Enter' && !pqBtn.disabled) applyPq(); });
+    pqUpd();
     const keyBtn = btn('key', 'Mouser-API-Key …', () => Tools.editMouserKey());
     const mouserRow = srow('Mouser:', chk('Mouser-Datensätze bei „Preise & Lager prüfen“ abfragen', Tools.v.mouser, v => { Tools.v.mouser = v; Settings.set('UseMouser', v ? '1' : '0'); App.useMouser = v; }), keyBtn);
     mouserRow.classList.add('mouser-row');
-    sec('Preise und Lager', 'Grenzwerte, Lieferanten', [
+    sec('Preise und Lager', 'Preisstaffel, Grenzwerte, Lieferanten', [
+      srow('Preisstaffel:', [pq, h('<span class="muted">Stück</span>')], pqBtn),
+      pqHint,
       srow('Kritischer Lagerbestand:', [lm, h('<span class="muted">Stück</span>')], lmBtn),
       mouserRow,
     ]);

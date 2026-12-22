@@ -395,16 +395,16 @@ const App = {
       </div>
       <div class="changes" id="rpChanges" hidden></div>
       <div class="table-wrap" id="rpWrap" tabindex="0">
-        <table class="grid" id="rpTable"><colgroup><col><col><col><col></colgroup>
-        <thead><tr><th>Datei</th><th>Art</th><th>Datum</th><th style="text-align:right">Größe</th></tr></thead><tbody id="rpBody"></tbody></table>
+        <table class="grid" id="rpTable"><colgroup><col><col><col><col><col></colgroup>
+        <thead><tr><th>Datei</th><th>Art</th><th style="text-align:right">Preisstaffel</th><th>Datum</th><th style="text-align:right">Größe</th></tr></thead><tbody id="rpBody"></tbody></table>
       </div></div>`));
     this.reportSel = null;          // zuletzt angeklickter Bericht (Anker für Umschalt-Klick)
     this.reportSet = new Set();     // markierte Berichte (Strg-/Umschalt-Klick, Strg+A)
     // Spaltenbreiten per Ziehen, gespeichert
-    Settings.get('TauriReportCols3').then(v => {
-      let w = [340, 160, 150, 90];
-      try { const s = JSON.parse(v || 'null'); if (Array.isArray(s) && s.length === 4) w = s.map(x => Math.max(40, +x || 100)); } catch { /* Standard */ }
-      attachColResize($('#rpTable'), w, ww => Settings.set('TauriReportCols3', JSON.stringify(ww)));
+    Settings.get('TauriReportCols4').then(v => {
+      let w = [340, 200, 110, 150, 90];
+      try { const s = JSON.parse(v || 'null'); if (Array.isArray(s) && s.length === 5) w = s.map(x => Math.max(40, +x || 100)); } catch { /* Standard */ }
+      attachColResize($('#rpTable'), w, ww => Settings.set('TauriReportCols4', JSON.stringify(ww)));
     });
     $('#rpOpen').onclick = () => this.openReport();
     // ohne Auswahl den Berichtsordner öffnen; ist ein Bericht ausgewählt, ist er im Explorer markiert
@@ -415,7 +415,7 @@ const App = {
       else if (this.reports && this.reports.length) showInExplorer(P.dir(this.reports[0].path));
     };
     $('#rpLatest').onclick = () => {
-      const r = (this.reports || []).find(x => /^(prices|preise)_.*\.html$/i.test(x.name));
+      const r = (this.reports || [])[0];
       if (r) openPath(r.path); else msg.info('Es gibt noch keinen Preisbericht.');
     };
     $('#rpWrap').addEventListener('keydown', e => {
@@ -455,13 +455,14 @@ const App = {
     if (this.page === 'reports') this.fillChanges();
     const kind = n => {
       const x = P.ext(n);
-      return x === '.html' ? ['chart', 'Bericht (Browser)'] : x === '.csv' ? ['file', 'Tabelle (Excel)'] : x === '.txt' ? ['file', 'Protokoll'] : ['file', x];
+      return x === '.html' ? ['chart', /_partial(-\d+)?\.html$/i.test(n) ? 'Teilbericht (Browser)' : 'Bericht (Browser)'] : x === '.csv' ? ['file', 'Tabelle (Excel)'] : x === '.txt' ? ['file', 'Protokoll'] : ['file', x];
     };
     $('#rpBody').innerHTML = this.reports.map((r, i) => {
       const [ic, k] = kind(r.name);
       return `<tr class="item" data-i="${i}"><td><div class="fname">${icon(ic)}<span>${esc(r.name)}</span></div></td>
-        <td>${esc(k)}</td><td>${esc(fmtDate(r.mtime))}</td><td class="num">${nf0.format(Math.max(1, Math.round(r.size / 1024)))} KB</td></tr>`;
-    }).join('') || '<tr><td colspan="4" class="empty" style="max-width:none">Noch keine Berichte</td></tr>';
+        <td>${esc(k)}</td><td class="num rp-tier">${esc(this.tierText(r))}</td><td>${esc(fmtDate(r.mtime))}</td><td class="num">${nf0.format(Math.max(1, Math.round(r.size / 1024)))} KB</td></tr>`;
+    }).join('') || '<tr><td colspan="5" class="empty" style="max-width:none">Noch keine Berichte</td></tr>';
+    this.fillTiers();
     // nicht mehr vorhandene Berichte aus der Markierung nehmen
     const have = new Set(this.reports.map(r => r.path));
     this.reportSet = new Set([...this.reportSet].filter(p => have.has(p)));
@@ -493,6 +494,29 @@ const App = {
         this.reportMenu(r, e.clientX, e.clientY);
       };
     });
+  },
+
+  // Preisstaffel, mit der ein Bericht erstellt wurde (steht im Kopf der HTML-Datei; je Datei nur einmal gelesen)
+  tiers: new Map(),
+  tierText(r) {
+    const n = this.tiers.get(r.path);
+    return n === undefined ? '…' : n ? nf0.format(n) + ' Stück' : '–';
+  },
+  async fillTiers() {
+    const list = this.reports;
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i];
+      if (this.tiers.has(r.path)) continue;
+      let n = 0;
+      try {
+        const m = /Preisstaffel f(?:ü|&uuml;)r ([\d.]+) St/.exec(await invoke('read_text', { path: r.path }));
+        if (m) n = parseInt(m[1].replace(/\./g, ''), 10) || 0;
+      } catch { /* nicht lesbar: ohne Angabe */ }
+      this.tiers.set(r.path, n);
+      if (this.reports !== list) return;            // Liste wurde inzwischen neu aufgebaut
+      const td = $(`#rpBody tr.item[data-i="${i}"] .rp-tier`);
+      if (td) td.textContent = this.tierText(r);
+    }
   },
 
   // Markierung der Berichtsliste anzeigen

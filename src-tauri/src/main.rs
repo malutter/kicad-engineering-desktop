@@ -314,7 +314,8 @@ async fn overview(lib: String, projects_root: Option<String>) -> Overview {
         .into_iter()
         .filter(|e| {
             let n = e.name.to_lowercase();
-            (n.starts_with("prices_") || n.starts_with("preise_")) && n.ends_with(".html")
+            // Teilberichte (Abfrage einzelner Bauteile oder Gruppen) zählen nicht als Preisprüfung der Bibliothek
+            (n.starts_with("prices_") || n.starts_with("preise_")) && n.ends_with(".html") && !n.contains("_partial")
         })
         .max_by(|a, b| a.mtime.partial_cmp(&b.mtime).unwrap_or(std::cmp::Ordering::Equal));
     let remote = env::git_remote_url(&libp);

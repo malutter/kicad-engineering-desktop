@@ -296,3 +296,27 @@ I18N.build({
   'KiCad Engineering Desktop · KiCad Library Desktop': 'KiCad Engineering Desktop · KiCad Library Desktop',
   'H': 'H',
 });
+
+// Ergänzungen 0.2.17: Auswahl im Lagerverlauf, Preisstaffel in den Einstellungen und Berichten, Abfrage einzelner Bauteile
+I18N.build({
+  'Anklicken: nur diesen Verlauf unten zeigen · Strg+Klick: mehrere Verläufe zusammen · erneut anklicken: Gesamtlager': 'Click: show only this history below · Ctrl+click: several histories together · click again: total stock',
+  'Im Lagerverlauf anzeigen': 'Show in the stock history', 'Im Lagerverlauf berücksichtigen': 'Include in the stock history',
+  'Gesamtlager ({0})': 'Total stock ({0})', 'Gesamtlager ({0}, alle Quellen)': 'Total stock ({0}, all sources)', 'Gesamtlager ({0}, ausgewählte Lieferanten)': 'Total stock ({0}, selected suppliers)',
+  'Hauptquelle ({0})': 'Main source ({0})', '2. Quelle ({0})': '2nd source ({0})', '3. Quelle ({0})': '3rd source ({0})',
+  'Für dieses Bauteil ist kein eigener Bestand erfasst.': 'No own stock is recorded for this part.',
+  'Buchungen und Preisberichte, {0} bis {1} · Punkt überfahren oder anklicken für Datum und Bestand': 'Bookings and price reports, {0} to {1} · hover or click a point for date and stock',
+  '{0} seit dem Stand davor': '{0} since the previous entry',
+  'Teilbericht (Browser)': 'Partial report (browser)',
+  'Preisstaffel, Grenzwerte, Lieferanten': 'Price break, thresholds, suppliers', 'Preisstaffel: {0} Stück': 'Price break: {0} pcs',
+  'In der Bibliothek stehen noch Preise für {0} Stück. Bei der nächsten Prüfung aller Bauteile werden sie für {1} Stück neu eingetragen.': 'The library still holds prices for {0} pcs. The next check of all parts re-enters them for {1} pcs.',
+  'Abfragen:': 'Query:', 'Alle Bauteile': 'All parts', 'Bauteilgruppen (Bibliotheken)': 'Part groups (libraries)', 'Einzelne Bauteile': 'Single parts',
+  'Bauteilgruppen:': 'Part groups:', 'Bauteil:': 'Part:', 'Bauteil auswählen oder suchen …': 'Select or search a part …', '{0} Bauteile werden abgefragt': '{0} parts will be queried', '1 Bauteil wird abgefragt': '1 part will be queried',
+  'Bitte mindestens eine Bauteilgruppe wählen.': 'Please choose at least one part group.', 'Bitte mindestens ein Bauteil wählen.': 'Please choose at least one part.',
+  'Neue Preisstaffel': 'New price break',
+  'In den Einstellungen ist die Preisstaffel {0} Stück gewählt, in der Bibliothek stehen Preise für {1} Stück.': 'The settings use a price break of {0} pcs, the library holds prices for {1} pcs.',
+  'Die neue Preisstaffel lässt sich nur für alle Bauteile zusammen eintragen.': 'The new price break can only be written for all parts together.',
+  'Alle Bauteile abfragen': 'Query all parts', 'Auswahl mit {0} Stück abfragen': 'Query selection with {0} pcs',
+  'alle': 'all', '{0} ausgewählte': '{0} selected',
+  'Preise und Lagerbestand abfragen': 'Query prices and stock', 'Preise und Lagerbestand abfragen (keine LCSC-Nummer)': 'Query prices and stock (no LCSC number)',
+  '{0}: Preise und Lagerbestand aktualisiert': '{0}: prices and stock updated',
+});

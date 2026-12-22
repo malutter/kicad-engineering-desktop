@@ -26,6 +26,10 @@
   - Stand der Bibliothek (Zeitpunkt LCSC/Mouser, Preisstaffel) steht in %APPDATA%\KiCadEngineeringDesktop\log\last_query.txt
     Laeuft KiCad, wird vorher nachgefragt. Nur pruefen ohne Eintragen: -NichtEintragen
 
+  - nur ein Teil der Bibliothek: -Bibliotheken "R,C" (Bauteilgruppen) bzw. -Bauteile "R:Symbol1", "C:Symbol2"; das Programm
+    uebergibt die Auswahl in den Umgebungsvariablen KED_PRICE_LIBS / KED_PRICE_PARTS (ein Eintrag je Zeile). Der Bericht heisst
+    dann Prices_<Datum>_partial.html, last_query.txt (Stand der ganzen Bibliothek) bleibt unveraendert.
+
   Aufruf:  KiCad Engineering Desktop -> Werkzeuge -> Preise & Lager pruefen
            Optionen: -Menge 1000  -LagerMin 2000  -KeinBrowser  -NichtEintragen  -Ja  -Mouser
 #>
@@ -38,7 +42,9 @@ param(
     [switch]$NichtEintragen,       # nur Bericht, nichts in die Bibliothek schreiben
     [switch]$Ja,                   # ohne Rueckfrage eintragen, auch wenn KiCad geoeffnet ist
     [switch]$Mouser,               # zusaetzlich Mouser abfragen (braucht API-Key)
-    [string]$MouserKey = ""        # sonst aus $env:KED_MOUSER_KEY
+    [string]$MouserKey = "",       # sonst aus $env:KED_MOUSER_KEY
+    [string[]]$Bibliotheken = @(), # nur diese Bibliotheken abfragen (sonst aus $env:KED_PRICE_LIBS)
+    [string[]]$Bauteile = @()      # nur diese Bauteile abfragen, "Bibliothek:Symbol" (sonst aus $env:KED_PRICE_PARTS)
 )
 $ErrorActionPreference = "Stop"
 $KED = [bool]$env:KED_HOST   # true, wenn das Skript aus KiCad Engineering Desktop gestartet wird
@@ -64,6 +70,13 @@ New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 # Im Programm schreibt die App das Protokoll selbst (mit allen Ausgaben)
 if (-not $KED) { try { Start-Transcript -Path (Join-Path $logDir "last_run_log.txt") -Force | Out-Null } catch {} }
 try {
+    # Auswahl: ohne Angabe alle Bauteile
+    if (-not $Bibliotheken.Count -and $env:KED_PRICE_LIBS) { $Bibliotheken = $env:KED_PRICE_LIBS -split "`n" }
+    if (-not $Bauteile.Count -and $env:KED_PRICE_PARTS) { $Bauteile = $env:KED_PRICE_PARTS -split "`n" }
+    $selLibs = @{}; foreach ($x in $Bibliotheken) { foreach ($y in ($x -split ',')) { if ($y.Trim()) { $selLibs[$y.Trim()] = $true } } }
+    $selParts = @{}; foreach ($x in $Bauteile) { if ($x.Trim()) { $selParts[$x.Trim()] = $true } }
+    $Teil = ($selLibs.Count + $selParts.Count) -gt 0
+
     # ---- 1. Bauelemente aus der Bibliothek lesen ---------------------------------
     $parts = New-Object System.Collections.Generic.List[object]
     $ohneLcsc = New-Object System.Collections.Generic.List[string]
@@ -72,6 +85,7 @@ try {
         $txt = [IO.File]::ReadAllText($f.FullName, [Text.Encoding]::UTF8)
         $heads = [regex]::Matches($txt, '(?m)^\t\(symbol "([^"]+)"')
         for ($k = 0; $k -lt $heads.Count; $k++) {
+            if ($Teil -and -not $selLibs.ContainsKey($f.BaseName) -and -not $selParts.ContainsKey($f.BaseName + ":" + $heads[$k].Groups[1].Value)) { continue }
             $start = $heads[$k].Index
             $end = if ($k + 1 -lt $heads.Count) { $heads[$k + 1].Index } else { $txt.Length }
             $blk = $txt.Substring($start, $end - $start)
@@ -112,6 +126,7 @@ try {
             })
         }
     }
+    if ($Teil -and $parts.Count -eq 0) { throw "Keines der ausgewaehlten Bauteile hat eine LCSC-Nummer." }
     # eigenes Lager (stock.json neben settings.txt, Schluessel = LCSC-Nummer bzw. "Bibliothek:Symbol")
     $ownFile = Join-Path $env:APPDATA "KiCadEngineeringDesktop\stock.json"
     if (Test-Path -LiteralPath $ownFile) {
@@ -129,6 +144,7 @@ try {
     $alts = @($parts | ForEach-Object { $_.Alt })
     $codes = @(@($parts | ForEach-Object { $_.LCSC }) + @($alts | Where-Object { $_.LCSC } | ForEach-Object { $_.LCSC }) | Select-Object -Unique)
     $nLibs = @($parts | ForEach-Object { $_.Bibliothek } | Select-Object -Unique).Count
+    if ($Teil) { Write-Host "Nur ausgewaehlte Bauteile:" -ForegroundColor Cyan }
     Write-Host ("{0} Bauelemente mit LCSC-Nummer in {1} Bibliotheken, {2} verschiedene LCSC-Nummern" -f $parts.Count, $nLibs, $codes.Count)
     foreach ($g in ($parts | Group-Object Bibliothek | Sort-Object Name)) { Write-Host ("   {0,-18} {1,4}" -f $g.Name, $g.Count) -ForegroundColor DarkGray }
     if ($alts.Count) { Write-Host ("{0} weitere Bezugsquellen (2./3. Quelle) bei {1} Bauelementen" -f $alts.Count, @($parts | Where-Object { @($_.Alt).Count }).Count) }
@@ -530,6 +546,7 @@ body.rzing,body.rzing *{cursor:col-resize!important;user-select:none}
 </style></head><body>
 <h1>Preis- und Lagerabgleich mit LCSC$(if ($useMouser) { " und Mouser" })</h1>
 <div class="sub">$(Get-Date -Format "dd.MM.yyyy HH:mm") &middot; Preisstaffel f&uuml;r $Menge St&uuml;ck &middot; Preise in EUR &middot; rot: weder bei einem Lieferanten noch im eigenen Lager mindestens $LagerMin St&uuml;ck</div>
+$(if ($Teil) { "<div class='sub'>Teilbericht: nur ausgew&auml;hlte Bauteile" + $(if ($selLibs.Count) { " (" + (ConvertTo-HtmlText ((@($selLibs.Keys) | Sort-Object) -join ", ")) + ")" } else { "" }) + "</div>" })
 <div class="sum"><span>$($parts.Count) Bauelemente</span><span style="color:#a40000">Lager knapp (weder Lieferant noch eigenes Lager &ge; ${LagerMin}): $($low.Count)</span><span>Fehler: $($err.Count)</span></div>
 <div class="bar"><input id="q" placeholder="Filter (Bibliothek, Symbol, LCSC ...)" oninput="f()"><label><input type="checkbox" id="c" onchange="f()"> nur niedriger Lagerbestand / Fehler</label><button id="cols" title="Spalten ein- und ausblenden (auch per Rechtsklick auf die Spaltenk&ouml;pfe)">Spalten</button></div>
 <table id="t"><thead><tr><th>Bibliothek</th><th>Symbol</th><th>MPN</th><th>LCSC</th><th>LCSC EUR</th><th>LCSC Lager</th>$(if ($useMouser) { "<th>Mouser-Nr.</th><th>Mouser EUR</th><th>Mouser Lager</th>" })$(if ($alts.Count) { "<th>Weitere Quellen Lager</th>" })<th>Eigenes Lager</th></tr></thead><tbody>
@@ -588,6 +605,11 @@ if(num)return (x-y)*d;return x.localeCompare(y,'de',{numeric:true})*d;});rs.forE
 </script></body></html>
 "@
     $htmlFile = Join-Path $outDir "Prices_$stamp.html"
+    if ($Teil) {
+        # mehrere Teilabfragen in derselben Minute: _partial, _partial-2, _partial-3 ...
+        $htmlFile = Join-Path $outDir "Prices_${stamp}_partial.html"
+        for ($i = 2; Test-Path -LiteralPath $htmlFile; $i++) { $htmlFile = Join-Path $outDir "Prices_${stamp}_partial-$i.html" }
+    }
     [IO.File]::WriteAllText($htmlFile, $html, (New-Object Text.UTF8Encoding $true))
     Write-Host ""
     Write-Host "Bericht gespeichert:"
@@ -766,19 +788,22 @@ if(num)return (x-y)*d;return x.localeCompare(y,'de',{numeric:true})*d;});rs.forE
             }
             Write-Host ("Eingetragen: {0} Symbole in {1} Bibliotheken (Felder '{3}' und 'Stock (LCSC)'{2})" -f $nSym, $nFiles, $(if ($useMouser) { ", 'Mouser', '$mPriceName', 'Stock (Mouser)'" } else { "" }), $priceName) -ForegroundColor Green
             # Stand der Bibliothek merken (fuer KiCad Engineering Desktop: Zeitpunkt und Preisstaffel)
-            $stateFile = Join-Path $logDir "last_query.txt"
-            $state = [ordered]@{}
-            if (Test-Path $stateFile) {
-                foreach ($ln in [IO.File]::ReadAllLines($stateFile, [Text.Encoding]::UTF8)) {
-                    $i = $ln.IndexOf('='); if ($i -gt 0) { $state[$ln.Substring(0, $i).Trim()] = $ln.Substring($i + 1).Trim() }
+            # (nicht nach einer Teilabfrage: der Rest der Bibliothek hat noch den alten Stand)
+            if (-not $Teil) {
+                $stateFile = Join-Path $logDir "last_query.txt"
+                $state = [ordered]@{}
+                if (Test-Path $stateFile) {
+                    foreach ($ln in [IO.File]::ReadAllLines($stateFile, [Text.Encoding]::UTF8)) {
+                        $i = $ln.IndexOf('='); if ($i -gt 0) { $state[$ln.Substring(0, $i).Trim()] = $ln.Substring($i + 1).Trim() }
+                    }
                 }
+                $now = Get-Date -Format "yyyy-MM-ddTHH:mm"
+                $state["Menge"] = "$Menge"
+                if (@($parts | Where-Object { $null -ne $_.PreisLive }).Count) { $state["LCSC"] = $now }
+                if ($useMouser -and @($parts | Where-Object { $_.MouserNr }).Count) { $state["Mouser"] = $now }
+                $out = foreach ($k in $state.Keys) { "$k=$($state[$k])" }
+                [IO.File]::WriteAllLines($stateFile, [string[]]$out, (New-Object Text.UTF8Encoding $false))
             }
-            $now = Get-Date -Format "yyyy-MM-ddTHH:mm"
-            $state["Menge"] = "$Menge"
-            if (@($parts | Where-Object { $null -ne $_.PreisLive }).Count) { $state["LCSC"] = $now }
-            if ($useMouser -and @($parts | Where-Object { $_.MouserNr }).Count) { $state["Mouser"] = $now }
-            $out = foreach ($k in $state.Keys) { "$k=$($state[$k])" }
-            [IO.File]::WriteAllLines($stateFile, [string[]]$out, (New-Object Text.UTF8Encoding $false))
             if ($kicad.Count) { Write-Host "   In KiCad die Bibliotheken neu laden (oder KiCad neu starten), damit die Werte sichtbar werden." -ForegroundColor DarkGray }
         } else { Write-Host "   Nichts eingetragen." -ForegroundColor Yellow }
     }
