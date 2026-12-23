@@ -58,9 +58,9 @@ const Overview = {
       const minText = nf0.format(st.min);
       const detail = (st.lowL + st.lowM > 0)
         ? `   (knapp bei LCSC: ${st.lowL}${st.mouser > 0 ? `, Mouser: ${st.lowM}` : ''})` : '';
-      const none = !st.parts;                // leere Bibliothek: nichts als verfügbar anzeigen
-      add('Bauteile', none ? 'noch keine Bauteile angelegt' : `${st.parts} Bauteile in ${st.libs} Bibliotheken  ·  ${st.lcsc} mit LCSC-Nummer  ·  ${st.mouser} mit Mouser-Nummer${st.mouser === 0 ? ' (noch keine Mouser-Abfrage)' : ''}`);
-      if (none) add('Lager', 'keine Bauteile angelegt oder verfügbar');
+      const none = !st.parts;                // leere Bibliothek: nur „-“ anzeigen
+      add('Bauteile', none ? '-' : `${st.parts} Bauteile in ${st.libs} Bibliotheken  ·  ${st.lcsc} mit LCSC-Nummer  ·  ${st.mouser} mit Mouser-Nummer${st.mouser === 0 ? ' (noch keine Mouser-Abfrage)' : ''}`);
+      if (none) add('Lager', '-');
       else add('Lager', st.low === 0
         ? `alle Bauteile ab ${minText} Stück verfügbar${detail}`
         : `${st.low} Bauteile unter ${minText} Stück${detail}`,
@@ -72,7 +72,7 @@ const Overview = {
       else stats.push(['Knapp am Lager', nf0.format(st.low), `unter ${minText} Stück`, st.low ? 'warn' : 'ok']);
     }
     const lr = ov.last_report;
-    add('Letzter Preisbericht', lr ? `${fmtDate(lr.mtime)}   (${lr.name})` : 'noch keiner');
+    add('Letzter Preisbericht', st && !st.parts ? '-' : lr ? `${fmtDate(lr.mtime)}   (${lr.name})` : 'noch keiner');
     // älter als eine Woche: rot, sonst grün
     const old = !lr || Date.now() - lr.mtime > 7 * 86400000;
     stats.push(['Letzter Preisbericht', lr ? fmtDate(lr.mtime).split(' ')[0] : '–', lr ? fmtDate(lr.mtime).split(' ')[1] + ' Uhr' + (old ? ' · älter als eine Woche' : '') : 'noch keiner', old ? 'warn' : 'ok']);

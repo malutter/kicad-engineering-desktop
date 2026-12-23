@@ -555,6 +555,8 @@ const Tools = {
   mengeChanged() { return !!Parts.lastMenge && this.priceQty() !== Parts.lastMenge; },
   async setPriceQty(n) {
     this.v.menge = n;
+    Parts.updatePriceState();              // Bibliothek ohne Preise: Anzeige folgt der Einstellung
+    Parts.render();
     await Settings.set('TauriPriceQty', String(n));
     if (this.current === 'Preise & Lager prüfen' && !this.running) this.show(this.current);
     if (this.onQty) this.onQty();

@@ -12,15 +12,16 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.2.24
+## What's new in 0.2.25
 
-- **Stock history:** the graph in the part details shows one value per day, always the latest one. If there are only
-  values from a single day, they are shown as a point in the middle of the graph.
-- **KiCad is set up at the start:** if the library is not registered in KiCad yet, for example after a fresh KiCad
-  installation, a window runs *Set up KiCad* at the program start, shows the progress and closes by itself.
-- **KiCad's own libraries stay available:** if KiCad has never been started, *Set up KiCad* now adds the standard
-  libraries of KiCad to the new library tables as well.
-- **Empty library:** the overview and the *Stock* page say that no parts have been added or are available.
+- **Column order:** the parts table now shows LCSC number, LCSC stock, LCSC price, Mouser stock, Mouser price and own
+  stock in this order. *Manage parts* in the Library Desktop has the same columns.
+- **Cancel status queries:** *Cancel query* on the *Part status* page stops a running query immediately.
+- **Jump to the part:** a double-click under *Part status* or *Check library* opens *Manage parts* and scrolls the table
+  to the part. The right-click menus there and under *Stock* can show the part in the Engineering Desktop.
+- **Library page:** the list of libraries can be dragged taller until all libraries are visible, and the status column
+  also counts NRND parts.
+- **New installations** start with a price break of 100 and a critical stock level of 100.
 
 ## Getting started
 
@@ -174,16 +175,18 @@ Tips:
 
 | Page | Use it to |
 |---|---|
-| Library | See all libraries with their parts, footprints, 3D models and datasheets, the recycle bin and recent stock bookings. |
-| Manage parts | Add, edit, duplicate, rename, move and delete parts. Ctrl+S saves. |
+| Library | See all libraries with their parts, footprints, 3D models, datasheets and the number of NRND, EOL and locked parts, the recycle bin and recent stock bookings. Drag the lower edge of the list to see more libraries. |
+| Manage parts | Add, edit, duplicate, rename, move and delete parts. Ctrl+S saves. The table has the same columns as *Parts* in the Engineering Desktop; width, order and hidden columns apply to both. |
 | Stock | Book receipts, withdrawals and stocktaking. CSV import and export. |
-| Part status | Query and set the status (Mass Production, NRND, EOL, Gesperrt). |
+| Part status | Query and set the status (Mass Production, NRND, EOL, Gesperrt). *Cancel query* stops a running query; results already received are kept. |
 | Check library | Find missing footprints, 3D models, datasheets and duplicates. |
 
 - **New part:** pick a library and a template; an LCSC number fills in manufacturer, MPN and datasheet.
 - **Query LCSC / Mouser:** the query buttons are greyed out while *Check prices & stock* is running in the
   Engineering Desktop.
 - **2nd / 3rd source:** up to two alternative parts per symbol. The best status of all sources applies.
+- **Double-click** a part under *Part status* or *Check library* to open it in *Manage parts*.
+- **Right-click → Show in Engineering Desktop** opens the part in the parts table of the Engineering Desktop.
 - **Delete** moves parts to the recycle bin; *Restore* puts them back.
 
 ## Settings
@@ -192,7 +195,7 @@ Tips:
 |---|---|
 | Folders | Library and project folder |
 | Appearance | Colors, scaling, sidebar animation (see [Appearance](#appearance)) |
-| Prices and stock | Price break (quantity the prices apply to; a change updates all parts), critical stock level (red below it), Mouser on/off, Mouser API key |
+| Prices and stock | Price break (quantity the prices apply to; a change updates all parts), critical stock level (red below it), both 100 after a new installation; Mouser on/off, Mouser API key |
 | Check prices automatically | Daily or weekly at a set time |
 | Version | Installed and latest version, check at start, *Check for updates* |
 

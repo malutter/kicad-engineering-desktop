@@ -622,6 +622,11 @@ async fn query_part_status(lcsc: String, mpn: String, manufacturer: Option<Strin
 }
 
 #[tauri::command]
+fn cancel_part_status() {
+    libedit::cancel_part_status()
+}
+
+#[tauri::command]
 async fn schedule_prices(state: State<'_, AppState>, enable: bool, day: String, time: String, lib: String, daily: Option<bool>) -> Result<(), String> {
     let dir = state.scripts.lock().unwrap().clone().map(|(d, _)| d);
     let script = dir.unwrap_or_else(|| env::exe_dir().join("scripts")).join("Preise_automatisch.ps1");
@@ -1152,6 +1157,7 @@ fn main() {
             copy_symbol,
             create_library,
             query_part_status,
+            cancel_part_status,
             schedule_prices,
             schedule_exists,
             list_versions,

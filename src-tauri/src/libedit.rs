@@ -266,11 +266,22 @@ pub fn create_library(lib: &Path, name: &str) -> Result<String, String> {
 
 // Mouser erlaubt höchstens 30 Abfragen pro Minute: warten, bis in den letzten 61 s weniger als 28 liefen, und diese
 // Abfrage eintragen. Die Datei teilen sich die Einzelabfragen mit Check_Prices.ps1 (Wait-MouserSlot).
-fn mouser_slot() {
+// Abbrechen (cancel_part_status) erhöht CANCELS; wartet eine Abfrage hier, hört sie damit auf (Ergebnis false).
+// start: Stand von CANCELS beim Beginn der Abfrage, None = nicht abbrechbar
+static CANCELS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn cancel_part_status() {
+    CANCELS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn mouser_slot(start: Option<u64>) -> bool {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let f = env::app_data_dir().join("mouser_calls.txt");
     loop {
+        if start.is_some_and(|s| CANCELS.load(std::sync::atomic::Ordering::SeqCst) != s) {
+            return false;
+        }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
         let mut calls: Vec<i64> = fs::read_to_string(&f)
             .unwrap_or_default()
@@ -285,16 +296,17 @@ fn mouser_slot() {
             if fs::write(&f, text).is_err() {
                 std::thread::sleep(std::time::Duration::from_millis(2100));
             }
-            return;
+            return true;
         }
         let wait = (calls[calls.len() - 28] + 61_000 - now).max(50) as u64;
-        std::thread::sleep(std::time::Duration::from_millis(wait));
+        std::thread::sleep(std::time::Duration::from_millis(wait.min(200)));
     }
 }
 
 // Bauteilstatus einzeln abfragen: LCSC über die LCSC-Nummer, Mouser über die Herstellernummer (mit API-Key).
 // Rückgabe JSON: { lcsc: {status, raw, stock, model, error}, mouser: {...} }
 pub fn query_part_status(lcsc: &str, mpn: &str, manufacturer: &str) -> Result<String, String> {
+    let start = CANCELS.load(std::sync::atomic::Ordering::SeqCst);
     let key = env::get_secret("MouserApiKey").unwrap_or_default();
     let script = r#"
 $ErrorActionPreference = 'Stop'
@@ -362,8 +374,8 @@ if ($env:KED_MPN -and $env:KED_KEY) {
     if lc.is_empty() && mpn.trim().is_empty() {
         return Err("Für die Abfrage braucht das Bauteil eine LCSC-Nummer oder eine Herstellernummer (MPN).".into());
     }
-    if !mpn.trim().is_empty() && !key.is_empty() {
-        mouser_slot();
+    if !mpn.trim().is_empty() && !key.is_empty() && !mouser_slot(Some(start)) {
+        return Err("Abfrage abgebrochen".into());
     }
     env::run_ps_capture(
         script,
@@ -417,6 +429,6 @@ try {
     [Console]::Out.Write(($out | ConvertTo-Json -Compress))
 } catch { [Console]::Error.Write(([string]$_.Exception.Message).Replace($env:KED_KEY, '***')); exit 1 }
 "#;
-    mouser_slot();
+    mouser_slot(None);
     env::run_ps_capture(script, &[("KED_NR", nr.to_string()), ("KED_KEY", key)])
 }

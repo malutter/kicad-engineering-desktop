@@ -180,19 +180,20 @@ function lcIcon(st, src) {
 // Hinweis an den anklickbaren Karten unter „Lager“ in den Details
 const PICK_TITLE = 'Anklicken: nur diesen Verlauf unten zeigen · Strg+Klick: mehrere Verläufe zusammen · Umschalt+Klick: alle bis hierher · erneut anklicken: Gesamtlager';
 
+// Spalten der Bauteiltabelle; „Bauteile verwalten“ im Library Desktop zeigt dieselben (GridTable mit shared: Parts)
 const PART_COLS = [
   { key: 'st', head: 'Status', menu: 'Status (Ampel)', w: 34, num: true, html: p => lcIcon(lcOf(p), lcSrc(p)), headHtml: () => icon('dot', 'lc-head'),
     get: p => { const d = LIFECYCLE[lcOf(p)]; return d ? d.rank : -1; }, text: p => lcOf(p) || 'unbekannt' },
   { key: 'lib', head: 'Bibliothek', w: 110, get: p => p.library, cls: 'lib', onlyFlat: true },
-  { key: 'sym', head: 'Symbol', w: 210, get: p => p.symbol, cls: 'sym' },
+  { key: 'sym', head: 'Symbol', w: 230, get: p => p.symbol, cls: 'sym' },
   { key: 'val', head: 'Wert', w: 110, get: p => prop(p, 'Value') },
   { key: 'man', head: 'Hersteller', w: 120, get: p => prop(p, 'Manufacturer') },
   { key: 'mpn', head: 'MPN', w: 160, get: p => prop(p, 'MPN') },
   { key: 'lcsc', head: 'LCSC', w: 90, get: p => prop(p, 'LCSC') },
-  { key: 'price', head: 'LCSC €', w: 90, num: true, get: p => p._price, fmt: v => isNaN(v) ? '' : nf4.format(v) },
   { key: 'stock', head: 'LCSC Lager', w: 95, num: true, get: p => p._stock, fmt: v => v < 0 ? '' : nf0.format(v) },
-  { key: 'mprice', head: 'Mouser €', w: 90, num: true, get: p => p._mprice, fmt: v => isNaN(v) ? '' : nf4.format(v) },
+  { key: 'price', head: 'LCSC €', headText: () => `LCSC € (${nf0.format(Parts.lastMenge)})`, w: 90, num: true, get: p => p._price, fmt: v => isNaN(v) ? '' : nf4.format(v) },
   { key: 'mstock', head: 'Mouser Lager', w: 105, num: true, get: p => p._mstock, fmt: v => v < 0 ? '' : nf0.format(v) },
+  { key: 'mprice', head: 'Mouser €', headText: () => `Mouser € (${nf0.format(Parts.lastMenge)})`, w: 90, num: true, get: p => p._mprice, fmt: v => isNaN(v) ? '' : nf4.format(v) },
   { key: 'own', head: 'Eigenes Lager', w: 100, num: true, get: p => Lager.get(p), fmt: v => v < 0 ? '' : nf0.format(v) },
   { key: 'pkg', head: 'Package', w: 100, get: p => prop(p, 'Package') },
   { key: 'desc', head: 'Beschreibung', w: 260, get: p => partDesc(p) },
@@ -224,7 +225,7 @@ const Parts = {
     this.grouped = (await Settings.get('PartsGrouped')) !== '0';
     try { this.colW = JSON.parse((await Settings.get('TauriPartsCols3')) || '{}') || {}; } catch { this.colW = {}; }
     try { this.hidden = new Set(JSON.parse((await Settings.get('TauriPartsHidden')) || '[]')); } catch { this.hidden = new Set(); }
-    try { this.order = JSON.parse((await Settings.get('TauriPartsOrder')) || '[]') || []; } catch { this.order = []; }
+    try { this.order = JSON.parse((await Settings.get('TauriPartsOrder2')) || '[]') || []; } catch { this.order = []; }
     try { this.pdH = JSON.parse((await Settings.get('TauriPreviewHeight')) || '{}') || {}; } catch { this.pdH = {}; }
     el.appendChild(h(`<div class="card parts-card">
       <div class="parts-tools">
@@ -313,7 +314,9 @@ const Parts = {
   updatePriceState() {
     const st = (App.ov && App.ov.price_state) || {};
     const m = parseInt(st.Menge || '', 10);
-    if (m > 0) this.lastMenge = m;
+    // ohne gespeicherte Abfrage: Staffel aus den Preisfeldern, in einer Bibliothek ohne Preise die aus den Einstellungen
+    const inLib = () => { for (const p of this.all) for (const k in p.props) { const x = k.match(/^Price (?:Mouser )?(?:\d )?\(EUR, (\d+) pcs\)$/i); if (x) return +x[1]; } return 0; };
+    this.lastMenge = m > 0 ? m : inLib() || (Tools.v && Tools.v.menge) || 500;
     const fmt = v => { const d = v ? new Date(v) : null; return d && !isNaN(d) ? fmtDate(d.getTime()) + ' Uhr' : null; };
     const newest = field => {
       let best = null;
@@ -363,12 +366,11 @@ const Parts = {
     this.ordered().forEach(c => {
       if (c.key === 'sym') return;
       let label = c.menu || c.head;
-      if (c.key === 'price') label = 'LCSC €';
       if (c.onlyFlat) label += '   (nur ohne Kategorien)';
       items.push({ label, check: !this.hidden.has(c.key), keepOpen: true, action: () => this.toggleCol(c.key) });
     });
     items.push('-', { label: 'Alle Spalten anzeigen', icon: 'refresh', disabled: !this.hidden.size, action: () => { this.hidden.clear(); this.saveHidden(); } });
-    items.push({ label: 'Spaltenreihenfolge zurücksetzen', icon: 'columns', disabled: !(this.order && this.order.length), action: () => { this.order = []; Settings.set('TauriPartsOrder', '[]'); this.render(); } });
+    items.push({ label: 'Spaltenreihenfolge zurücksetzen', icon: 'columns', disabled: !(this.order && this.order.length), action: () => { this.order = []; this.saveCols(); this.render(); } });
     contextMenu(x, y, items);
   },
   // liefert true, wenn die Spalte danach sichtbar ist
@@ -378,8 +380,15 @@ const Parts = {
     return !this.hidden.has(key);
   },
   saveHidden() {
-    Settings.set('TauriPartsHidden', JSON.stringify([...this.hidden]));
+    this.saveCols();
     this.render();
+  },
+  // Breite, Reihenfolge und Auswahl der Spalten (gelten auch für „Bauteile verwalten“). TauriPartsOrder2: mit 0.2.25 hat
+  // sich die Standardreihenfolge geändert, eine früher gespeicherte wird deshalb nicht übernommen
+  saveCols() {
+    Settings.set('TauriPartsCols3', JSON.stringify(this.colW));
+    Settings.set('TauriPartsHidden', JSON.stringify([...this.hidden]));
+    Settings.set('TauriPartsOrder2', JSON.stringify(this.order));
   },
 
   sorted(list) {
@@ -402,21 +411,18 @@ const Parts = {
     $('#ptGroup').classList.toggle('on', this.grouped);
     $('#ptToggle').disabled = !this.grouped;
     const cols = this.cols();
-    const menge = nf0.format(this.lastMenge);
     $('#ptTable colgroup').innerHTML = cols.map(() => '<col>').join('');
     $('#ptTable thead').innerHTML = '<tr>' + cols.map(c => {
-      let head = c.head;
-      if (c.key === 'price') head = `LCSC € (${menge})`;
-      if (c.key === 'mprice') head = `Mouser € (${menge})`;
+      const head = c.headText ? c.headText() : c.head;
       const s = this.sortCol === c.key ? `<span class="sort">${this.sortDir > 0 ? '▲' : '▼'}</span>` : '';
       if (c.headHtml) return `<th class="sortable th-st" data-col="${c.key}" title="${esc(c.menu || c.head)} – sortieren">${c.headHtml()}${s}</th>`;
       return `<th class="sortable" data-col="${c.key}" style="${c.num ? 'text-align:right' : ''}">${esc(head)}${s}</th>`;
     }).join('') + '</tr>';
     // Spaltenbreiten per Ziehen am rechten Rand der Überschrift
-    const widths = cols.map(c => this.colW[c.key] || (c.key === 'sym' ? 230 : c.w));
+    const widths = cols.map(c => this.colW[c.key] || c.w);
     attachColResize($('#ptTable'), widths, w => {
       cols.forEach((c, i) => { this.colW[c.key] = w[i]; });
-      Settings.set('TauriPartsCols3', JSON.stringify(this.colW));
+      this.saveCols();
     });
     // Spalten per Ziehen am Kopf verschieben
     attachColDrag($('#ptTable'), (from, to) => {
@@ -424,7 +430,7 @@ const Parts = {
       const a = keys.indexOf(cols[from].key), b = keys.indexOf(cols[to].key);
       keys.splice(b, 0, keys.splice(a, 1)[0]);
       this.order = keys;
-      Settings.set('TauriPartsOrder', JSON.stringify(keys));
+      this.saveCols();
       this.render();
     });
     $$('#ptTable th').forEach(th => th.onclick = () => {
@@ -447,25 +453,9 @@ const Parts = {
       const i = this.rows.length;
       this.rows.push(p);
       const open = p._alt.length && this.expanded.has(partKey(p));
-      const tds = cols.map(c => {
-        const v = c.get(p);
-        if (c.html) return `<td class="td-st">${c.html(p)}</td>`;
-        let cls = c.cls || '';
-        if (c.num) cls += ' num';
-        if ((c.key === 'stock' || c.key === 'mstock') && v >= 0 && v < min) cls += ' low';
-        if (c.key === 'mprice' && !isNaN(v) && !isNaN(p._price) && v < p._price) cls += ' cheaper';
-        const text = c.fmt ? c.fmt(v) : v;
-        if (c.key === 'sym' && this.anyAlt) {
-          // Aufklapper für weitere Bezugsquellen (Platz wird bei allen Zeilen frei gehalten)
-          const tog = p._alt.length
-            ? `<span class="alt-tog" data-r="${i}" title="${p._alt.length === 1 ? '1 weitere Quelle' : p._alt.length + ' weitere Quellen'} – auf-/zuklappen">${icon(open ? 'chevDown' : 'chevRight')}</span>`
-            : '<span class="alt-tog none"></span>';
-          return `<td class="${cls}" title="${esc(text)}"><span class="sym-cell">${tog}<span class="sym-t">${esc(text)}</span>${p._alt.length ? `<span class="alt-badge">+${p._alt.length}</span>` : ''}</span></td>`;
-        }
-        return `<td class="${cls}" title="${esc(text)}">${esc(text)}</td>`;
-      }).join('');
+      const tds = cols.map(c => this.cellHtml(c, p, i, open, min)).join('');
       rows.push(`<tr class="item${p === this.cur ? ' sel' : ''}${open ? ' alt-open' : ''}" data-r="${i}">${tds}</tr>`);
-      if (open) p._alt.forEach(a => rows.push(this.altRow(p, a, i, cols, min)));
+      if (open) p._alt.forEach(a => rows.push(this.altRow(p, a, i, cols, p === this.cur)));
     };
     if (this.grouped) {
       const by = new Map();
@@ -500,8 +490,28 @@ const Parts = {
     this.updateButtons();
   },
 
-  // Unterzeile einer weiteren Bezugsquelle: Werte in den passenden Spalten
-  altRow(p, a, i, cols, min) {
+  // Zelle der Spalte c für Bauteil p in Zeile i (auch für „Bauteile verwalten“); open: weitere Quellen aufgeklappt
+  cellHtml(c, p, i, open, min = this.lagerMin()) {
+    const v = c.get(p);
+    if (c.html) return `<td class="td-st">${c.html(p)}</td>`;
+    let cls = c.cls || '';
+    if (c.num) cls += ' num';
+    if ((c.key === 'stock' || c.key === 'mstock') && v >= 0 && v < min) cls += ' low';
+    if (c.key === 'mprice' && !isNaN(v) && !isNaN(p._price) && v < p._price) cls += ' cheaper';
+    const text = c.fmt ? c.fmt(v) : v;
+    if (c.key === 'sym' && this.anyAlt) {
+      // Aufklapper für weitere Bezugsquellen (Platz wird bei allen Zeilen frei gehalten)
+      const tog = p._alt.length
+        ? `<span class="alt-tog" data-r="${i}" title="${p._alt.length === 1 ? '1 weitere Quelle' : p._alt.length + ' weitere Quellen'} – auf-/zuklappen">${icon(open ? 'chevDown' : 'chevRight')}</span>`
+        : '<span class="alt-tog none"></span>';
+      return `<td class="${cls}" title="${esc(text)}"><span class="sym-cell">${tog}<span class="sym-t">${esc(text)}</span>${p._alt.length ? `<span class="alt-badge">+${p._alt.length}</span>` : ''}</span></td>`;
+    }
+    return `<td class="${cls}" title="${esc(text)}">${esc(text)}</td>`;
+  },
+
+  // Unterzeile einer weiteren Bezugsquelle: Werte in den passenden Spalten (auch für „Bauteile verwalten“)
+  altRow(p, a, i, cols, sel) {
+    const min = this.lagerMin();
     const val = {
       sym: altLabel(a.n), man: a.man, mpn: a.mpn, lcsc: a.lcsc,
       price: isNaN(a.price) ? '' : nf4.format(a.price), stock: a.stock < 0 ? '' : nf0.format(a.stock),
@@ -519,7 +529,7 @@ const Parts = {
       if (c.key === 'sym') return `<td class="alt-sym" title="${esc(altLabel(a.n) + ' von ' + p.symbol)}"><span class="sym-cell"><span class="alt-tog none"></span><span class="alt-line"></span><span class="sym-t">${esc(text)}</span></span></td>`;
       return `<td class="${cls}" title="${esc(text)}">${esc(text)}</td>`;
     }).join('');
-    return `<tr class="alt${p === this.cur ? ' sel-alt' : ''}" data-p="${i}">${tds}</tr>`;
+    return `<tr class="alt${sel ? ' sel-alt' : ''}" data-p="${i}">${tds}</tr>`;
   },
   toggleAlt(p, on) {
     if (!p || !p._alt.length) return;
@@ -536,7 +546,7 @@ const Parts = {
     $$('#ptTable tr.alt.sel-alt').forEach(tr => tr.classList.remove('sel-alt'));
     const i = this.rows.indexOf(p);
     const tr = $(`#ptTable tr.item[data-r="${i}"]`);
-    if (tr) { tr.classList.add('sel'); if (scroll) tr.scrollIntoView({ block: 'nearest' }); }
+    if (tr) { tr.classList.add('sel'); if (scroll === 'top') scrollRowTop($('#ptWrap'), tr); else if (scroll) tr.scrollIntoView({ block: 'nearest' }); }
     $$(`#ptTable tr.alt[data-p="${i}"]`).forEach(x => x.classList.add('sel-alt'));
     this.updateButtons();
     if (this.detail) {
@@ -547,7 +557,7 @@ const Parts = {
 
   // Bauteil im Reiter zeigen (Schnellsuche, neues Bauteil)
   reveal(p) {
-    App.go('parts');
+    if (App.page !== 'parts') App.go('parts');
     const q = this.all.find(x => x.library === p.library && x.symbol === p.symbol) || p;
     if (!this.rows.includes(q)) {
       this.search = ''; this.libFilter = '';
@@ -555,7 +565,7 @@ const Parts = {
       this.collapsed.delete(q.library);
       this.render();
     }
-    this.select(q, true);
+    this.select(q, 'top');
     $('#ptWrap').focus({ preventScroll: true });
   },
   showDetails(p) {

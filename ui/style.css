@@ -842,6 +842,7 @@ body.row-resizing, body.row-resizing * { cursor: row-resize !important; user-sel
 .lh-stat { cursor: pointer; transition: border-color .12s, transform .05s; }
 .lh-stat:hover { border-color: var(--accent); }
 .lh-libs { padding-top: 8px; overflow: auto; max-height: 420px; }
+.lh-grip { margin: 0 18px 4px; }
 .lh-table td.lh-act { text-align: right; padding: 2px 6px; }
 .lh-table .icon-btn { width: 28px; height: 28px; display: inline-grid; }
 .lh-table .icon-btn .ico { width: 16px; height: 16px; }

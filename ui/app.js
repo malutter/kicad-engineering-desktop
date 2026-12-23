@@ -93,6 +93,7 @@ const App = {
     this.logDir = this.paths.data_dir ? P.join(this.paths.data_dir, 'log') : '';
     this.useMouser = (await Settings.get('UseMouser')) !== '0';
 
+    if (await FirstRun.needed()) await FirstRun.defaults();
     Overview.build();
     await Tools.build();
     await Parts.build();

@@ -5,6 +5,7 @@
 // und Buchungen in %APPDATA%\KiCadEngineeringDesktop.
 
 const LIB_PAGES = ['libhome', 'libparts', 'libstock', 'libstatus', 'libcheck'];
+const LH_MIN = 420, LH_ALL = 99999;      // Höhe der Bibliotheksliste auf der Startseite: Standard (wie .lh-libs in style.css), alles
 const LC_ORDER = ['Mass Production', 'NRND', 'EOL', 'Gesperrt'];
 // Pflichtfelder eines KiCad-Symbols: werden nie entfernt, nur geleert
 const KI_REQUIRED = ['Reference', 'Value', 'Footprint', 'Datasheet', 'Description'];
@@ -118,6 +119,7 @@ const LibDesk = {
     if (this.built) return;
     this.built = true;
     this.grids = this.makeGrids();
+    this.lhH = parseInt(await Settings.get('TauriLibHomeHeight'), 10) || 0;
     this.pvH = parseInt(await Settings.get('TauriEditorPreviewHeight'), 10) || 0;
     await Promise.all([StockMeta.load(), LibTrash.load(), ...Object.values(this.grids).map(g => g.load())]);
     this.buildHome();
@@ -132,29 +134,16 @@ const LibDesk = {
     const tdTxt = v => `<td title="${esc(v)}">${esc(v)}</td>`;
     const st = { key: 'st', head: 'Status', menu: 'Status (Ampel)', w: 34, num: true, headHtml: () => icon('dot', 'lc-head'),
       get: p => { const d = LIFECYCLE[lcOf(p)]; return d ? d.rank : -1; }, td: p => `<td class="td-st">${lcIcon(lcOf(p), lcSrc(p))}</td>` };
-    // badge: Zahl der weiteren Quellen und Aufklapper davor (wie in der Bauteiltabelle des Engineering Desktop)
-    const sym = badge => ({ key: 'sym', head: 'Symbol', w: 220, fixed: true, get: p => p.symbol,
-      td: (p, i) => {
-        let tog = '';
-        if (badge && Parts.anyAlt) {
-          const open = p._alt.length && this.expanded.has(partKey(p));
-          tog = p._alt.length ? `<span class="alt-tog" data-r="${i}" title="${p._alt.length === 1 ? '1 weitere Quelle' : p._alt.length + ' weitere Quellen'} – auf-/zuklappen">${icon(open ? 'chevDown' : 'chevRight')}</span>` : '<span class="alt-tog none"></span>';
-        }
-        return `<td class="sym" title="${esc(p.symbol)}"><span class="sym-cell">${tog}<span class="sym-t">${esc(p.symbol)}</span>${badge && p._alt.length ? `<span class="alt-badge">+${p._alt.length}</span>` : ''}</span></td>`;
-      } });
+    const sym = { key: 'sym', head: 'Symbol', w: 220, fixed: true, get: p => p.symbol, td: p => `<td class="sym" title="${esc(p.symbol)}">${esc(p.symbol)}</td>` };
     const lib = { key: 'lib', head: 'Bibliothek', w: 110, onlyFlat: true, get: p => p.library, td: p => `<td class="lib">${esc(p.library)}</td>` };
     const pc = (key, head, w, field) => ({ key, head, w, get: p => prop(p, field), td: p => tdTxt(prop(p, field)) });
     const g = o => new GridTable(o);
     return {
-      lp: g({ id: 'lp', setting: 'TauriGridLibParts', onChange: () => this.renderList(), hide: ['man', 'mouser', 'pkg', 'desc'], cols: [
-        st, sym(true), lib, pc('val', 'Wert', 100, 'Value'), pc('man', 'Hersteller', 120, 'Manufacturer'), pc('mpn', 'MPN', 150, 'MPN'), pc('lcsc', 'LCSC', 90, 'LCSC'),
-        pc('mouser', 'Mouser', 130, 'Mouser'), pc('pkg', 'Package', 100, 'Package'),
-        { key: 'own', head: 'Lager', menu: 'Eigenes Lager', w: 80, num: true, get: p => p._np ? -1 : Lager.get(p),
-          td: p => { const own = p._np ? -1 : Lager.get(p); return `<td class="num${StockMeta.low(p) ? ' low' : ''}">${own >= 0 ? nf0.format(own) : ''}</td>`; } },
-        { key: 'desc', head: 'Beschreibung', w: 240, get: p => partDesc(p), td: p => tdTxt(partDesc(p)) },
-      ] }),
+      // „Bauteile verwalten“: dieselben Spalten wie die Bauteiltabelle des Engineering Desktop, samt Breite, Reihenfolge und Auswahl
+      lp: g({ id: 'lp', setting: 'TauriGridLibParts', shared: Parts, onChange: () => this.renderList(),
+        cols: PART_COLS.map(c => Object.assign({}, c, { fixed: c.key === 'sym', td: (p, i) => Parts.cellHtml(c, p, i, p._alt.length && this.expanded.has(partKey(p))) })) }),
       ls: g({ id: 'ls', setting: 'TauriGridLibStock', onChange: () => this.renderStock(), hide: ['val', 'man'], cols: [
-        st, sym(false), lib, pc('val', 'Wert', 100, 'Value'), pc('man', 'Hersteller', 120, 'Manufacturer'), pc('mpn', 'MPN', 150, 'MPN'), pc('lcsc', 'LCSC', 90, 'LCSC'),
+        st, sym, lib, pc('val', 'Wert', 100, 'Value'), pc('man', 'Hersteller', 120, 'Manufacturer'), pc('mpn', 'MPN', 150, 'MPN'), pc('lcsc', 'LCSC', 90, 'LCSC'),
         { key: 'loc', head: 'Lagerort', w: 150, get: p => StockMeta.get(p).loc || '', td: p => { const m = StockMeta.get(p); return `<td title="${esc(m.note || '')}">${esc(m.loc || '')}</td>`; } },
         { key: 'min', head: 'Meldebestand', w: 95, num: true, get: p => StockMeta.get(p).min > 0 ? StockMeta.get(p).min : -1, td: p => { const m = StockMeta.get(p); return `<td class="num">${m.min > 0 ? nf0.format(m.min) : ''}</td>`; } },
         { key: 'own', head: 'Bestand', w: 95, num: true, get: p => Lager.get(p),
@@ -163,7 +152,7 @@ const LibDesk = {
           td: () => `<td class="ls-act"><button class="icon-btn" data-a="in" title="Zugang buchen …">${icon('plus')}</button><button class="icon-btn" data-a="out" title="Entnahme buchen …">${icon('up')}</button></td>` },
       ] }),
       st: g({ id: 'st', setting: 'TauriGridLibStatus', onChange: () => this.renderStatus(), hide: ['val'], cols: [
-        st, sym(false), lib, pc('val', 'Wert', 100, 'Value'), pc('mpn', 'MPN', 150, 'MPN'), pc('lcsc', 'LCSC', 90, 'LCSC'),
+        st, sym, lib, pc('val', 'Wert', 100, 'Value'), pc('mpn', 'MPN', 150, 'MPN'), pc('lcsc', 'LCSC', 90, 'LCSC'),
         { key: 'status', head: 'Status', w: 165, get: p => lcLabel(lcOf(p)), td: p => `<td>${esc(lcLabel(lcOf(p)))}${p._np ? ' <span class="muted small" title="Fiducials, Testpunkte und Programmierports sind keine Bauteile zum Bestücken und haben immer diesen Status">(fest)</span>' : ''}</td>` },
         { key: 'src', head: 'Quelle', w: 170, get: p => lcSrc(p), td: p => `<td class="muted" title="${esc(lcInfo(p).n > 1 ? 'gilt für ' + altLabel(lcInfo(p).n) + ': ' + lcAltPart(p, lcInfo(p).n) : '')}">${esc(lcSrc(p))}</td>` },
         { key: 'res', head: 'Abfrage (LCSC / Mouser)', w: 330, td: p => { const r = this.status.results[partKey(p)]; return `<td class="st-res">${r ? this.resultHtml(r, lcMain(p)) : ''}</td>`; } },
@@ -175,7 +164,7 @@ const LibDesk = {
         { key: 'fp', head: 'Footprints', w: 80, num: true, get: x => x.fp, td: x => `<td class="num">${nf0.format(x.fp)}</td>` },
         { key: 'models', head: '3D-Modelle', w: 80, num: true, get: x => x.models, td: x => `<td class="num">${nf0.format(x.models)}</td>` },
         { key: 'ds', head: 'Datenblätter', w: 90, num: true, get: x => x.ds, td: x => `<td class="num">${nf0.format(x.ds)}</td>` },
-        { key: 'bad', head: 'EOL / Gesperrt', w: 100, num: true, get: x => x.bad, td: x => `<td class="num${x.bad ? ' warn-text' : ''}">${x.bad || ''}</td>` },
+        { key: 'nrnd', head: 'NRND / EOL / Gesperrt', w: 165, num: true, get: x => x.bad, td: x => `<td class="num${x.bad ? ' warn-text' : ''}"${x.bad ? ` title="${esc(`NRND ${x.st.NRND} · EOL ${x.st.EOL} · Gesperrt ${x.st.Gesperrt}`)}"` : ''}>${x.bad || ''}</td>` },
         { key: 'act', head: '', menu: 'Aktionen', w: 100,
           td: () => `<td class="lh-act"><button class="icon-btn" data-a="show" title="Bauteile dieser Bibliothek zeigen">${icon('chip')}</button><button class="icon-btn" data-a="new" title="Neues Bauteil in dieser Bibliothek …">${icon('plus')}</button><button class="icon-btn" data-a="file" title="Symbolbibliothek im Explorer zeigen">${icon('folder')}</button></td>` },
       ] }),
@@ -257,7 +246,8 @@ const LibDesk = {
     el.appendChild(h(`<div class="ov-grid">
       <div class="card">
         <div class="card-head"><h2>Bibliotheken</h2><span class="sub" id="lhLibSub"></span><span class="spacer"></span>${this.grids.lh.barHtml()}</div>
-        <div class="card-body lh-libs"><div class="table-wrap lh-wrap">${this.grids.lh.tableHtml('lh-table', 'lhLibs')}</div></div>
+        <div class="card-body lh-libs" id="lhBox"><div class="table-wrap lh-wrap">${this.grids.lh.tableHtml('lh-table', 'lhLibs')}</div></div>
+        <div class="pd-grip lh-grip" id="lhGrip"></div>
       </div>
       <div class="card quick">
         <button class="btn primary" id="lhNew"><span data-icon="plus"></span>Neues Bauteil …</button>
@@ -280,6 +270,15 @@ const LibDesk = {
     </div>`));
     applyIcons(el);
     this.grids.lh.bind();
+    // Höhe der Bibliotheksliste ziehen: von der Standardhöhe (LH_MIN) bis alle Bibliotheken zu sehen sind.
+    // Ganz aufgezogen (LH_ALL) bleibt sie auch mit weiteren Bibliotheken vollständig.
+    const box = $('#lhBox');
+    if (this.lhH) box.style.maxHeight = this.lhH + 'px';
+    attachHeightGrip($('#lhGrip'), box, hgt => {
+      this.lhH = hgt && hgt >= box.scrollHeight ? LH_ALL : hgt;
+      if (this.lhH) box.style.maxHeight = this.lhH + 'px';
+      Settings.set('TauriLibHomeHeight', String(this.lhH));
+    }, { prop: 'maxHeight', min: LH_MIN, max: () => box.scrollHeight, scroller: $('#page-libhome') });
     $('#lhNew').onclick = () => this.newPart();
     $('#lhNewLib').onclick = () => this.newLibrary();
     $('#lhStatus').onclick = () => App.go('libstatus');
@@ -320,9 +319,12 @@ const LibDesk = {
     const rows = libs.map(l => {
       const s = stats.get(l.toLowerCase()) || {};
       const ps = parts.filter(p => p.library === l);
-      return { name: l, parts: ps.length, fp: s.footprints || 0, models: s.models || 0, ds: s.datasheets || 0, bad: ps.filter(p => ['EOL', 'Gesperrt'].includes(lcOf(p))).length };
+      const st = { NRND: 0, EOL: 0, Gesperrt: 0 };
+      ps.forEach(p => { const x = lcOf(p); if (x in st) st[x]++; });
+      return { name: l, parts: ps.length, fp: s.footprints || 0, models: s.models || 0, ds: s.datasheets || 0, st, bad: st.NRND + st.EOL + st.Gesperrt };
     });
     const shown = this.grids.lh.render(rows, (x, i, tds) => `<tr class="item" data-r="${i}">${tds}</tr>`);
+    $('#lhGrip').hidden = App.page === 'libhome' && $('#lhBox').scrollHeight <= LH_MIN;     // alles schon zu sehen
     $$('#lhLibs tr.item').forEach(tr => {
       const l = shown[+tr.dataset.r].name;
       tr.ondblclick = () => this.showLib(l);
@@ -460,7 +462,7 @@ const LibDesk = {
     this.rows = this.grids.lp.render(list, (p, i, tds) => {
       const open = p._alt.length && this.expanded.has(partKey(p));
       let r = `<tr class="item${this.sel.has(partKey(p)) ? ' sel' : ''}${p === this.cur ? ' cur' : ''}${open ? ' alt-open' : ''}" data-r="${i}">${tds}</tr>`;
-      if (open) p._alt.forEach(a => { r += this.altRow(p, a, i, cols); });
+      if (open) p._alt.forEach(a => { r += Parts.altRow(p, a, i, cols, this.sel.has(partKey(p))); });
       return r;
     });
     $('#lpCount').textContent = list.length === Parts.all.length ? `${nf0.format(list.length)} Bauteile` : `${nf0.format(list.length)} von ${nf0.format(Parts.all.length)} Bauteilen`;
@@ -482,18 +484,6 @@ const LibDesk = {
     if (!this.cur || !$('#lpEd').childElementCount) this.renderEditor();
   },
 
-  // Unterzeile einer weiteren Quelle: Werte in den passenden Spalten, Status der Quelle in der Ampelspalte
-  altRow(p, a, i, cols) {
-    const st = lcNorm(prop(p, 'Lifecycle ' + a.n));
-    const val = { sym: altLabel(a.n), man: a.man, mpn: a.mpn, lcsc: a.lcsc, mouser: a.mouser };
-    const tds = cols.map(c => {
-      if (c.key === 'st') return `<td class="td-st">${st ? lcIcon(st, prop(p, `Lifecycle ${a.n} Source`)) : ''}</td>`;
-      if (c.key === 'sym') return `<td class="alt-sym" title="${esc(altLabel(a.n) + ' von ' + p.symbol)}"><span class="sym-cell"><span class="alt-tog none"></span><span class="alt-line"></span><span class="sym-t">${esc(val.sym)}</span></span></td>`;
-      const text = val[c.key] || '';
-      return `<td class="${c.num ? 'num' : ''}" title="${esc(text)}">${esc(text)}</td>`;
-    }).join('');
-    return `<tr class="alt${this.sel.has(partKey(p)) ? ' sel-alt' : ''}" data-p="${i}">${tds}</tr>`;
-  },
   toggleAlt(p, on) {
     if (!p || !p._alt.length) return;
     const k = partKey(p);
@@ -540,6 +530,7 @@ const LibDesk = {
     this.updateButtons();
   },
 
+  // scroll: 'top' = Zeile weit oben in der Tabelle zeigen, sonst nur so weit rollen, dass sie sichtbar ist
   async select(p, scroll) {
     if (p !== this.cur && !await this.confirmLeave()) return;
     this.cur = p;
@@ -551,16 +542,23 @@ const LibDesk = {
     if (scroll && p) {
       const i = this.rows.indexOf(p);
       const tr = $(`#lpBody tr.item[data-r="${i}"]`);
-      if (tr) tr.scrollIntoView({ block: 'nearest' });
+      if (tr && scroll === 'top') scrollRowTop($('#lpWrap'), tr);
+      else if (tr) tr.scrollIntoView({ block: 'nearest' });
     }
   },
 
   // Bauteil im Library Desktop bearbeiten (auch aus dem Engineering Desktop)
   async edit(p) {
-    if (App.mode !== 'lib') await App.setMode('lib', 'libparts'); else App.go('libparts');
+    if (App.mode !== 'lib') await App.setMode('lib', 'libparts'); else await App.go('libparts');
     await this.build();
     const q = this.find(partKey(p)) || p;
-    await this.select(q, true);
+    await this.select(q, 'top');
+    $('#lpWrap').focus({ preventScroll: true });
+  },
+  // Bauteil in der Bauteiltabelle des Engineering Desktop zeigen
+  async showInEng(p) {
+    await App.setMode('eng', 'parts');
+    if (App.mode === 'eng') Parts.reveal(p);      // sonst blieben ungespeicherte Änderungen offen
   },
 
   onKey(e) {
@@ -600,7 +598,7 @@ const LibDesk = {
       { label: 'Feld für alle markierten setzen …', icon: 'edit', action: () => this.bulkField(list) },
       ...(p ? [
         '-',
-        { label: 'Im Engineering Desktop zeigen', icon: 'chip', action: async () => { await App.setMode('eng', 'parts'); Parts.reveal(p); } },
+        { label: 'Im Engineering Desktop zeigen', icon: 'chip', disabled: p._np, action: () => this.showInEng(p) },
         { label: 'Symbolbibliothek im Explorer zeigen', icon: 'folder', action: () => showInExplorer(P.join(App.lib, 'symbols', p.library + '.kicad_sym')) },
       ] : []),
     ]);
@@ -1259,6 +1257,7 @@ const LibDesk = {
           { label: 'Lagerort und Meldebestand …', icon: 'archive', action: () => this.metaDialog(p) },
           '-',
           { label: 'Bauteil bearbeiten', icon: 'pencil', action: () => this.edit(p) },
+          { label: 'Im Engineering Desktop zeigen', icon: 'chip', disabled: p._np, action: () => this.showInEng(p) },
           { label: 'Nicht mehr erfassen', icon: 'x', disabled: Lager.get(p) < 0, action: async () => { await StockMeta.book(p, { abs: -1, note: 'nicht mehr erfasst' }); this.renderStock(); } },
         ]);
       };
@@ -1384,9 +1383,9 @@ const LibDesk = {
       <div class="parts-tools">
         <div class="icon-bar">
           <button class="btn primary" id="stQuery"><span data-icon="refresh"></span>Markierte abfragen</button>
+          <button class="btn danger" id="stStop" hidden><span data-icon="stop"></span>Abfrage abbrechen</button>
           <span class="sep"></span>
           <button class="btn icon-btn" id="stQueryAll" title="Alle angezeigten abfragen"><span data-icon="layers"></span></button>
-          <button class="btn icon-btn" id="stStop" title="Abfrage abbrechen" hidden><span data-icon="stop"></span></button>
           <button class="btn icon-btn" id="stApply" title="Ergebnisse übernehmen (abweichende Abfrageergebnisse eintragen)" disabled><span data-icon="check"></span></button>
           <button class="btn icon-btn" id="stSet" title="Status der markierten Bauteile von Hand setzen …"><span data-icon="edit"></span></button>
           <span class="sep"></span>
@@ -1411,7 +1410,7 @@ const LibDesk = {
       if (l.length > 30 && !await msg.ask(`${l.length} Bauteile abfragen? Das dauert etwa ${Math.ceil(l.length * 2.5 / 60)} Minuten.`)) return;
       this.queryStatus(l);
     };
-    $('#stStop').onclick = () => { this.status.stop = true; };
+    $('#stStop').onclick = () => this.cancelQuery();
     $('#stApply').onclick = () => this.applyAll();
     $('#stSet').onclick = () => {
       const l = [...this.status.sel].map(k => this.find(k)).filter(Boolean);
@@ -1465,6 +1464,7 @@ const LibDesk = {
         // mehrere markiert: die Ergebnisse aller markierten Bauteile übernehmen, nicht nur das angeklickte
         const withRes = l.filter(hasRes);
         contextMenu(e.clientX, e.clientY, [
+          this.status.running ? { label: 'Abfrage abbrechen', icon: 'stop', bold: true, action: () => this.cancelQuery() } :
           { label: l.length > 1 ? `${l.length} Bauteile abfragen` : 'Jetzt abfragen', icon: 'refresh', bold: true, disabled: Tools.querying(), action: () => this.queryStatus(l) },
           l.length > 1
             ? { label: `Ergebnisse übernehmen (${withRes.length} von ${l.length} Bauteilen)`, icon: 'check', disabled: !withRes.length, action: () => this.applyAll(withRes) }
@@ -1473,12 +1473,14 @@ const LibDesk = {
           ...LC_ORDER.map(s => ({ label: LIFECYCLE[s].label, icon: LIFECYCLE[s].ic, action: () => this.setStatus(l, s) })),
           { label: 'Zurück auf automatisch', icon: 'auto', action: () => this.setStatus(l, '') },
           '-', { label: 'Bauteil bearbeiten', icon: 'pencil', action: () => this.edit(p) },
+          { label: 'Im Engineering Desktop zeigen', icon: 'chip', disabled: p._np, action: () => this.showInEng(p) },
         ]);
       };
     });
     $('#stApply').disabled = !this.diffList().length || this.status.running;
     $('#stQuery').disabled = $('#stQueryAll').disabled = this.status.running;
     $('#stStop').hidden = !this.status.running;
+    $('#stQuery').hidden = this.status.running;
     this.syncQueryLock();
   },
 
@@ -1520,13 +1522,15 @@ const LibDesk = {
     if (mpn && !j.mouser) r.note = 'Mouser nicht abgefragt (kein API-Key)';
     return r;
   },
-  // Bauteil abfragen: Hauptquelle und die eingetragenen weiteren Quellen (r.alt[n])
-  async queryOne(p) {
+  // Bauteil abfragen: Hauptquelle und die eingetragenen weiteren Quellen (r.alt[n]). stopped: nach dem Abbrechen keine weiteren Quellen
+  async queryOne(p, stopped = () => false) {
     const r = await this.queryOneSource(prop(p, 'LCSC'), prop(p, 'MPN'), prop(p, 'Manufacturer'));
     r.alt = {};
     for (const a of altSources(p)) {
       if (!a.lcsc && !a.mpn) continue;
+      if (stopped()) break;
       if (a.mpn) await new Promise(ok => setTimeout(ok, 2100));   // Mouser: höchstens 30 Abfragen pro Minute
+      if (stopped()) break;
       r.alt[a.n] = await this.queryOneSource(a.lcsc, a.mpn, a.man);
     }
     return r;
@@ -1546,6 +1550,13 @@ const LibDesk = {
     else if (out && !lock && out.dataset.lock) { out.textContent = ''; delete out.dataset.lock; }
   },
 
+  // laufende Abfrage sofort abbrechen: Ergebnisse der fertigen Bauteile bleiben, das gerade abgefragte wird verworfen
+  cancelQuery() {
+    if (!this.status.running || this.status.stop) return;
+    this.status.stop = true;
+    invoke('cancel_part_status').catch(() => {}).then(this.status.cancel);     // beendet auch das Warten auf das Limit von Mouser
+  },
+
   async queryStatus(list) {
     if (this.status.running) return;
     if (Tools.querying()) { msg.info('Es läuft bereits: ' + Tools.runTitle); return; }
@@ -1553,22 +1564,27 @@ const LibDesk = {
     if (!list.length) return;
     if (App.page !== 'libstatus') App.go('libstatus');
     this.status.running = true; this.status.stop = false;
+    let stopped = false;
+    const cancelled = new Promise(ok => { this.status.cancel = () => { stopped = true; ok(null); }; });
     this.renderStatus();
-    let i = 0;
+    let i = 0, n = 0;
     for (const p of list) {
       if (this.status.stop) break;
       i++;
       status(`Bauteilstatus wird abgefragt … ${i} / ${list.length}: ${p.symbol}`);
       $('#statusDot').classList.add('busy');
-      this.status.results[partKey(p)] = await this.queryOne(p);
+      const r = await Promise.race([this.queryOne(p, () => stopped), cancelled]);
+      if (!r || this.status.stop) break;
+      this.status.results[partKey(p)] = r;
+      n++;
       if (App.page === 'libstatus') this.renderStatus();
       // das Limit von Mouser (30 Abfragen pro Minute) hält das Backend ein (mouser_slot in libedit.rs)
-      if (i < list.length) await new Promise(r => setTimeout(r, 250));
+      if (i < list.length) await Promise.race([new Promise(ok => setTimeout(ok, 250)), cancelled]);
     }
     this.status.running = false;
     $('#statusDot').classList.remove('busy');
     const d = this.diffList().length;
-    status(`${i} Bauteile abgefragt${this.status.stop ? ' (abgebrochen)' : ''}${d ? ` – bei ${d} weicht der Status ab` : ''}`);
+    status(`${n} Bauteile abgefragt${this.status.stop ? ' (abgebrochen)' : ''}${d ? ` – bei ${d} weicht der Status ab` : ''}`);
     this.renderStatus();
   },
 
@@ -1797,6 +1813,7 @@ const LibDesk = {
         if (!p) return;
         contextMenu(e.clientX, e.clientY, [
           { label: 'Bauteil bearbeiten', icon: 'pencil', bold: true, action: () => this.edit(p) },
+          { label: 'Im Engineering Desktop zeigen', icon: 'chip', disabled: p._np, action: () => this.showInEng(p) },
           { label: 'Status abfragen', icon: 'refresh', disabled: Tools.querying(), action: () => { this.status.sel = new Set([x.key]); this.queryStatus([p]); } },
           { label: 'Datenblatt öffnen', icon: 'datasheet', action: () => Parts.openDatasheet(p) },
         ]);

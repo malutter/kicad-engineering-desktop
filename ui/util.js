@@ -377,19 +377,33 @@ async function attachSplitter(handle, { host, cssVar, setting, side = 'left', mi
 
 // Höhe eines Rahmens mit einem Griff am unteren Rand ändern (Doppelklick = Standardhöhe aus dem CSS).
 // done(h) bekommt die neue Höhe in Pixeln bzw. 0 für „Standard“.
-function attachHeightGrip(handle, box, done, { min = 90, max = 900 } = {}) {
+// prop: Stileigenschaft (height oder maxHeight); min / max: Zahl oder Funktion, die beim Anfassen ausgewertet wird;
+// scroller: Bereich, der am Rand des Fensters beim Ziehen mitrollt
+function attachHeightGrip(handle, box, done, { min = 90, max = 900, prop = 'height', scroller = null } = {}) {
   if (!handle || !box) return;
   handle.title = 'Höhe ändern (ziehen, Doppelklick = Standard)';
-  handle.addEventListener('dblclick', () => { box.style.height = ''; done(0); });
+  handle.addEventListener('dblclick', () => { box.style[prop] = ''; done(0); });
   handle.addEventListener('mousedown', e => {
     if (e.button !== 0) return;
     e.preventDefault();
     const y0 = e.clientY, h0 = box.getBoundingClientRect().height;
     document.body.classList.add('row-resizing');
     handle.classList.add('on');
-    let hgt = h0;
-    const mv = ev => { hgt = Math.round(Math.min(max, Math.max(min, h0 + ev.clientY - y0))); box.style.height = hgt + 'px'; };
+    const lo = typeof min === 'function' ? min() : min, hi = typeof max === 'function' ? max() : max;
+    const s0 = scroller ? scroller.scrollTop : 0;
+    let hgt = h0, y = y0;
+    const apply = () => {
+      hgt = Math.round(Math.min(hi, Math.max(lo, h0 + y - y0 + (scroller ? scroller.scrollTop - s0 : 0))));
+      box.style[prop] = hgt + 'px';
+    };
+    const mv = ev => { y = ev.clientY; apply(); };
+    const roll = scroller && setInterval(() => {
+      const r = scroller.getBoundingClientRect();
+      const d = y > r.bottom - 24 ? 14 : y < r.top + 24 ? -14 : 0;
+      if (d && (d > 0 ? hgt < hi : hgt > lo)) { scroller.scrollTop += d; apply(); }
+    }, 16);
     const up = () => {
+      clearInterval(roll);
       document.removeEventListener('mousemove', mv);
       document.removeEventListener('mouseup', up);
       document.body.classList.remove('row-resizing');
@@ -399,6 +413,12 @@ function attachHeightGrip(handle, box, done, { min = 90, max = 900 } = {}) {
     document.addEventListener('mousemove', mv);
     document.addEventListener('mouseup', up);
   });
+}
+
+// Tabellenzeile weit oben im sichtbaren Bereich zeigen (unter dem festen Kopf, mit etwas Platz für die Zeilen davor)
+function scrollRowTop(wrap, tr) {
+  const head = $('thead', wrap), row = tr.getBoundingClientRect();
+  wrap.scrollTop += row.top - wrap.getBoundingClientRect().top - (head ? head.offsetHeight : 0) - 2 * row.height;
 }
 
 // ---------------------------------------------------------------- Zwischenablage
@@ -492,24 +512,31 @@ function attachColDrag(table, onMove) {
 // Gemeinsame Tabelle für den Library Desktop, aufgebaut wie die Bauteiltabelle im Engineering Desktop:
 // Spaltenbreite ziehen, Spalten verschieben und ausblenden (Rechtsklick auf die Köpfe), sortieren (Klick: auf, ab, aus)
 // und nach Bibliothek gruppieren (Kategorien auf-/zuklappen). Einstellungen werden je Tabelle gespeichert.
-// Spalten: { key, head, w, num, fixed (nicht ausblendbar), menu, headHtml, get(x) zum Sortieren, td(x, i) liefert die Zelle }
+// shared: Objekt mit colW, hidden, order und saveCols(), dessen Spalteneinstellungen die Tabelle mitbenutzt
+// Spalten: { key, head, headText() für wechselnde Überschriften, w, num, fixed (nicht ausblendbar), menu, headHtml, get(x) zum Sortieren, td(x, i) liefert die Zelle }
 class GridTable {
   constructor(o) {
     Object.assign(this, { group: x => x.library, unit: n => `${n} Bauteile`, empty: 'Keine Bauteile gefunden' }, o);
     // flat: Tabelle ohne Kategorien (nur Spalten-Knopf)
     this.colW = {}; this.hidden = new Set(o.hide || []); this.order = []; this.grouped = !o.flat;
     this.collapsed = new Set(); this.sortCol = null; this.sortDir = 1; this.groups = [];
+    if (o.shared) ['colW', 'hidden', 'order'].forEach(k => Object.defineProperty(this, k, { get: () => o.shared[k], set: v => { o.shared[k] = v; } }));
   }
   async load() {
     try {
       const s = JSON.parse((await Settings.get(this.setting)) || '{}') || {};
-      if (s.w) this.colW = s.w;
-      if (s.hidden) this.hidden = new Set(s.hidden);
-      if (Array.isArray(s.order)) this.order = s.order;
+      if (!this.shared) {
+        if (s.w) this.colW = s.w;
+        if (s.hidden) this.hidden = new Set(s.hidden);
+        if (Array.isArray(s.order)) this.order = s.order;
+      }
       if (s.grouped != null && !this.flat) this.grouped = !!s.grouped;
     } catch { /* Standard */ }
   }
-  save() { Settings.set(this.setting, JSON.stringify({ w: this.colW, hidden: [...this.hidden], order: this.order, grouped: this.grouped })); }
+  save() {
+    if (this.shared) { this.shared.saveCols(); Settings.set(this.setting, JSON.stringify({ grouped: this.grouped })); return; }
+    Settings.set(this.setting, JSON.stringify({ w: this.colW, hidden: [...this.hidden], order: this.order, grouped: this.grouped }));
+  }
   ordered() {
     const keys = this.order.filter(k => this.cols.some(c => c.key === k));
     this.cols.forEach((c, i) => { if (!keys.includes(c.key)) keys.splice(Math.min(i, keys.length), 0, c.key); });
@@ -578,7 +605,7 @@ class GridTable {
       const s = this.sortCol === c.key ? `<span class="sort">${this.sortDir > 0 ? '▲' : '▼'}</span>` : '';
       const cls = c.get ? 'sortable' : '';
       if (c.headHtml) return `<th class="${cls} th-st" data-col="${c.key}" title="${esc(c.menu || c.head)}${c.get ? ' – sortieren' : ''}">${c.headHtml()}${s}</th>`;
-      return `<th class="${cls}" data-col="${c.key}" style="${c.num ? 'text-align:right' : ''}">${esc(c.head)}${s}</th>`;
+      return `<th class="${cls}" data-col="${c.key}" style="${c.num ? 'text-align:right' : ''}">${esc(c.headText ? c.headText() : c.head)}${s}</th>`;
     }).join('') + '</tr>';
     const widths = cols.map(c => this.colW[c.key] || c.w);
     attachColResize(t, widths, w => { cols.forEach((c, i) => { this.colW[c.key] = w[i]; }); this.save(); });

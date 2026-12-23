@@ -1249,6 +1249,12 @@ async function showBoard(pcbPath) {
 // fehlende Ordner legt das Programm an.
 const FirstRun = {
   async needed() { return (await Settings.get('FirstRunDone')) !== '1'; },
+  // Startwerte einer Neuinstallation: Preisstaffel und kritischer Lagerbestand. Schon gespeicherte Werte bleiben.
+  async defaults() {
+    for (const k of ['TauriPriceQty', 'TauriLagerMin']) {
+      if (!await Settings.get(k)) await Settings.set(k, '100');
+    }
+  },
 
   show(info) {
     const docs = (App.paths && App.paths.documents) || '';
