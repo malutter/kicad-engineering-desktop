@@ -1,5 +1,6 @@
 // Strichsymbole (24 × 24, eigene Zeichnungen) – werden per data-icon="name" eingesetzt
 const ICONS = {
+  ai: '<path d="M11 4.5 12.8 10l5.7 2-5.7 2L11 19.5 9.2 14l-5.7-2 5.7-2z"/><path d="M18.5 3.5v4M16.5 5.5h4"/>',
   home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h5v-6h3v6h5V10"/>',
   wrench: '<path d="M14.5 6.5a4.2 4.2 0 0 0-5.6 5.3L3.5 17.2a1.8 1.8 0 0 0 2.6 2.6l5.4-5.4a4.2 4.2 0 0 0 5.3-5.6l-2.6 2.6-2.4-.6-.6-2.4z"/>',
   back: '<path d="M19 12H5"/><path d="m11 6-6 6 6 6"/>',

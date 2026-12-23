@@ -3,6 +3,8 @@
 // Dateizugriffe, KiCad-Erkennung, Bibliothek lesen und den Skriptstart für die HTML-Oberfläche (ui\) bereit.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai;
+mod aipart;
 mod env;
 mod extra;
 mod files;
@@ -555,6 +557,73 @@ async fn mouser_lookup(number: String) -> Result<String, String> {
 #[tauri::command]
 async fn lcsc_lookup(code: String) -> Result<String, String> {
     extra::lcsc_lookup(&code)
+}
+
+// ================================================================== Bauteil mit KI anlegen
+// now = Datum und Uhrzeit (TT.MM.JJJJ HH:MM) aus der Oberfläche. Der API-Schlüssel geht nur in eine Richtung:
+// Die Oberfläche kann ihn setzen und erfährt, ob einer da ist, bekommt ihn aber nie zurück.
+#[tauri::command]
+async fn ai_status(now: String) -> ai::Status {
+    ai::status(&now)
+}
+
+#[tauri::command]
+async fn ai_set_key(key: String) -> Result<(), String> {
+    ai::set_key(&key)
+}
+
+#[tauri::command]
+async fn ai_set_md(path: String) -> Result<(), String> {
+    ai::set_md(&path)
+}
+
+#[tauri::command]
+async fn ai_md() -> Result<String, String> {
+    ai::load_md()
+}
+
+// eigener Thread: Die Aufrufe warten auf das Netz und bringen ihre eigene Laufzeitumgebung mit
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())
+}
+
+fn ai_failed(message: String) -> ai::AiError {
+    ai::AiError { code: "api".into(), detail: message }
+}
+
+#[tauri::command]
+async fn ai_test(now: String) -> Result<(), ai::AiError> {
+    blocking(move || ai::test(&now, None)).await.map_err(ai_failed)?
+}
+
+#[tauri::command]
+async fn ai_start(app: AppHandle, req: ai::Request) -> Result<ai::Outcome, ai::AiError> {
+    let run = move || {
+        ai::run(req, None, &|event, data| {
+            let _ = app.emit(event, data);
+        })
+    };
+    blocking(run).await.map_err(ai_failed)?
+}
+
+#[tauri::command]
+fn ai_answer(id: u64, text: String) {
+    ai::answer(id, &text)
+}
+
+#[tauri::command]
+fn ai_cancel() {
+    ai::cancel()
+}
+
+#[tauri::command]
+async fn ai_commit(id: u64) -> Result<aipart::Saved, String> {
+    ai::commit(id)
+}
+
+#[tauri::command]
+async fn ai_discard() {
+    ai::discard()
 }
 
 #[tauri::command]
@@ -1147,6 +1216,16 @@ fn main() {
             latest_release,
             install_release,
             lcsc_lookup,
+            ai_status,
+            ai_set_key,
+            ai_set_md,
+            ai_md,
+            ai_test,
+            ai_start,
+            ai_answer,
+            ai_cancel,
+            ai_commit,
+            ai_discard,
             collect_datasheets,
             mouser_lookup,
             create_symbol,

@@ -16,7 +16,7 @@ fn read(file: &Path) -> Result<String, String> {
 }
 
 // über eine temporäre Datei schreiben und dann ersetzen (wie set_symbol_props)
-fn write_atomic(file: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write_atomic(file: &Path, text: &str) -> Result<(), String> {
     let tmp = file.with_extension("kicad_sym.ked-neu");
     fs::write(&tmp, text).map_err(|e| e.to_string())?;
     fs::rename(&tmp, file).map_err(|e| e.to_string())
@@ -304,7 +304,7 @@ fn mouser_slot(start: Option<u64>) -> bool {
 }
 
 // Bauteilstatus einzeln abfragen: LCSC über die LCSC-Nummer, Mouser über die Herstellernummer (mit API-Key).
-// Rückgabe JSON: { lcsc: {status, raw, stock, model, error}, mouser: {...} }
+// Rückgabe JSON: { lcsc: {status, raw, stock, model, error}, mouser: {..., breaks: [{qty, price, currency}]} }
 pub fn query_part_status(lcsc: &str, mpn: &str, manufacturer: &str) -> Result<String, String> {
     let start = CANCELS.load(std::sync::atomic::Ordering::SeqCst);
     let key = env::get_secret("MouserApiKey").unwrap_or_default();
@@ -344,7 +344,7 @@ if ($env:KED_LCSC) {
     $out.lcsc = $r
 }
 if ($env:KED_MPN -and $env:KED_KEY) {
-    $r = [ordered]@{ status = ""; raw = ""; stock = -1; model = ""; maker = ""; number = ""; error = "" }
+    $r = [ordered]@{ status = ""; raw = ""; stock = -1; model = ""; maker = ""; number = ""; error = ""; breaks = @() }
     try {
         $body = @{ SearchByPartRequest = @{ mouserPartNumber = $env:KED_MPN; partSearchOptions = "Exact" } } | ConvertTo-Json -Depth 4
         $url = "https://api.mouser.com/api/v1/search/partnumber?apiKey=" + [Uri]::EscapeDataString($env:KED_KEY)
@@ -360,6 +360,7 @@ if ($env:KED_MPN -and $env:KED_KEY) {
         $d = ($s -replace '[^\d]', ''); $r.stock = if ($d) { [int64]$d } else { 0 }
         $r.model = [string]$best.ManufacturerPartNumber; $r.maker = [string]$best.Manufacturer; $r.number = [string]$best.MouserPartNumber
         $r.raw = (@([string]$best.LifecycleStatus, $(if ([string]$best.IsDiscontinued -eq 'true') { 'discontinued' })) | Where-Object { $_ }) -join ', '
+        $r.breaks = @(@($best.PriceBreaks) | Where-Object { $_ } | ForEach-Object { [ordered]@{ qty = [int]$_.Quantity; price = [string]$_.Price; currency = [string]$_.Currency } })
         if ([string]$best.IsDiscontinued -eq "true") { $r.status = "EOL" }
         else { $lc = ConvertTo-Lifecycle ([string]$best.LifecycleStatus); $r.status = if ($lc) { $lc } else { "Mass Production" } }
     } catch { $r.error = ([string]$_.Exception.Message).Replace($env:KED_KEY, '***') }

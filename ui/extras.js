@@ -535,6 +535,9 @@ const SettingsPage = {
       h('<div class="hint-text">Ist das Programm zur geplanten Zeit geöffnet, startet die Prüfung von selbst im Reiter Werkzeuge. War es geschlossen, fragt es beim nächsten Start, ob die Preise jetzt aktualisiert werden sollen. Wird das Fenster während der Prüfung geschlossen, wird sie verworfen – in der Bibliothek ändert sich dann nichts.</div>'),
     ]);
 
+    // Zugang zur Claude-API für „Bauteil mit KI anlegen“ (ui/ai.js)
+    await AiPart.settings({ sec, srow, btn });
+
     // Version und Updates
     const auto = (await Settings.get('TauriUpdateCheck')) === '1';
     const upd = h('<div class="upd-state"><span class="muted small">wird geprüft …</span></div>');

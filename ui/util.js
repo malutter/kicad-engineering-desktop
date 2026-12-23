@@ -74,7 +74,8 @@ function toast(text, warn) {
 
 // ---------------------------------------------------------------- Dialoge
 // kind: success | error | warning | question | info; buttons: [{label, value, primary, danger}]
-function dialog({ title, text, html, kind = 'info', buttons, extra, wide, defaultValue, onShow, cls }) {
+// onShow(Element, schließen): schließen(Wert) beendet den Dialog aus dem Programm; noEsc: Esc schließt nicht
+function dialog({ title, text, html, kind = 'info', buttons, extra, wide, defaultValue, onShow, cls, noEsc }) {
   return new Promise(resolve => {
     const ic = { success: 'check', error: 'x', warning: 'alert', question: 'info', info: 'info' }[kind] || 'info';
     buttons = buttons || [{ label: 'OK', value: true, primary: true }];
@@ -96,11 +97,11 @@ function dialog({ title, text, html, kind = 'info', buttons, extra, wide, defaul
     });
     const cancelValue = buttons.length > 1 ? buttons[buttons.length - 1].value : buttons[0].value;
     const onKey = e => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(cancelValue); }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (!noEsc) close(cancelValue); }
     };
     document.addEventListener('keydown', onKey, true);
     $('#modalLayer').appendChild(back);
-    if (onShow) onShow(back);
+    if (onShow) onShow(back, close);
     (def && !def.disabled ? def : bar.lastElementChild).focus();
   });
 }

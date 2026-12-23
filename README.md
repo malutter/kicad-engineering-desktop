@@ -12,16 +12,18 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.2.25
+## What's new in 0.3.0
 
-- **Column order:** the parts table now shows LCSC number, LCSC stock, LCSC price, Mouser stock, Mouser price and own
-  stock in this order. *Manage parts* in the Library Desktop has the same columns.
-- **Cancel status queries:** *Cancel query* on the *Part status* page stops a running query immediately.
-- **Jump to the part:** a double-click under *Part status* or *Check library* opens *Manage parts* and scrolls the table
-  to the part. The right-click menus there and under *Stock* can show the part in the Engineering Desktop.
-- **Library page:** the list of libraries can be dragged taller until all libraries are visible, and the status column
-  also counts NRND parts.
-- **New installations** start with a price break of 100 and a critical stock level of 100.
+- **Create part with AI:** the Library Desktop creates a part from its LCSC number. The program checks for duplicates and
+  fetches the data from LCSC, Mouser and the datasheet. Claude then sets library, name and fields according to an MD file.
+- **Symbol, footprint and 3D model** come from the own library first, then from KiCad. If neither has a match, they are
+  created from the datasheet.
+- **2nd / 3rd source:** adds only the fields of the new source to an existing symbol. If package or pinout differ, the
+  source is rejected.
+- **Preview:** shows fields, symbol, footprint, origin, check results and uncertain values. Nothing is saved until it is
+  confirmed.
+- **AI access:** a new section in the settings with API key, model, connection check, MD file, usage and estimated cost.
+  Missing credit, an invalid key, a reached limit or a missing connection are reported with their cause.
 
 ## Getting started
 
@@ -182,12 +184,38 @@ Tips:
 | Check library | Find missing footprints, 3D models, datasheets and duplicates. |
 
 - **New part:** pick a library and a template; an LCSC number fills in manufacturer, MPN and datasheet.
+- **Create part with AI:** creates a part from an LCSC number (see [below](#create-part-with-ai)).
 - **Query LCSC / Mouser:** the query buttons are greyed out while *Check prices & stock* is running in the
   Engineering Desktop.
 - **2nd / 3rd source:** up to two alternative parts per symbol. The best status of all sources applies.
 - **Double-click** a part under *Part status* or *Check library* to open it in *Manage parts*.
 - **Right-click → Show in Engineering Desktop** opens the part in the parts table of the Engineering Desktop.
 - **Delete** moves parts to the recycle bin; *Restore* puts them back.
+
+### Create part with AI
+
+This needs an API key from Claude with usage credit. Create one in the
+[Claude Console](https://platform.claude.com/settings/keys) and enter it under *Settings → AI access*.
+
+1. Click *Create part with AI …* on the *Library* page or *Create with AI* under *Manage parts*.
+2. Enter the LCSC number and choose *New part*, *2nd source* or *3rd source*. For a further source, also select the
+   existing part. A 3rd source needs a 2nd source first.
+3. The window shows each step, the time and the cost so far. If no library fits, the program asks which one to use or
+   what to call a new one.
+4. Check the preview, above all the uncertain values, then click *Save* or *Discard*.
+
+| Item | Rule |
+|---|---|
+| Fields and names | Follow the MD file. The included one is [ai/Bauteil-anlegen-mit-KI.md](https://github.com/malutter/kicad-engineering-desktop/blob/main/ai/Bauteil-anlegen-mit-KI.md); another local file can replace it. |
+| Price | Uses the price break from *Settings → Prices and stock* |
+| Checks | Pins against pads, pinout against the datasheet, and whether KiCad can read symbol and footprint |
+| Saving | Only changes the local library, never Git. The symbol file is backed up first; the last 20 backups are kept. |
+| Undo | *Back* removes the symbol or the added fields again. New footprint, 3D model and datasheet files stay. |
+| New library | Run *Tools → Set up KiCad* once so that KiCad finds it |
+| Cost | Paid from the credit of the Claude account. The job stops once a part has cost $5. |
+| Data sent to Claude | MD file, datasheet, data from LCSC and Mouser, and similar parts of the library |
+
+After an error or *Cancel* nothing is saved. Claude still charges for the tokens used up to that point.
 
 ## Settings
 
@@ -197,6 +225,7 @@ Tips:
 | Appearance | Colors, scaling, sidebar animation (see [Appearance](#appearance)) |
 | Prices and stock | Price break (quantity the prices apply to; a change updates all parts), critical stock level (red below it), both 100 after a new installation; Mouser on/off, Mouser API key |
 | Check prices automatically | Daily or weekly at a set time |
+| AI access | Claude API key (stored encrypted on this PC), model, connection check, MD file, usage and estimated cost of this program, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
 | Version | Installed and latest version, check at start, *Check for updates* |
 
 ## Updates
@@ -230,7 +259,7 @@ The update keeps library, settings, own stock and reports.
 | What | Where |
 |---|---|
 | Program | `%LOCALAPPDATA%\Programs\KiCadEngineeringDesktop` (only for me) or `%ProgramFiles%\KiCadEngineeringDesktop` (all users) |
-| Settings, own stock, reports | `%APPDATA%\KiCadEngineeringDesktop` |
+| Settings, own stock, reports, backups | `%APPDATA%\KiCadEngineeringDesktop` |
 | Library | default `Documents\KiCad\LIBRARY` |
 | Projects | default `Documents\KiCad\Projekte` |
 
@@ -238,6 +267,7 @@ The update keeps library, settings, own stock and reports.
 
 ```
 kicad-engineering-desktop/
+├── ai/          MD file for creating parts with AI (embedded into the .exe)
 ├── build/       build.cmd, build_gnu.sh (Linux cross-build), version.ps1
 ├── scripts/     PowerShell tools (embedded into the .exe)
 ├── setup/       installer and build_setup.cmd
@@ -249,5 +279,5 @@ kicad-engineering-desktop/
 - **Setup:** `setup\build_setup.cmd` creates `setup\KiCadEngineeringDesktop_Setup_<version>_windows-x64.exe`.
   Older setup files are deleted. On Linux use `build/build_gnu.sh`.
 - **Version:** stored in `src-tauri\Cargo.toml` and `src-tauri\tauri.conf.json`.
-- **Texts:** the UI is written in German; `ui\i18n.js` holds the English translation.
+- **Texts:** the UI is written in German; `ui\i18n.js` and `ui\i18n_lib.js` hold the English translation.
 - **Releases:** every version is published as `v<version>` with the setup as download.

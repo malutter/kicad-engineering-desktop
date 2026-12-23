@@ -251,6 +251,7 @@ const LibDesk = {
       </div>
       <div class="card quick">
         <button class="btn primary" id="lhNew"><span data-icon="plus"></span>Neues Bauteil …</button>
+        <button class="btn" id="lhAi"><span data-icon="ai"></span>Bauteil mit KI anlegen …</button>
         <button class="btn" id="lhNewLib"><span data-icon="library"></span>Neue Bibliothek …</button>
         <button class="btn" id="lhStatus"><span data-icon="dot"></span>Bauteilstatus abfragen</button>
         <button class="btn" id="lhStock"><span data-icon="archive"></span>Eigenes Lager</button>
@@ -280,6 +281,7 @@ const LibDesk = {
       Settings.set('TauriLibHomeHeight', String(this.lhH));
     }, { prop: 'maxHeight', min: LH_MIN, max: () => box.scrollHeight, scroller: $('#page-libhome') });
     $('#lhNew').onclick = () => this.newPart();
+    $('#lhAi').onclick = () => AiPart.open();
     $('#lhNewLib').onclick = () => this.newLibrary();
     $('#lhStatus').onclick = () => App.go('libstatus');
     $('#lhStock').onclick = () => App.go('libstock');
@@ -393,6 +395,7 @@ const LibDesk = {
       <div class="parts-tools">
         <div class="icon-bar">
           <button class="btn primary" id="lpNew"><span data-icon="plus"></span>Neues Bauteil</button>
+          <button class="btn" id="lpAi"><span data-icon="ai"></span>Mit KI anlegen</button>
           <span class="sep"></span>
           <button class="btn icon-btn" id="lpDup" title="Duplizieren (als neues Bauteil kopieren)"><span data-icon="duplicate"></span></button>
           <button class="btn icon-btn" id="lpRen" title="Umbenennen (F2)"><span data-icon="pencil"></span></button>
@@ -421,6 +424,7 @@ const LibDesk = {
     applyIcons(el);
     this.grids.lp.bind();
     $('#lpNew').onclick = () => this.newPart(this.libFilter || (this.cur && this.cur.library));
+    $('#lpAi').onclick = () => AiPart.open(this.cur);
     $('#lpDup').onclick = () => this.cur && this.duplicate(this.cur);
     $('#lpRen').onclick = () => this.cur && this.rename(this.cur);
     $('#lpMove').onclick = () => this.moveSel();
