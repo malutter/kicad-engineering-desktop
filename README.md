@@ -12,18 +12,18 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.0
+## What's new in 0.3.1
 
-- **Create part with AI:** the Library Desktop creates a part from its LCSC number. The program checks for duplicates and
-  fetches the data from LCSC, Mouser and the datasheet. Claude then sets library, name and fields according to an MD file.
-- **Symbol, footprint and 3D model** come from the own library first, then from KiCad. If neither has a match, they are
-  created from the datasheet.
-- **2nd / 3rd source:** adds only the fields of the new source to an existing symbol. If package or pinout differ, the
-  source is rejected.
-- **Preview:** shows fields, symbol, footprint, origin, check results and uncertain values. Nothing is saved until it is
-  confirmed.
-- **AI access:** a new section in the settings with API key, model, connection check, MD file, usage and estimated cost.
-  Missing credit, an invalid key, a reached limit or a missing connection are reported with their cause.
+Creating a part with AI now needs fewer and smaller requests to Claude:
+
+- **Search in the program:** the program looks up similar symbols and matching footprints itself and passes them on with
+  the first request.
+- **Simple parts:** for resistors, capacitors and similar two-terminal parts, the program copies symbol, footprint and 3D
+  model from a part of the same kind and size. Claude only fills in the fields.
+- **Datasheet:** datasheets with more than six pages are shortened to the pages on pinout, characteristics and package.
+- **Model:** the new default *Automatic* uses Claude Sonnet, and Claude Opus for ICs and for parts drawn from scratch.
+  High effort is only used for drawing.
+- **Cost limit:** can be set under *Settings → AI access*. The default stays at $5 per part.
 
 ## Getting started
 
@@ -212,8 +212,10 @@ This needs an API key from Claude with usage credit. Create one in the
 | Saving | Only changes the local library, never Git. The symbol file is backed up first; the last 20 backups are kept. |
 | Undo | *Back* removes the symbol or the added fields again. New footprint, 3D model and datasheet files stay. |
 | New library | Run *Tools → Set up KiCad* once so that KiCad finds it |
-| Cost | Paid from the credit of the Claude account. The job stops once a part has cost $5. |
-| Data sent to Claude | MD file, datasheet, data from LCSC and Mouser, and similar parts of the library |
+| Simple parts | Resistors, capacitors and similar two-terminal parts take symbol, footprint and 3D model from a part of the same kind and size in the library. If there is none, or it does not fit, the full process runs. |
+| Model | *Automatic* uses Claude Sonnet, and Claude Opus for ICs and for symbols or footprints drawn from scratch. A model chosen in the settings is used for everything. |
+| Cost | Paid from the credit of the Claude account. The job stops once a part has reached the cost limit from *Settings → AI access* ($5 by default). |
+| Data sent to Claude | The relevant sections of the MD file, pages of the datasheet, data from LCSC and Mouser, and similar parts of the library |
 
 After an error or *Cancel* nothing is saved. Claude still charges for the tokens used up to that point.
 
@@ -225,7 +227,7 @@ After an error or *Cancel* nothing is saved. Claude still charges for the tokens
 | Appearance | Colors, scaling, sidebar animation (see [Appearance](#appearance)) |
 | Prices and stock | Price break (quantity the prices apply to; a change updates all parts), critical stock level (red below it), both 100 after a new installation; Mouser on/off, Mouser API key |
 | Check prices automatically | Daily or weekly at a set time |
-| AI access | Claude API key (stored encrypted on this PC), model, connection check, MD file, usage and estimated cost of this program, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
+| AI access | Claude API key (stored encrypted on this PC), model, cost limit per part, connection check, MD file, usage and estimated cost of this program, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
 | Version | Installed and latest version, check at start, *Check for updates* |
 
 ## Updates

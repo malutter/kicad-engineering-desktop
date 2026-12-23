@@ -53,6 +53,7 @@ const AiPart = {
   usd(v) { return '$' + Number(v || 0).toFixed(2); },
   error(e) { return e && e.code ? e : { code: 'api', detail: String((e && e.message) || e || '') }; },
   parseNo(t) { const m = String(t || '').trim().match(/^(?:https?:\/\/\S*?[_/])?(C\d{2,10})(?:\.html\S*)?$/i); return m ? m[1].toUpperCase() : ''; },
+  modelName(s) { return s.model === 'auto' ? 'Automatisch' : (s.models.find(x => x.id === s.model) || {}).name || s.model; },
   // Ab der 2. Quelle: belegt, wenn eines der Felder gefüllt ist
   used(p, n) { return altSources(p).some(a => a.n === n); },
 
@@ -121,7 +122,6 @@ const AiPart = {
       <div class="info-box" id="aiInfo"></div>
       <div class="warn-text small ai-err" id="aiErr"></div></div>`);
     const no = $('#aiNo', el), find = $('#aiFind', el), list = $('#aiList', el), err = $('#aiErr', el);
-    const m = this.status.models.find(x => x.id === this.status.model) || {};
     const problem = part => f.slot === 1 ? '' : this.used(part, f.slot) ? `${f.slot}. Quelle belegt` : f.slot === 3 && !this.used(part, 2) ? 'noch keine 2. Quelle' : '';
     const rows = () => {
       const q = find.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -148,7 +148,7 @@ const AiPart = {
       $('#aiInfo', el).innerHTML = paras(n === 1
         ? 'Das Programm prüft auf Duplikate, holt die Daten von LCSC und Mouser und lädt das Datenblatt. Die KI legt daraus nach der MD-Datei Bibliothek, Namen, Felder, Symbol und Footprint fest.'
         : 'Die KI vergleicht Gehäuse und Pinbelegung beider Datenblätter. Passen sie, kommen nur die Felder der weiteren Quelle zum vorhandenen Symbol dazu.',
-      'Gespeichert wird erst, wenn du die Vorschau bestätigst.', `Modell: ${m.name || this.status.model} · Kostengrenze ${this.usd(this.status.max_cost)} pro Bauteil`);
+      'Gespeichert wird erst, wenn du die Vorschau bestätigst.', `Modell: ${this.modelName(this.status)} · Kostengrenze ${this.usd(this.status.max_cost)} pro Bauteil`);
       err.textContent = '';
       if (n !== 1) { rows(); const on = $('.ai-it.on', list); if (on) on.scrollIntoView({ block: 'nearest' }); }
     };
@@ -427,9 +427,18 @@ const AiPart = {
         draw();
       });
       test.disabled = !s.has_key;
-      const sel = h(`<select class="field" style="width:220px">${s.models.map(m => `<option value="${esc(m.id)}"${m.id === s.model ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select>`);
+      const sel = h(`<select class="field" style="width:220px"><option value="auto">Automatisch (empfohlen)</option>${s.models.map(m => `<option value="${esc(m.id)}"${m.id === s.model ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select>`);
       sel.onchange = async () => { await Settings.set('AiModel', sel.value); status(`Modell für die Neuanlage: ${sel.selectedOptions[0].textContent}`); draw(); };
-      const m = s.models.find(x => x.id === s.model) || s.models[0];
+      const m = s.models.find(x => x.id === s.model);
+      const cap = h(`<input class="field" style="width:90px" value="${esc(String(s.max_cost))}" inputmode="decimal" spellcheck="false" autocomplete="off">`);
+      cap.addEventListener('keydown', e => { if (e.key === 'Enter') cap.blur(); });
+      cap.addEventListener('change', async () => {
+        const v = Number(cap.value.trim().replace(',', '.').replace(/^\$\s*/, ''));
+        if (!cap.value.trim() || !(v >= 0.1 && v <= 100)) { cap.value = String(s.max_cost); msg.warn('Bitte einen Betrag zwischen 0.10 und 100 US-Dollar eintragen.'); return; }
+        await Settings.set('AiMaxCost', String(v));
+        status(`Kostengrenze pro Bauteil: ${this.usd(v)}`);
+        draw();
+      });
       const md = h(`<input class="field ai-md" value="${esc(s.md_path)}" placeholder="mitgelieferte Datei" spellcheck="false" autocomplete="off">`);
       const setMd = async p => {
         if (p === s.md_path) return;
@@ -451,7 +460,8 @@ const AiPart = {
       box.append(
         srow('Status:', [h(`<span class="pill ${cls}">${esc(text)}</span>`), ...(when && s.has_key ? [say(`Stand: ${when}`)] : [])], test),
         srow('API-Schlüssel:', say(s.has_key ? 'hinterlegt, verschlüsselt auf diesem PC' : 'nicht hinterlegt'), btn('key', 'API-Schlüssel …', () => this.editKey(s.has_key, draw))),
-        wide(srow('Modell:', [sel, say(`$${m.input} / $${m.output} je Million Token Eingabe / Ausgabe`)])),
+        wide(srow('Modell:', [sel, say(m ? `$${m.input} / $${m.output} je Million Token Eingabe / Ausgabe` : 'Sonnet, für ICs und selbst gezeichnete Teile Opus')])),
+        wide(srow('Kostengrenze:', [cap, say('US-Dollar pro Bauteil')])),
         srow('MD-Datei:', md, pick),
         wide(srow('', [view, reset, say(s.md_path ? 'Eigene Datei ersetzt die mitgelieferte.' : 'Regeln für Bibliotheken, Namen und Felder. Die mitgelieferte Datei ist vorausgewählt.')])),
         srow('Dieser Monat:', [amount(s.usage.this_month.usd), say(cost(s.usage.this_month))], btn('external', 'Abrechnung öffnen', () => openPath(AI_BILLING_URL))),
@@ -463,7 +473,7 @@ const AiPart = {
       }
       box.appendChild(h(`<div class="hint-text">${paras('Die Beträge sind aus den Token dieses Programms geschätzt. Das Guthaben selbst zeigt nur die Abrechnung bei Claude, ein API-Schlüssel kann es nicht abfragen.',
         `Sobald ein Bauteil ${this.usd(s.max_cost)} gekostet hat, bricht der Auftrag ab. An Claude gehen dabei die MD-Datei, das Datenblatt, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek.`,
-        /opus-5-6|fable/.test(s.model) ? 'Für dieses Modell bewahrt Anthropic Anfragen 30 Tage auf.' : '')}</div>`));
+        s.model === 'auto' ? 'Anfragen an Claude Opus 5.6 bewahrt Anthropic 30 Tage auf.' : /opus-5-6|fable/.test(s.model) ? 'Für dieses Modell bewahrt Anthropic Anfragen 30 Tage auf.' : '')}</div>`));
     };
     await draw();
   },

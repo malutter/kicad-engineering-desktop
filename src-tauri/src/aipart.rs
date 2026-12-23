@@ -49,7 +49,7 @@ fn single_list(t: &str) -> Result<&str, String> {
 }
 
 // Unterlisten der Liste t (t beginnt mit „(“): (Kopf, Text)
-fn children(t: &str) -> Vec<(&str, &str)> {
+pub(crate) fn children(t: &str) -> Vec<(&str, &str)> {
     let b = t.as_bytes();
     let (mut out, mut in_str, mut k) = (Vec::new(), false, 1usize);
     while k < b.len() {
@@ -77,7 +77,7 @@ fn head(t: &str) -> &str {
 }
 
 // erstes Atom bzw. erste Zeichenkette nach dem Kopf
-fn arg(t: &str) -> String {
+pub(crate) fn arg(t: &str) -> String {
     let r = t.trim_start_matches('(').trim_start();
     let r = r[head(t).len()..].trim_start();
     if let Some(q) = r.strip_prefix('"') {
@@ -124,7 +124,7 @@ fn expand_number(n: &str) -> Vec<String> {
 }
 
 // Pins eines Symbolblocks: (Nummer, Name)
-fn pins_of(block: &str) -> Vec<(String, String)> {
+pub(crate) fn pins_of(block: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for (h, sub) in children(block) {
         if h != "symbol" {
@@ -149,7 +149,7 @@ fn pins_of(block: &str) -> Vec<(String, String)> {
 }
 
 // Pads eines Footprints mit Nummer (ohne Nummer: mechanisch oder nur Lotpaste)
-fn pads_of(fp: &str) -> BTreeSet<String> {
+pub(crate) fn pads_of(fp: &str) -> BTreeSet<String> {
     children(fp).into_iter().filter(|(h, _)| *h == "pad").map(|(_, x)| arg(x)).filter(|n| !n.is_empty()).collect()
 }
 
@@ -237,7 +237,7 @@ fn known_library(lib: &Path, name: &str) -> Result<String, String> {
     }
 }
 
-fn symbol_block(lib: &Path, library: &str, symbol: &str) -> Result<String, String> {
+pub(crate) fn symbol_block(lib: &Path, library: &str, symbol: &str) -> Result<String, String> {
     let library = known_library(lib, library)?;
     let t = lf(&read(&sym_path(lib, &library))?);
     extra::top_symbols(&t)
@@ -269,12 +269,17 @@ pub fn overview(lib: &Path) -> String {
     out
 }
 
-pub fn read_library(lib: &Path, library: &str) -> Result<String, String> {
+pub fn read_library(lib: &Path, library: &str, filter: &str) -> Result<String, String> {
     let library = known_library(lib, library)?;
     let parts = library::parse_symbols(&read(&sym_path(lib, &library))?, &library);
     let mut out = format!("Bibliothek {}\n\nSymbole (Symbol | Value | MPN | Manufacturer | Package | Footprint | LCSC):\n", library);
+    let words: Vec<String> = filter.to_lowercase().split_whitespace().map(String::from).collect();
+    let hit = |t: &str| words.iter().all(|w| t.to_lowercase().contains(w.as_str()));
     for p in &parts {
         let g = |k: &str| p.props.get(k).map(String::as_str).unwrap_or("");
+        if !hit(&format!("{} {}", p.symbol, ["Value", "MPN", "Manufacturer", "Package", "Footprint", "Description"].map(g).join(" "))) {
+            continue;
+        }
         out.push_str(&format!("{} | {} | {} | {} | {} | {} | {}\n", p.symbol, g("Value"), g("MPN"), g("Manufacturer"), g("Package"), g("Footprint"), g("LCSC")));
     }
     let sect = |t: &str, v: Vec<String>| format!("\n{}: {}\n", t, if v.is_empty() { "keine".into() } else { v.join(", ") });
@@ -291,6 +296,53 @@ pub fn read_symbol(lib: &Path, library: &str, symbol: &str) -> Result<String, St
 pub fn read_footprint(lib: &Path, library: &str, name: &str) -> Result<String, String> {
     let (l, n) = (safe_name(library, "Bibliothek")?, safe_name(name, "Footprint")?);
     read(&fp_path(lib, &l, &n)).map(|t| clip(lf(&t), 150_000)).map_err(|_| format!("Den Footprint {}:{} gibt es nicht.", l, n))
+}
+
+// alle Footprints der Library: (Bibliothek, Name)
+pub(crate) fn own_footprints(lib: &Path) -> Vec<(String, String)> {
+    footprints_in(&lib.join("footprints"))
+}
+
+pub(crate) fn kicad_footprints() -> Vec<(String, String)> {
+    kicad_share().map(|s| footprints_in(&s.join("footprints"))).unwrap_or_default()
+}
+
+fn footprints_in(base: &Path) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for d in fs::read_dir(base).into_iter().flatten().flatten().map(|e| e.path()) {
+        let Some(l) = d.file_name().and_then(|n| n.to_string_lossy().strip_suffix(".pretty").map(String::from)) else { continue };
+        out.extend(file_names(&d, &["kicad_mod"]).into_iter().map(|f| (l.clone(), f.trim_end_matches(".kicad_mod").to_string())));
+    }
+    out
+}
+
+pub(crate) fn sheets(lib: &Path, library: &str) -> Vec<String> {
+    file_names(&lib.join("datasheets").join(library), &["pdf"])
+}
+
+// KiCad-Symbole, deren Name mit derselben Typreihe beginnt (mpn: nur Großbuchstaben und Ziffern), die ähnlichsten zuerst
+pub(crate) fn kicad_symbols_like(mpn: &str) -> Vec<String> {
+    let Ok(share) = kicad_share() else { return Vec::new() };
+    if mpn.len() < 5 {
+        return Vec::new();
+    }
+    let mut hits: Vec<(usize, String)> = Vec::new();
+    for f in file_names(&share.join("symbols"), &["kicad_sym"]) {
+        let Ok(t) = read(&share.join("symbols").join(&f)) else { continue };
+        // Symbole der obersten Ebene stehen in den KiCad-Dateien mit einem Tabulator eingerückt
+        for l in t.lines() {
+            let Some(n) = l.strip_prefix("\t(symbol \"").and_then(|r| r.split('"').next()) else { continue };
+            let k: String = n.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_uppercase();
+            let same = k.chars().zip(mpn.chars()).take_while(|(a, b)| a == b || (*a == 'X' && b.is_alphanumeric())).count();
+            // höchstens die Endung (Gehäuse, Verpackung) darf abweichen
+            if same >= 5 && same + 2 >= k.len().min(mpn.len()) {
+                hits.push((same, format!("{}:{}", f.trim_end_matches(".kicad_sym"), n)));
+            }
+        }
+    }
+    hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    hits.truncate(6);
+    hits.into_iter().map(|x| x.1).collect()
 }
 
 // Ordner share\kicad der neuesten KiCad-Installation
@@ -352,7 +404,7 @@ pub fn search_kicad(kind: &str, query: &str) -> Result<String, String> {
 }
 
 // Wert eines Feldes: (property "Name" "Wert" …)
-fn second_arg(prop: &str) -> String {
+pub(crate) fn second_arg(prop: &str) -> String {
     let name = arg(prop);
     let pat = format!("\"{}\"", esc(&name));
     match prop.find(&pat) {
@@ -561,6 +613,8 @@ pub struct PartSpec {
     pub unconnected_pads: Vec<String>,
     pub uncertain: Vec<String>,
     pub report: String,
+    #[serde(skip)]
+    pub from_template: bool, // ungepolter Zweipoler, ohne KI aus der Vorlage übernommen
 }
 
 #[derive(Deserialize, Default, Clone)]
@@ -632,13 +686,13 @@ pub struct Draft {
 }
 
 // Felder, die das Programm selbst einträgt
-fn is_program_field(k: &str) -> bool {
+pub(crate) fn is_program_field(k: &str) -> bool {
     matches!(k, "Footprint" | "Datasheet" | "Datasheet URL" | "LCSC" | "Mouser" | "Lifecycle" | "Lifecycle Source" | "Part Status")
         || k.starts_with("Price")
         || k.starts_with("Stock")
 }
 
-fn is_other_source(k: &str) -> bool {
+pub(crate) fn is_other_source(k: &str) -> bool {
     [" 2", " 3"].iter().any(|n| k.ends_with(n) || k.contains(&format!("{} ", n)))
         && ["Manufacturer", "MPN", "LCSC", "Mouser", "Datasheet", "Price", "Stock", "Lifecycle"].iter().any(|p| k.starts_with(p))
 }
@@ -1119,8 +1173,11 @@ pub fn prepare_part(o: &Order, s: &PartSpec) -> Result<Draft, String> {
         return Err(format!("Diese Pads haben keinen Pin im Symbol: {}. Unbelegte Pads (NC) unter unconnected_pads angeben.", list_text(open)));
     }
     let read_again: BTreeMap<String, String> = s.datasheet_pins.iter().flat_map(|p| expand_number(p.number.trim()).into_iter().map(move |n| (n, p.name.trim().to_string()))).collect();
+    if s.from_template {
+        checks.push(Check { state: "ok".into(), text: format!("Symbol, Footprint und 3D-Modell von {} übernommen (gleiche Baugröße, zwei gleichwertige Anschlüsse)", s.style_symbol) });
+    }
     let lost: Vec<&String> = nums.iter().filter(|n| !read_again.contains_key(*n)).collect();
-    if !lost.is_empty() {
+    if !lost.is_empty() && !s.from_template {
         return Err(format!("datasheet_pins: Es fehlen die Pins {}. Bitte die Pinbelegung noch einmal vollständig aus dem Datenblatt ablesen.", list_text(lost)));
     }
     checks.push(Check { state: "ok".into(), text: format!("{} Pins im Symbol passen zu {} Pads im Footprint", nums.len(), pads.len()) });
@@ -1146,6 +1203,9 @@ pub fn prepare_part(o: &Order, s: &PartSpec) -> Result<Draft, String> {
     let mut rows: Vec<PinRow> = pins.iter().map(|(n, x)| PinRow { number: n.clone(), symbol: if x == "~" { String::new() } else { x.clone() }, datasheet: read_again.get(n).cloned().unwrap_or_default() }).collect();
     rows.sort_by(|a, b| pin_key(&a.number).cmp(&pin_key(&b.number)));
     rows.dedup_by(|a, b| a.number == b.number);
+    if s.from_template {
+        rows.clear(); // zwei gleichwertige Anschlüsse, keine Belegung zu vergleichen
+    }
     Ok(Draft {
         slot: 1,
         library: s.library.clone(),
@@ -1356,10 +1416,10 @@ pub fn pdf_pages(p: &Path) -> Option<usize> {
     lopdf::Document::load(p).ok().map(|d| d.get_pages().len()).filter(|n| *n > 0)
 }
 
-// Seiten from bis to (ab 1) als eigenes PDF
-pub fn pdf_extract(p: &Path, from: usize, to: usize) -> Result<Vec<u8>, String> {
+// die genannten Seiten (ab 1) als eigenes PDF
+pub fn pdf_extract(p: &Path, pages: &[usize]) -> Result<Vec<u8>, String> {
     let mut d = lopdf::Document::load(p).map_err(|e| format!("Das PDF lässt sich nicht lesen: {}", e))?;
-    let all: Vec<u32> = d.get_pages().keys().copied().filter(|n| (*n as usize) < from || (*n as usize) > to).collect();
+    let all: Vec<u32> = d.get_pages().keys().copied().filter(|n| !pages.contains(&(*n as usize))).collect();
     d.delete_pages(&all);
     d.prune_objects();
     d.compress();

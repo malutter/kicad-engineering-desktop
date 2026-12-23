@@ -482,3 +482,14 @@ I18N.build({
   'Schlüssel entfernen': 'Remove key', 'Bitte den Schlüssel eintragen.': 'Please enter the key.', 'Der Schlüssel darf keine Leerzeichen enthalten.': 'The key must not contain spaces.',
   'Der Schlüssel konnte nicht gespeichert werden:\n{0}': 'The key could not be saved:\n{0}', 'API-Schlüssel entfernt': 'API key removed', 'API-Schlüssel gespeichert': 'API key saved',
 });
+
+// Ergänzungen 0.3.1: weniger Kosten bei „Bauteil mit KI anlegen“
+I18N.build({
+  'Automatisch (empfohlen)': 'Automatic (recommended)', 'Sonnet, für ICs und selbst gezeichnete Teile Opus': 'Sonnet; Opus for ICs and parts drawn from scratch',
+  'Kostengrenze:': 'Cost limit:', 'US-Dollar pro Bauteil': 'US dollars per part', 'Kostengrenze pro Bauteil: {0}': 'Cost limit per part: {0}',
+  'Bitte einen Betrag zwischen 0.10 und 100 US-Dollar eintragen.': 'Please enter an amount between 0.10 and 100 US dollars.',
+  'Anfragen an Claude Opus 5.6 bewahrt Anthropic 30 Tage auf.': 'Anthropic keeps requests to Claude Opus 5.6 for 30 days.',
+  'Sucht ähnliche Bauteile und Footprints': 'Looking for similar parts and footprints', 'Vorlage: {0}': 'Template: {0}', 'Die Vorlage passt nicht, vollständiger Ablauf': 'The template does not fit, using the full process',
+  'Datenblatt: {0} von {1} Seiten ausgewählt': 'Datasheet: {0} of {1} pages selected', 'Sucht im Datenblatt: {0}': 'Searching the datasheet: {0}', 'Zeichnet selbst, höhere Denkstufe': 'Drawing from scratch, higher effort level',
+  'Symbol, Footprint und 3D-Modell von {0} übernommen (gleiche Baugröße, zwei gleichwertige Anschlüsse)': 'Symbol, footprint and 3D model taken from {0} (same size, two interchangeable terminals)',
+});
