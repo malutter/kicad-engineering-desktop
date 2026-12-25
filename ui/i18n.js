@@ -379,7 +379,7 @@ const I18N_EN = {
   'Suchen in allen Feldern …': 'Search in all fields …', 'Datenblatt öffnen': 'Open datasheet', 'LCSC-Seite öffnen': 'Open LCSC page', 'Mouser-Seite öffnen': 'Open Mouser page',
   'Alle auf-/zuklappen': 'Expand/collapse all', 'Spalten': 'Columns', 'Preise und Lager in der Bibliothek': 'Prices and stock in the library',
   'Preisstaffel:': 'Price break:', 'noch nicht abgefragt': 'not queried yet', 'Spalten anzeigen': 'Show columns', '{0} (nur ohne Kategorien)': '{0} (only without categories)',
-  'Alle Spalten anzeigen': 'Show all columns', 'Kategorien aus': 'Categories off', 'Kategorien an': 'Categories on', '{0} – sortieren': '{0} – sort',
+  'Alle Bauteile einklappen': 'Collapse all parts', 'Alle Spalten anzeigen': 'Show all columns', 'Kategorien aus': 'Categories off', 'Kategorien an': 'Categories on', '{0} – sortieren': '{0} – sort',
   '{0} Bauteile': '{0} parts', 'Keine Bauteile gefunden': 'No parts found', '{0} von {1} Bauteilen': '{0} of {1} parts', 'Bauteil in der Liste markieren': 'Select part in the list',
   'Symbol wird gezeichnet …': 'Drawing symbol …', 'Footprint wird gezeichnet …': 'Drawing footprint …', 'Daten': 'Data', 'nicht erfasst': 'not tracked',
   'Eigenen Bestand …': 'Own stock …', 'Lagerverlauf': 'Stock history', 'wird aus den Berichten gelesen …': 'reading from the reports …', 'Wo verwendet': 'Where used',

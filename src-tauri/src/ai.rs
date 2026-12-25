@@ -489,7 +489,7 @@ fn run_inner(id: u64, req: &Request, base_url: Option<&str>, emit: Emit) -> Resu
     // 4. Mouser und Status
     step("mouser", "run", "");
     let has_mouser = env::get_setting("MouserApiKey").map(|v| !v.is_empty()).unwrap_or(false);
-    let st = libedit::query_part_status(&code, &f.model, &f.maker);
+    let st = libedit::query_part_status(&code, &f.model, &f.maker, "");
     check_cancel(id)?;
     let mut mouser = Value::Null;
     match st.map_err(|e| first_line(&e)).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string())) {

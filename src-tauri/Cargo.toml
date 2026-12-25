@@ -1,6 +1,6 @@
 [package]
 name = "kicad-engineering-desktop"
-version = "0.3.1"
+version = "0.3.2"
 description = "KiCad Engineering Desktop - Oberfläche (Tauri)"
 edition = "2021"
 

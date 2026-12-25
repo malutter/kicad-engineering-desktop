@@ -303,23 +303,49 @@ fn mouser_slot(start: Option<u64>) -> bool {
     }
 }
 
-// Bauteilstatus einzeln abfragen: LCSC über die LCSC-Nummer, Mouser über die Herstellernummer (mit API-Key).
+// Statustexte der Händler -> Bauteilstatus und Herstellervergleich; steht genauso in Check_Prices.ps1. Ersetzt #LIFECYCLE# in den Skripten unten.
+const LIFECYCLE_PS: &str = r#"function ConvertTo-Lifecycle([string]$s) {
+    # Mouser antwortet je nach Konto auf Deutsch ("End-of-Life-Produkt", "abgekuendigt" mit Umlaut) oder Englisch
+    $t = ($s -replace '[\s_-]+', ' ').Trim().ToLowerInvariant()
+    if (-not $t) { return "" }
+    if ($t -match 'obsolet|end of life|^eol|last time buy|discontinu|abgek.{1,2}ndigt|eingestellt|veraltet|auslauf|lebensende|ende der lebensdauer') { return "EOL" }
+    if ($t -match 'not recommended|nrnd|nicht (mehr )?empfohlen|nicht (mehr )?f.{1,2}r neu') { return "NRND" }
+    if ($t -match 'new product|new at mouser|neues produkt|neu bei|active|production|aktiv') { return "Mass Production" }
+    return ""   # unbekannter Text: kein Urteil
+}
+# Status eines Mouser-Treffers; leer heißt bei Mouser: keine Einschränkung gemeldet
+function Get-MouserLifecycle($pt) {
+    if ([string]$pt.IsDiscontinued -eq "true") { return "EOL" }
+    if (-not ([string]$pt.LifecycleStatus).Trim()) { return "Mass Production" }
+    return ConvertTo-Lifecycle ([string]$pt.LifecycleStatus)
+}
+function Test-Maker($c, [string]$Maker) {
+    # erstes Wort des Herstellers als ganzes Wort; allgemeine Woerter zaehlen nur mit dem naechsten zusammen
+    # ("TECH PUBLIC" ist nicht "Comchip Technology")
+    $w = @($Maker.ToUpperInvariant() -split '[^\p{L}\p{N}+]+' | Where-Object { $_ })
+    if (-not $w.Count) { return $false }
+    $key = [regex]::Escape($w[0])
+    if ($w[0] -match '^(TECH|TECHNOLOGY|MICRO|SEMI|SEMICONDUCTOR|ELECTRONICS?|ADVANCED|GENERAL|KOREAN|HONG|SHENZHEN|HUBEI|THE)$') {
+        if ($w.Count -lt 2) { return $false }
+        $key += '[^\p{L}\p{N}]+' + [regex]::Escape($w[1])
+    } elseif ($w[0].Length -lt 3) { return $false }
+    return [regex]::IsMatch(([string]$c.Manufacturer).ToUpperInvariant(), '(?<![\p{L}\p{N}])' + $key + '(?![\p{L}\p{N}])')
+}
+"#;
+
+const NOT_AT_MOUSER: &str = "nicht bei Mouser gefunden"; // Fehlertext aus dem Skript unten
+
+// Bauteilstatus einzeln abfragen: LCSC über die LCSC-Nummer, Mouser über die Herstellernummer (mit API-Key). Findet Mouser
+// die Herstellernummer nicht, wird über die eingetragene Mouser-Nummer (mouser) gesucht.
 // Rückgabe JSON: { lcsc: {status, raw, stock, model, error}, mouser: {..., breaks: [{qty, price, currency}]} }
-pub fn query_part_status(lcsc: &str, mpn: &str, manufacturer: &str) -> Result<String, String> {
+pub fn query_part_status(lcsc: &str, mpn: &str, manufacturer: &str, mouser: &str) -> Result<String, String> {
     let start = CANCELS.load(std::sync::atomic::Ordering::SeqCst);
     let key = env::get_secret("MouserApiKey").unwrap_or_default();
     let script = r#"
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-function ConvertTo-Lifecycle([string]$s) {
-    $t = $s.Trim().ToLowerInvariant()
-    if (-not $t) { return "" }
-    if ($t -match 'not recommended|nrnd|nicht empfohlen') { return "NRND" }
-    if ($t -match 'obsolete|end of life|^eol|last time buy|discontinu|abgekuendigt|eingestellt') { return "EOL" }
-    if ($t -match 'new product|new at mouser|active|mass production|production|aktiv') { return "Mass Production" }
-    return ""
-}
+#LIFECYCLE#
 $out = [ordered]@{ lcsc = $null; mouser = $null }
 if ($env:KED_LCSC) {
     $r = [ordered]@{ status = ""; raw = ""; stock = -1; model = ""; maker = ""; error = "" }
@@ -343,26 +369,42 @@ if ($env:KED_LCSC) {
     } catch { $r.error = $_.Exception.Message }
     $out.lcsc = $r
 }
-if ($env:KED_MPN -and $env:KED_KEY) {
+if (($env:KED_MPN -or $env:KED_MNR) -and $env:KED_KEY) {
     $r = [ordered]@{ status = ""; raw = ""; stock = -1; model = ""; maker = ""; number = ""; error = ""; breaks = @() }
     try {
-        $body = @{ SearchByPartRequest = @{ mouserPartNumber = $env:KED_MPN; partSearchOptions = "Exact" } } | ConvertTo-Json -Depth 4
-        $url = "https://api.mouser.com/api/v1/search/partnumber?apiKey=" + [Uri]::EscapeDataString($env:KED_KEY)
-        $res = Invoke-RestMethod -Method Post -Uri $url -Body ([Text.Encoding]::UTF8.GetBytes($body)) -ContentType "application/json; charset=utf-8" -Headers @{ Accept = "application/json" } -TimeoutSec 40
-        if ($res.Errors -and @($res.Errors).Count -gt 0) { throw ("Mouser: " + ((@($res.Errors) | ForEach-Object { $_.Message }) -join '; ')) }
-        $norm = { param($s) ([string]$s -replace '\s', '').ToUpperInvariant() }
-        $cands = @($res.SearchResults.Parts | Where-Object { (& $norm $_.ManufacturerPartNumber) -eq (& $norm $env:KED_MPN) })
+        function Search-Mouser([string]$Nr) {
+            $body = @{ SearchByPartRequest = @{ mouserPartNumber = $Nr; partSearchOptions = "Exact" } } | ConvertTo-Json -Depth 4
+            $url = "https://api.mouser.com/api/v1/search/partnumber?apiKey=" + [Uri]::EscapeDataString($env:KED_KEY)
+            $res = Invoke-RestMethod -Method Post -Uri $url -Body ([Text.Encoding]::UTF8.GetBytes($body)) -ContentType "application/json; charset=utf-8" -Headers @{ Accept = "application/json" } -TimeoutSec 40
+            if ($res.Errors -and @($res.Errors).Count -gt 0) { throw ("Mouser: " + ((@($res.Errors) | ForEach-Object { $_.Message }) -join '; ')) }
+            return @($res.SearchResults.Parts | Where-Object { $_ })
+        }
+        $norm = { param($s) ([string]$s -replace '[\s-]', '').ToUpperInvariant() }
+        $cands = @()
+        if ($env:KED_MPN) {
+            # Bindestriche dürfen abweichen (EEHZC1V271P / EEH-ZC1V271P), wenn der Hersteller passt
+            $cands = @(Search-Mouser $env:KED_MPN | Where-Object { (& $norm $_.ManufacturerPartNumber) -eq (& $norm $env:KED_MPN) } |
+                Where-Object { ([string]$_.ManufacturerPartNumber -replace '\s', '') -eq ($env:KED_MPN -replace '\s', '') -or (Test-Maker $_ $env:KED_MAN) })
+        } else {
+            $cands = @(Search-Mouser $env:KED_MNR | Where-Object { (& $norm $_.MouserPartNumber) -eq (& $norm $env:KED_MNR) })
+        }
         if (-not $cands.Count) { throw "nicht bei Mouser gefunden" }
-        $mf = (([string]$env:KED_MAN -split '[\s(/,]')[0]).ToUpperInvariant()
         $best = $cands[0]
-        foreach ($c in $cands) { if ($mf.Length -ge 3 -and ([string]$c.Manufacturer).ToUpperInvariant().Contains($mf)) { $best = $c; break } }
+        # gleicher Hersteller zuerst, sonst der Eintrag mit der gespeicherten Mouser-Nummer
+        $own = @($cands | Where-Object { $env:KED_OWN -and (& $norm $_.MouserPartNumber) -eq (& $norm $env:KED_OWN) })
+        if ($own.Count) { $best = $own[0] }
+        if (-not (Test-Maker $best $env:KED_MAN)) { foreach ($c in $cands) { if (Test-Maker $c $env:KED_MAN) { $best = $c; break } } }
         $s = [string]$best.AvailabilityInStock
         $d = ($s -replace '[^\d]', ''); $r.stock = if ($d) { [int64]$d } else { 0 }
         $r.model = [string]$best.ManufacturerPartNumber; $r.maker = [string]$best.Manufacturer; $r.number = [string]$best.MouserPartNumber
         $r.raw = (@([string]$best.LifecycleStatus, $(if ([string]$best.IsDiscontinued -eq 'true') { 'discontinued' })) | Where-Object { $_ }) -join ', '
         $r.breaks = @(@($best.PriceBreaks) | Where-Object { $_ } | ForEach-Object { [ordered]@{ qty = [int]$_.Quantity; price = [string]$_.Price; currency = [string]$_.Currency } })
-        if ([string]$best.IsDiscontinued -eq "true") { $r.status = "EOL" }
-        else { $lc = ConvertTo-Lifecycle ([string]$best.LifecycleStatus); $r.status = if ($lc) { $lc } else { "Mass Production" } }
+        # der kritischste Status aller Einträge dieses Herstellers (Mouser führt manche Teile mehrfach)
+        $rank = @{ "" = -1; "Mass Production" = 0; "NRND" = 1; "EOL" = 2 }
+        foreach ($c in @($cands | Where-Object { [string]$_.Manufacturer -eq [string]$best.Manufacturer })) {
+            $lc = Get-MouserLifecycle $c
+            if ($rank[$lc] -gt $rank[$r.status]) { $r.status = $lc }
+        }
     } catch { $r.error = ([string]$_.Exception.Message).Replace($env:KED_KEY, '***') }
     $out.mouser = $r
 }
@@ -372,16 +414,40 @@ if ($env:KED_MPN -and $env:KED_KEY) {
     if !lc.is_empty() && !(lc.starts_with('C') && lc.len() > 1 && lc[1..].chars().all(|c| c.is_ascii_digit())) {
         return Err("Die LCSC-Nummer hat die Form C12345.".into());
     }
-    if lc.is_empty() && mpn.trim().is_empty() {
-        return Err("Für die Abfrage braucht das Bauteil eine LCSC-Nummer oder eine Herstellernummer (MPN).".into());
+    let mouser = if mouser.trim().eq_ignore_ascii_case("N/A") { String::new() } else { mouser.trim().to_string() };
+    if lc.is_empty() && mpn.trim().is_empty() && mouser.is_empty() {
+        return Err("Für die Abfrage braucht das Bauteil eine LCSC-, Mouser- oder Herstellernummer (MPN).".into());
     }
-    if !mpn.trim().is_empty() && !key.is_empty() && !mouser_slot(Some(start)) {
-        return Err("Abfrage abgebrochen".into());
+    let script = script.replace("#LIFECYCLE#", LIFECYCLE_PS);
+    let run = |lc: &str, mpn: &str, mnr: &str| -> Result<String, String> {
+        if !(mpn.is_empty() && mnr.is_empty()) && !key.is_empty() && !mouser_slot(Some(start)) {
+            return Err("Abfrage abgebrochen".into());
+        }
+        env::run_ps_capture(
+            &script,
+            &[
+                ("KED_LCSC", lc.to_string()),
+                ("KED_MPN", mpn.to_string()),
+                ("KED_MNR", mnr.to_string()),
+                ("KED_OWN", mouser.clone()),
+                ("KED_MAN", manufacturer.trim().to_string()),
+                ("KED_KEY", key.clone()),
+            ],
+        )
+    };
+    let mpn = mpn.trim();
+    let first = run(&lc, mpn, if mpn.is_empty() { &mouser } else { "" })?;
+    if mpn.is_empty() || mouser.is_empty() || key.is_empty() {
+        return Ok(first);
     }
-    env::run_ps_capture(
-        script,
-        &[("KED_LCSC", lc), ("KED_MPN", mpn.trim().to_string()), ("KED_MAN", manufacturer.trim().to_string()), ("KED_KEY", key)],
-    )
+    // Herstellernummer unbekannt bei Mouser: zweite Suche über die eingetragene Mouser-Nummer
+    let mut j: serde_json::Value = serde_json::from_str(&first).map_err(|e| e.to_string())?;
+    if j["mouser"]["error"].as_str() != Some(NOT_AT_MOUSER) {
+        return Ok(first);
+    }
+    let second: serde_json::Value = serde_json::from_str(&run("", "", &mouser)?).map_err(|e| e.to_string())?;
+    j["mouser"] = second["mouser"].clone();
+    Ok(j.to_string())
 }
 
 // Mouser-Nummer (oder Herstellernummer) bei Mouser nachschlagen, für den Mouser-Knopf im Editor.
@@ -399,14 +465,7 @@ pub fn mouser_lookup(number: &str) -> Result<String, String> {
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-function ConvertTo-Lifecycle([string]$s) {
-    $t = $s.Trim().ToLowerInvariant()
-    if (-not $t) { return "" }
-    if ($t -match 'not recommended|nrnd|nicht empfohlen') { return "NRND" }
-    if ($t -match 'obsolete|end of life|^eol|last time buy|discontinu|abgekuendigt|eingestellt') { return "EOL" }
-    if ($t -match 'new product|new at mouser|active|mass production|production|aktiv') { return "Mass Production" }
-    return ""
-}
+#LIFECYCLE#
 try {
     $body = @{ SearchByPartRequest = @{ mouserPartNumber = $env:KED_NR; partSearchOptions = "Exact" } } | ConvertTo-Json -Depth 4
     $url = "https://api.mouser.com/api/v1/search/partnumber?apiKey=" + [Uri]::EscapeDataString($env:KED_KEY)
@@ -420,7 +479,7 @@ try {
     if (-not $best) { $best = $parts[0] }
     $s = [string]$best.AvailabilityInStock
     $d = ($s -replace '[^\d]', '')
-    $st = if ([string]$best.IsDiscontinued -eq "true") { "EOL" } else { $lc = ConvertTo-Lifecycle ([string]$best.LifecycleStatus); if ($lc) { $lc } else { "Mass Production" } }
+    $st = Get-MouserLifecycle $best
     $out = [ordered]@{
         number = [string]$best.MouserPartNumber; maker = [string]$best.Manufacturer; model = [string]$best.ManufacturerPartNumber
         description = [string]$best.Description; datasheet = [string]$best.DataSheetUrl; status = $st
@@ -431,5 +490,5 @@ try {
 } catch { [Console]::Error.Write(([string]$_.Exception.Message).Replace($env:KED_KEY, '***')); exit 1 }
 "#;
     mouser_slot(None);
-    env::run_ps_capture(script, &[("KED_NR", nr.to_string()), ("KED_KEY", key)])
+    env::run_ps_capture(&script.replace("#LIFECYCLE#", LIFECYCLE_PS), &[("KED_NR", nr.to_string()), ("KED_KEY", key)])
 }

@@ -73,7 +73,7 @@
   .need + .hint { margin-top: 14px; }
   code { background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; user-select: text; }
   .hidden { display: none !important; }
-  /* Arbeitsanzeige: Chip mit Leiterbahnen, über die Impulse in den Chip laufen (der Pfeil im Chip steht still), darunter ein laufender Balken */
+  /* Arbeitsanzeige: Chip mit Leiterbahnen, über die Impulse in den Chip laufen (Chip und Pfeil stehen still), darunter ein laufender Balken */
   .work { text-align: center; padding: 14px 0 6px; }
   .work svg { width: 260px; height: 120px; display: block; margin: 0 auto 14px; }
   .work h2 { margin: 0 0 6px; font-size: 17px; font-weight: 600; }
@@ -83,8 +83,7 @@
     stroke-dasharray: 18 200; stroke-dashoffset: 18; animation: wPulse 1.8s linear infinite; }
   @keyframes wPulse { to { stroke-dashoffset: -120; } }
   .w-pad { fill: var(--bg); stroke: var(--line); stroke-width: 2.5; }
-  .w-chip { fill: var(--accent); animation: wChip 1.8s ease-in-out infinite; }
-  @keyframes wChip { 0%, 100% { opacity: 1; } 50% { opacity: .72; } }
+  .w-chip { fill: var(--accent); }
   .w-pin { stroke: var(--accent); stroke-width: 4; stroke-linecap: round; }
   .w-arrow { fill: none; stroke: #fff; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; }
   .bar { position: relative; height: 6px; margin: 20px auto 0; max-width: 420px; border-radius: 3px; overflow: hidden; background: var(--accent-soft); }
@@ -93,7 +92,7 @@
   /* Download: Balken zeigt den Fortschritt */
   .bar.load i { width: 0; animation: none; transition: width .2s linear; }
   /* reduzierte Animationen in Windows: nur der Balken läuft weiter, er zeigt, dass gearbeitet wird */
-  @media (prefers-reduced-motion: reduce) { .w-pulse, .w-chip { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .w-pulse { animation: none; } }
   .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
   .dlg { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px; width: 460px;
     box-shadow: 0 10px 40px rgba(0,0,0,.35); }

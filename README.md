@@ -12,18 +12,15 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.1
+## What's new in 0.3.2
 
-Creating a part with AI now needs fewer and smaller requests to Claude:
-
-- **Search in the program:** the program looks up similar symbols and matching footprints itself and passes them on with
-  the first request.
-- **Simple parts:** for resistors, capacitors and similar two-terminal parts, the program copies symbol, footprint and 3D
-  model from a part of the same kind and size. Claude only fills in the fields.
-- **Datasheet:** datasheets with more than six pages are shortened to the pages on pinout, characteristics and package.
-- **Model:** the new default *Automatic* uses Claude Sonnet, and Claude Opus for ICs and for parts drawn from scratch.
-  High effort is only used for drawing.
-- **Cost limit:** can be set under *Settings → AI access*. The default stays at $5 per part.
+- **Part status:** the German status texts from Mouser (*End-of-Life-Produkt*, *abgekündigt*) are recognized. Before,
+  these parts were shown as *Mass Production*. The most critical status from LCSC and Mouser applies.
+- **Check prices & stock:** LCSC is queried six parts at a time. Mouser needs fewer calls for the same parts.
+- **Mouser number:** a part that Mouser does not find by its MPN is looked up by the Mouser number entered in the symbol.
+  Different hyphens in the MPN (`EEHZC1V271P` / `EEH-ZC1V271P`) no longer matter.
+- **Collapse all parts:** new entry in the right-click menu of *Parts* and *Manage parts*.
+- **Update window:** the chip around the arrow keeps its color.
 
 ## Getting started
 
@@ -106,7 +103,7 @@ Windows, only a still picture is shown.
 |---|---|
 | Overview | See key figures, start KiCad and browse projects (tree and file list). Right-click a project for all tools. |
 | Tools | Run a tool (list below). The log is shown on the right and opens at the last line. |
-| Parts | Search all parts with price, stock and status. Space opens the details, right-click → *Query prices and stock* updates the selected part. |
+| Parts | Search all parts with price, stock and status. Space opens the details, right-click → *Query prices and stock* updates the selected part, *Collapse all parts* closes all opened 2nd / 3rd sources. |
 | Reports | Open or delete price reports. The column *Price break* shows the quantity a report was created with. *Open* works once a report is selected; *Show in Explorer* opens the reports folder or highlights the selected report. |
 
 ### Part details and stock history
@@ -164,7 +161,9 @@ Tips:
 - If the library is empty, queries and checks of parts show a notice instead, and no price report is created.
 - Mouser needs a free API key (*Settings → Prices and stock*). Mouser allows
   [30 calls per minute and 1,000 per day](https://www.mouser.com/en/api-search/). One call covers up to 10 parts; the
-  program waits by itself when the limit per minute is about to be reached.
+  program waits by itself when the limit per minute is about to be reached. Parts are searched by MPN, then by the Mouser
+  number entered in the symbol.
+- Status: the most critical value from LCSC and Mouser applies. If one of them sends no status, its last known value stays.
 - A query of part groups or single parts creates a *partial report*. It adds to the stock history but does not
   count as a check of the whole library.
 - A new price break (*Settings → Prices and stock*) applies to the whole library: after a confirmation all parts are
@@ -178,7 +177,7 @@ Tips:
 | Page | Use it to |
 |---|---|
 | Library | See all libraries with their parts, footprints, 3D models, datasheets and the number of NRND, EOL and locked parts, the recycle bin and recent stock bookings. Drag the lower edge of the list to see more libraries. |
-| Manage parts | Add, edit, duplicate, rename, move and delete parts. Ctrl+S saves. The table has the same columns as *Parts* in the Engineering Desktop; width, order and hidden columns apply to both. |
+| Manage parts | Add, edit, duplicate, rename, move and delete parts. Ctrl+S saves. The table has the same columns as *Parts* in the Engineering Desktop; width, order and hidden columns apply to both. Right-click → *Collapse all parts* closes all opened 2nd / 3rd sources. |
 | Stock | Book receipts, withdrawals and stocktaking. CSV import and export. |
 | Part status | Query and set the status (Mass Production, NRND, EOL, Gesperrt). *Cancel query* stops a running query; results already received are kept. |
 | Check library | Find missing footprints, 3D models, datasheets and duplicates. |
@@ -187,7 +186,8 @@ Tips:
 - **Create part with AI:** creates a part from an LCSC number (see [below](#create-part-with-ai)).
 - **Query LCSC / Mouser:** the query buttons are greyed out while *Check prices & stock* is running in the
   Engineering Desktop.
-- **2nd / 3rd source:** up to two alternative parts per symbol. The best status of all sources applies.
+- **2nd / 3rd source:** up to two alternative parts per symbol. Each source gets the most critical status from LCSC and Mouser; the part
+  takes the status of its best source.
 - **Double-click** a part under *Part status* or *Check library* to open it in *Manage parts*.
 - **Right-click → Show in Engineering Desktop** opens the part in the parts table of the Engineering Desktop.
 - **Delete** moves parts to the recycle bin; *Restore* puts them back.

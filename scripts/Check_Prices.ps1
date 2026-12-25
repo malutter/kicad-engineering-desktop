@@ -109,6 +109,7 @@ try {
                 if ($aL -or $aM) {
                     $alt += [pscustomobject]@{ N = $an; LCSC = $aL; MPN = $aM; Hersteller = [string]$p["Manufacturer $an"]
                         Eur = $null; Lager = $null; Fehler = ""; MouserNr = ""; MouserEur = $null; MouserLager = $null; MouserStatus = ""
+                        MouserBib = ([string]$p["Mouser $an"]).Trim(); LcBibQuelle = [string]$p["Lifecycle $an Source"]
                         LcBib = [string]$p["Lifecycle $an"]; LcLcsc = ""; LcMouser = ""; LcNeu = ""; LcVon = "" }
                 }
             }
@@ -121,7 +122,8 @@ try {
                 Hersteller = [string]$p["Manufacturer"]; LCSC = $p["LCSC"]; PreisBib = $lib
                 PreisLive = $null; Diff = $null; DiffProz = $null; Lager = $null; Staffel = ""; Status = ""
                 MouserNr = ""; MouserEur = $null; MouserLager = $null; MouserUrl = ""; MouserStatus = ""; Eigen = $null
-                LcBib = [string]$p["Lifecycle"]; LcQuelle = [string]$p["Lifecycle Source"]; LcAuto = [string]$p["Lifecycle Auto"]; LcLcsc = ""; LcMouser = ""; LcNeu = ""; LcVon = ""
+                MouserBib = ([string]$p["Mouser"]).Trim()
+                LcBib = [string]$p["Lifecycle"]; LcQuelle = [string]$p["Lifecycle Source"]; LcAuto = [string]$p["Lifecycle Auto"]; LcAutoQuelle = [string]$p["Lifecycle Auto Source"]; LcLcsc = ""; LcMouser = ""; LcNeu = ""; LcVon = ""
                 Alt = $alt
             })
         }
@@ -176,18 +178,22 @@ try {
     # "Lifecycle Source" = Benutzer/Mouser/LCSC (Datum); von Hand gesetzte Werte werden nie ueberschrieben
     $LcRank = @{ "" = -1; "Mass Production" = 0; "NRND" = 1; "EOL" = 2; "Gesperrt" = 3 }
     function ConvertTo-Lifecycle([string]$s) {
-        $t = $s.Trim().ToLowerInvariant()
+        # Mouser antwortet je nach Konto auf Deutsch ("End-of-Life-Produkt", "abgekuendigt" mit Umlaut) oder Englisch
+        $t = ($s -replace '[\s_-]+', ' ').Trim().ToLowerInvariant()
         if (-not $t) { return "" }
-        if ($t -match 'not recommended|nrnd|nicht empfohlen') { return "NRND" }
-        if ($t -match 'obsolete|end of life|^eol|last time buy|discontinu|abgekuendigt|eingestellt') { return "EOL" }
-        if ($t -match 'new product|new at mouser|active|mass production|production|aktiv') { return "Mass Production" }
-        return ""
+        if ($t -match 'obsolet|end of life|^eol|last time buy|discontinu|abgek.{1,2}ndigt|eingestellt|veraltet|auslauf|lebensende|ende der lebensdauer') { return "EOL" }
+        if ($t -match 'not recommended|nrnd|nicht (mehr )?empfohlen|nicht (mehr )?f.{1,2}r neu') { return "NRND" }
+        if ($t -match 'new product|new at mouser|neues produkt|neu bei|active|production|aktiv') { return "Mass Production" }
+        return ""   # unbekannter Text: kein Urteil
     }
+    $script:lcUnknown = @{}   # Statustexte von Mouser, die das Programm nicht kennt
     function Get-MouserLifecycle($pt) {
         if ([string]$pt.IsDiscontinued -eq "true") { return "EOL" }
-        $lc = ConvertTo-Lifecycle ([string]$pt.LifecycleStatus)
-        if ($lc) { return $lc }
-        return "Mass Production"   # Mouser fuehrt das Teil ohne Einschraenkung
+        $raw = ([string]$pt.LifecycleStatus).Trim()
+        if (-not $raw) { return "Mass Production" }   # leer heisst bei Mouser: keine Einschraenkung gemeldet
+        $lc = ConvertTo-Lifecycle $raw
+        if (-not $lc) { $script:lcUnknown[$raw] = [string]$pt.ManufacturerPartNumber }
+        return $lc
     }
     function Get-LcscLifecycle($res) {
         # die LCSC-Schnittstelle ist nicht dokumentiert: alle Felder pruefen, die nach Abkuendigung klingen
@@ -205,8 +211,37 @@ try {
     }
 
     # ---- 2. Live-Daten von LCSC holen ----------------------------------------------
+    # Mehrere Abfragen laufen gleichzeitig (Runspaces). Start-Task startet eine, Receive-Task liefert die naechste fertige.
+    [Net.ServicePointManager]::DefaultConnectionLimit = 16     # Windows PowerShell: sonst nur 2 Verbindungen je Server
+    [Net.ServicePointManager]::Expect100Continue = $false
+    function New-TaskPool([int]$Size, [string]$Script) {
+        $pool = [RunspaceFactory]::CreateRunspacePool(1, $Size); $pool.Open()
+        return [pscustomobject]@{ Pool = $pool; Script = $Script; Open = (New-Object System.Collections.Generic.List[object]) }
+    }
+    function Start-Task($Tasks, $Item, [object[]]$Arguments) {
+        $ps = [PowerShell]::Create(); $ps.RunspacePool = $Tasks.Pool
+        [void]$ps.AddScript($Tasks.Script)
+        foreach ($x in $Arguments) { [void]$ps.AddArgument($x) }
+        $Tasks.Open.Add([pscustomobject]@{ Item = $Item; Ps = $ps; Handle = $ps.BeginInvoke() })
+    }
+    function Receive-Task($Tasks) {
+        while ($true) {
+            foreach ($o in $Tasks.Open) {
+                if (-not $o.Handle.IsCompleted) { continue }
+                [void]$Tasks.Open.Remove($o)
+                $res = $null; $err = ""
+                try { $res = $o.Ps.EndInvoke($o.Handle)[0] } catch { $err = $_.Exception.GetBaseException().Message }
+                $o.Ps.Dispose()
+                return [pscustomobject]@{ Item = $o.Item; Result = $res; Error = $err }
+            }
+            Start-Sleep -Milliseconds 15
+        }
+    }
     # Erst die JSON-Schnittstelle der LCSC-Webseite, bei Problemen die Produktseite selbst auswerten
-    function Get-Lcsc([string]$Code) {
+    $lcscScript = {
+        param([string]$Code, [string]$UA)
+        $ErrorActionPreference = "Stop"; $ProgressPreference = "SilentlyContinue"
+        $Inv = [Globalization.CultureInfo]::InvariantCulture
         try {
             $url = "https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=" + $Code
             # Cookie "currencyCode=EUR": LCSC rechnet die Preise selbst in Euro um (wie die Waehrungsauswahl auf der Webseite)
@@ -229,36 +264,55 @@ try {
             [pscustomobject]@{ ladder = [int]$m.Groups[1].Value; usdPrice = [double]::Parse($m.Groups[2].Value, $Inv); discountPrice = $null }
         }
         return [pscustomobject]@{ productModel = $model; stockNumber = [int64]$stock; productPriceList = @($list) }
+    }.ToString()
+    function ConvertFrom-Lcsc($res) {
+        $ladders = @($res.productPriceList | Sort-Object { [int]$_.ladder })
+        if ($ladders.Count -eq 0) { throw "keine Preisstaffel" }
+        $tier = $ladders[0]
+        foreach ($t in $ladders) { if ([int]$t.ladder -le $Menge) { $tier = $t } }
+        # LCSC liefert mit dem Cookie "currencyCode=EUR" den Euro-Preis direkt (currencyPrice)
+        if ([string]$res.currencyType -eq "EUR" -and $null -ne $tier.currencyPrice) {
+            $eur = [double]$tier.currencyPrice
+        } else {
+            $usd = if ($tier.discountPrice) { [double]::Parse([string]$tier.discountPrice, $Inv) } else { [double]$tier.usdPrice }
+            $eur = $usd / (Get-UsdEur)
+        }
+        return [pscustomobject]@{ Eur = [math]::Round($eur, 4); Lager = [int64]$res.stockNumber; Staffel = "ab " + $tier.ladder; Fehler = ""; Lc = (Get-LcscLifecycle $res) }
     }
     $live = @{}
     $W = "$($codes.Count)".Length; $n = 0
-    foreach ($c in $codes) {
-        $n++
-        $label = "[{0}/{1}] {2}" -f "$n".PadLeft($W), $codes.Count, $c
-        try {
-            $res = $null
-            for ($try = 1; $try -le 2 -and -not $res; $try++) {
-                try { $res = Get-Lcsc $c } catch { if ($try -eq 2) { throw }; Start-Sleep -Seconds 2 }
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    # 1. Durchgang mit 6 gleichzeitigen Abfragen; was dabei scheitert, wird danach einzeln und mit Pause wiederholt
+    $again = New-Object System.Collections.Generic.List[string]
+    foreach ($round in @(@{ Size = 6; Pause = 0 }, @{ Size = 1; Pause = 1500 }, @{ Size = 1; Pause = 3000 })) {
+        $list = @(if ($round.Pause) { $again } else { $codes })
+        if (-not $list.Count) { break }
+        $last = $round.Pause -eq 3000
+        if ($round.Pause -eq 1500) { Write-Host ("   {0} Nummern ohne Antwort, neuer Versuch ..." -f $list.Count) -ForegroundColor DarkGray }
+        $again = New-Object System.Collections.Generic.List[string]
+        $tasks = New-TaskPool $round.Size $lcscScript
+        $next = 0
+        while ($next -lt $list.Count -or $tasks.Open.Count) {
+            while ($next -lt $list.Count -and $tasks.Open.Count -lt $round.Size) {
+                if ($round.Pause) { Start-Sleep -Milliseconds $round.Pause }
+                Start-Task $tasks $list[$next] @($list[$next], $UA); $next++
             }
-            $ladders = @($res.productPriceList | Sort-Object { [int]$_.ladder })
-            if ($ladders.Count -eq 0) { throw "keine Preisstaffel" }
-            $tier = $ladders[0]
-            foreach ($t in $ladders) { if ([int]$t.ladder -le $Menge) { $tier = $t } }
-            # LCSC liefert mit dem Cookie "currencyCode=EUR" den Euro-Preis direkt (currencyPrice)
-            if ([string]$res.currencyType -eq "EUR" -and $null -ne $tier.currencyPrice) {
-                $eur = [double]$tier.currencyPrice
-            } else {
-                $usd = if ($tier.discountPrice) { [double]::Parse([string]$tier.discountPrice, $Inv) } else { [double]$tier.usdPrice }
-                $eur = $usd / (Get-UsdEur)
+            $d = Receive-Task $tasks
+            $c = $d.Item; $em = $d.Error
+            if (-not $em) {
+                try { $live[$c] = ConvertFrom-Lcsc $d.Result } catch { $em = $_.Exception.Message }
             }
-            $live[$c] = [pscustomobject]@{ Eur = [math]::Round($eur, 4); Lager = [int64]$res.stockNumber; Staffel = "ab " + $tier.ladder; Fehler = ""; Lc = (Get-LcscLifecycle $res) }
-            Write-Host ("{0}  {1}  Lager {2}" -f $label, $res.productModel, $res.stockNumber) -ForegroundColor DarkGray
-        } catch {
-            $live[$c] = [pscustomobject]@{ Eur = $null; Lager = $null; Staffel = ""; Fehler = $_.Exception.Message; Lc = "" }
-            Write-Host ("{0}  FEHLER: {1}" -f $label, $_.Exception.Message) -ForegroundColor Red
+            if ($em -and -not $last) { $again.Add($c); continue }
+            $n++
+            $label = "[{0}/{1}] {2}" -f "$n".PadLeft($W), $codes.Count, $c
+            if ($em) {
+                $live[$c] = [pscustomobject]@{ Eur = $null; Lager = $null; Staffel = ""; Fehler = $em; Lc = "" }
+                Write-Host ("{0}  FEHLER: {1}" -f $label, $em) -ForegroundColor Red
+            } else { Write-Host ("{0}  {1}  Lager {2}" -f $label, $d.Result.productModel, $d.Result.stockNumber) -ForegroundColor DarkGray }
         }
-        Start-Sleep -Milliseconds 250
+        $tasks.Pool.Close()
     }
+    Write-Host ("LCSC: {0} Nummern in {1} s abgefragt" -f $codes.Count, [math]::Round($watch.Elapsed.TotalSeconds)) -ForegroundColor DarkGray
 
     # ---- 2b. Mouser (optional, offizielle Search API) ---------------------------------
     if (-not $MouserKey) { $MouserKey = [string]$env:KED_MOUSER_KEY }
@@ -267,7 +321,20 @@ try {
         Write-Host ""
         Write-Host "Mouser: kein API-Key eingetragen - Mouser wird uebersprungen." -ForegroundColor Yellow
     }
-    function Norm([string]$s) { return ($s -replace '[\s]', '').ToUpperInvariant() }
+    # Vergleich ohne Leerzeichen und Bindestriche: LCSC schreibt EEHZC1V271P, Mouser EEH-ZC1V271P
+    function Norm([string]$s) { return ($s -replace '[\s-]', '').ToUpperInvariant() }
+    function Test-Maker($c, [string]$Maker) {
+        # erstes Wort des Herstellers als ganzes Wort; allgemeine Woerter zaehlen nur mit dem naechsten zusammen
+        # ("TECH PUBLIC" ist nicht "Comchip Technology")
+        $w = @($Maker.ToUpperInvariant() -split '[^\p{L}\p{N}+]+' | Where-Object { $_ })
+        if (-not $w.Count) { return $false }
+        $key = [regex]::Escape($w[0])
+        if ($w[0] -match '^(TECH|TECHNOLOGY|MICRO|SEMI|SEMICONDUCTOR|ELECTRONICS?|ADVANCED|GENERAL|KOREAN|HONG|SHENZHEN|HUBEI|THE)$') {
+            if ($w.Count -lt 2) { return $false }
+            $key += '[^\p{L}\p{N}]+' + [regex]::Escape($w[1])
+        } elseif ($w[0].Length -lt 3) { return $false }
+        return [regex]::IsMatch(([string]$c.Manufacturer).ToUpperInvariant(), '(?<![\p{L}\p{N}])' + $key + '(?![\p{L}\p{N}])')
+    }
     function ParsePrice([string]$s) {
         # "0,126 €", "$0.126", "1.234,50 €" -> Zahl
         $x = ($s -replace '[^\d.,]', '')
@@ -283,17 +350,18 @@ try {
         if ($d) { return [int64]$d }
         return [int64]0
     }
-    function Invoke-Mouser([string[]]$Mpns) {
-        $body = @{ SearchByPartRequest = @{ mouserPartNumber = ($Mpns -join "|"); partSearchOptions = "Exact" } } | ConvertTo-Json -Depth 4
-        $url = "https://api.mouser.com/api/v1/search/partnumber?apiKey=" + [Uri]::EscapeDataString($MouserKey)
+    $mouserScript = {
+        param([string[]]$Terms, [string]$Key)
+        $ErrorActionPreference = "Stop"; $ProgressPreference = "SilentlyContinue"
+        $body = @{ SearchByPartRequest = @{ mouserPartNumber = ($Terms -join "|"); partSearchOptions = "Exact" } } | ConvertTo-Json -Depth 4
+        $url = "https://api.mouser.com/api/v1/search/partnumber?apiKey=" + [Uri]::EscapeDataString($Key)
         $r = Invoke-RestMethod -Method Post -Uri $url -Body ([Text.Encoding]::UTF8.GetBytes($body)) -ContentType "application/json; charset=utf-8" -Headers @{ Accept = "application/json" } -TimeoutSec 40
         if ($r.Errors -and @($r.Errors).Count -gt 0) {
             $msg = (@($r.Errors) | ForEach-Object { if ($_.Message) { $_.Message } else { [string]$_ } }) -join "; "
             throw "Mouser: $msg"
         }
-        if ($r.SearchResults -and $r.SearchResults.Parts) { return @($r.SearchResults.Parts) }
-        return @()
-    }
+        return [pscustomobject]@{ Parts = @(if ($r.SearchResults -and $r.SearchResults.Parts) { $r.SearchResults.Parts }) }
+    }.ToString()
     # Mouser erlaubt hoechstens 30 Abfragen pro Minute (und 1000 pro Tag), Quelle: https://www.mouser.com/en/api-search/
     # Statt nach jeder Abfrage zu warten, gehen die Abfragen direkt nacheinander los; gewartet wird erst, wenn in den
     # letzten 61 s schon 28 liefen. Die Zeitpunkte (Unix-ms, eine Zeile je Abfrage) stehen in mouser_calls.txt, damit auch
@@ -312,86 +380,139 @@ try {
             } catch {}
             if ($calls.Count -lt 28) { break }
             $wait = [int]([math]::Max(50, $calls[$calls.Count - 28] + 61000 - $now))
-            if (-not $told) { Write-Host ("   Mouser erlaubt 30 Abfragen pro Minute: {0} s Pause ..." -f [math]::Ceiling($wait / 1000)) -ForegroundColor DarkGray; $told = $true }
+            if (-not $told -and $wait -ge 3000) { Write-Host ("   Mouser erlaubt 30 Abfragen pro Minute: {0} s Pause ..." -f [math]::Ceiling($wait / 1000)) -ForegroundColor DarkGray; $told = $true }
             Start-Sleep -Milliseconds $wait
         }
         try { [IO.File]::WriteAllLines($f, [string[]]@(@($calls) + $now)) } catch { Start-Sleep -Milliseconds 2100 }
     }
     $mouserHits = @{}     # normierte MPN -> Liste der Mouser-Treffer
-    $mouserCalls = 0
+    $mouserNrs = @{}      # normierte Mouser-Nummer -> Treffer
+    $mouserFailed = @{}   # Suchbegriffe, die Mouser nicht beantwortet hat (nicht dasselbe wie "nicht gefunden")
+    $script:mouserCalls = 0; $script:mouserAbort = $false
+    # Suchbegriffe (Hersteller- oder Mouser-Nummern) zu je 10 abfragen, bis zu 3 Abfragen gleichzeitig
+    function Search-Mouser([string[]]$Terms) {
+        $queue = New-Object System.Collections.Generic.List[object]
+        # reihum auf die Abfragen verteilen: die bei Mouser gefuehrten Bauteile stehen vorn in $Terms, so ist in jeder Abfrage
+        # mindestens eins davon. Sonst haette ein Block nur aus unbekannten Teilen keinen Treffer und wuerde einzeln wiederholt.
+        $nq = [int][math]::Ceiling($Terms.Count / 10)
+        for ($b = 0; $b -lt $nq; $b++) { $queue.Add([string[]]@(for ($i = $b; $i -lt $Terms.Count; $i += $nq) { $Terms[$i] })) }
+        $tasks = New-TaskPool 3 $mouserScript
+        $retry = 0; $pause = $false; $done = 0
+        while (($queue.Count -and -not $script:mouserAbort) -or $tasks.Open.Count) {
+            while ($queue.Count -and -not $script:mouserAbort -and -not $pause -and $tasks.Open.Count -lt 3) {
+                $q = $queue[0]; $queue.RemoveAt(0)
+                Wait-MouserSlot
+                $script:mouserCalls++
+                Start-Task $tasks $q @($q, $MouserKey)
+            }
+            $d = Receive-Task $tasks
+            $q = [string[]]$d.Item
+            if (-not $d.Error) {
+                $res = @($d.Result.Parts)
+                foreach ($pt in $res) {
+                    $k = Norm $pt.ManufacturerPartNumber
+                    if (-not $mouserHits.ContainsKey($k)) { $mouserHits[$k] = New-Object System.Collections.Generic.List[object] }
+                    $mouserHits[$k].Add($pt)
+                    $k = Norm $pt.MouserPartNumber
+                    if ($k -and $k -ne "N/A") { $mouserNrs[$k] = $pt }
+                }
+                # Sammelabfrage ohne jeden Treffer: zur Sicherheit einzeln nachfragen
+                if ($q.Count -gt 1 -and $res.Count -eq 0) { foreach ($x in $q) { $queue.Add([string[]]@($x)) } }
+                else { $done += $q.Count; Write-Host ("   [{0}/{1}] Nummern abgefragt" -f $done, $Terms.Count) -ForegroundColor DarkGray }
+            } else {
+                $em = $d.Error.Replace($MouserKey, "***")
+                if ($em -match 'per day|daily') {
+                    if (-not $script:mouserAbort) { Write-Host ("Mouser: Tageslimit erreicht ({0}). Mouser wird fuer diesen Lauf ausgelassen." -f $em) -ForegroundColor Red }
+                    $script:mouserAbort = $true
+                } elseif ($em -match '429|too ?many|per minute') {
+                    if ($retry -ge 6) {
+                        if (-not $script:mouserAbort) { Write-Host ("Mouser nimmt keine Abfragen mehr an ({0}). Mouser wird fuer diesen Lauf ausgelassen." -f $em) -ForegroundColor Red }
+                        $script:mouserAbort = $true
+                        continue
+                    }
+                    # Limit pro Minute erreicht (z. B. derselbe Key auf einem zweiten PC): eine Minute warten, dann dieselbe Abfrage noch einmal
+                    $retry++; $pause = $true
+                    $queue.Insert(0, $q)
+                } elseif ($em -match 'Invalid|Unauthori|401|403|key|Schl') {
+                    # Key falsch oder gesperrt: Mouser auslassen, LCSC normal weiter
+                    if (-not $script:mouserAbort) {
+                        Write-Host ("Mouser hat die Abfrage abgelehnt: {0}" -f $em) -ForegroundColor Red
+                        Write-Host "   Bitte den API-Key unter Werkzeuge -> Preise & Lager pruefen -> Mouser-API-Key pruefen. Mouser wird fuer diesen Lauf ausgelassen." -ForegroundColor Red
+                    }
+                    $script:mouserAbort = $true
+                } elseif ($q.Count -gt 1) { foreach ($x in $q) { $queue.Add([string[]]@($x)) } }
+                else { $done++; $mouserFailed[(Norm $q[0])] = $true; Write-Host ("   {0}: FEHLER {1}" -f $q[0], $em) -ForegroundColor Red }
+            }
+            if ($pause -and -not $tasks.Open.Count) {
+                Write-Host "   Mouser: Limit pro Minute erreicht, 60 s Pause ..." -ForegroundColor Yellow
+                Start-Sleep -Seconds 60
+                $pause = $false
+            }
+        }
+        $tasks.Pool.Close()
+    }
+    # Treffer eines Bauteils (oder einer weiteren Quelle): erst ueber die Herstellernummer, sonst ueber die eingetragene Mouser-Nummer
+    function Find-MouserHits($o) {
+        $hits = @()
+        if ($o.MPN) {
+            $k = Norm $o.MPN
+            if ($mouserHits.ContainsKey($k)) {
+                # weicht die Schreibweise ab (Bindestriche), muss der Hersteller passen
+                $exact = ($o.MPN -replace '\s', '')
+                $hits = @($mouserHits[$k] | Where-Object { (([string]$_.ManufacturerPartNumber) -replace '\s', '') -eq $exact -or (Test-Maker $_ $o.Hersteller) })
+            }
+        }
+        if (-not $hits.Count -and $o.MouserBib) {
+            $k = Norm $o.MouserBib
+            if ($mouserNrs.ContainsKey($k)) { $hits = @($mouserNrs[$k]) }
+        }
+        return $hits
+    }
+    $useful = { $_.MouserBib -and $_.MouserBib -ne "N/A" }
     if ($useMouser) {
         Write-Host ""
         Write-Host "Mouser abfragen (Search API, Suche ueber die Herstellernummer) ..."
-        $mpns = @(@($parts | Where-Object { $_.MPN } | ForEach-Object { $_.MPN.Trim() }) + @($alts | Where-Object { $_.MPN } | ForEach-Object { $_.MPN }) | Sort-Object -Unique)
-        $batches = New-Object System.Collections.Generic.List[object]
-        for ($i = 0; $i -lt $mpns.Count; $i += 10) { $batches.Add(@($mpns[$i..([math]::Min($i + 9, $mpns.Count - 1))])) }
-        $bn = 0
-        $mAbort = $false
-        $mRetry = 0
-        foreach ($b in $batches) {
-            if ($mAbort) { break }
-            $bn++
-            $queue = New-Object System.Collections.Generic.List[object]
-            $queue.Add($b)
-            while ($queue.Count) {
-                $q = $queue[0]; $queue.RemoveAt(0)
-                Wait-MouserSlot
-                $mouserCalls++
-                try {
-                    $res = Invoke-Mouser $q
-                    foreach ($pt in $res) {
-                        $k = Norm $pt.ManufacturerPartNumber
-                        if (-not $mouserHits.ContainsKey($k)) { $mouserHits[$k] = New-Object System.Collections.Generic.List[object] }
-                        $mouserHits[$k].Add($pt)
-                    }
-                    # Sammelabfrage ohne jeden Treffer: zur Sicherheit einzeln nachfragen
-                    if ($q.Count -gt 1 -and $res.Count -eq 0) { foreach ($x in $q) { $queue.Add(@($x)) } }
-                } catch {
-                    $em = ([string]$_.Exception.Message).Replace($MouserKey, "***")
-                    if ($em -match 'per day|daily') {
-                        Write-Host ("Mouser: Tageslimit erreicht ({0}). Mouser wird fuer diesen Lauf ausgelassen." -f $em) -ForegroundColor Red
-                        $mAbort = $true; $queue.Clear(); break
-                    }
-                    if ($em -match '429|too ?many|per minute' -and $mRetry -lt 3) {
-                        # Limit pro Minute erreicht (z. B. derselbe Key auf einem zweiten PC): eine Minute warten, dann dieselbe Abfrage noch einmal
-                        $mRetry++
-                        Write-Host "   Mouser: Limit pro Minute erreicht, 60 s Pause ..." -ForegroundColor Yellow
-                        Start-Sleep -Seconds 60
-                        $queue.Insert(0, $q)
-                        continue
-                    }
-                    if ($em -match 'Invalid|Unauthori|401|403|key|Schl') {
-                        # Key falsch oder gesperrt: Mouser auslassen, LCSC normal weiter
-                        Write-Host ("Mouser hat die Abfrage abgelehnt: {0}" -f $em) -ForegroundColor Red
-                        Write-Host "   Bitte den API-Key unter Werkzeuge -> Preise & Lager pruefen -> Mouser-API-Key pruefen. Mouser wird fuer diesen Lauf ausgelassen." -ForegroundColor Red
-                        $mAbort = $true; $queue.Clear(); break
-                    }
-                    if ($q.Count -gt 1) { foreach ($x in $q) { $queue.Add(@($x)) } }
-                    else { Write-Host ("   {0}: FEHLER {1}" -f $q[0], $em) -ForegroundColor Red }
-                }
-            }
-            Write-Host ("   [{0}/{1}] {2} Herstellernummern abgefragt" -f $bn, $batches.Count, [math]::Min($bn * 10, $mpns.Count)) -ForegroundColor DarkGray
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $sources = @(foreach ($x in $parts) { $x; $x.Alt })
+        $known = @($sources | Where-Object $useful | Where-Object { $_.MPN } | ForEach-Object { $_.MPN.Trim() } | Sort-Object -Unique)
+        $terms = @($known) + @($sources | Where-Object { $_.MPN } | ForEach-Object { $_.MPN.Trim() } | Sort-Object -Unique | Where-Object { $known -notcontains $_ })
+        if ($terms.Count) { Search-Mouser $terms }
+        # nicht gefunden, aber mit eingetragener Mouser-Nummer: darueber suchen
+        $terms = @($sources | Where-Object $useful | Where-Object { -not @(Find-MouserHits $_).Count } | ForEach-Object { $_.MouserBib } | Sort-Object -Unique)
+        if ($terms.Count -and -not $script:mouserAbort) {
+            Write-Host "Mouser: Suche ueber die eingetragene Mouser-Nummer ..."
+            Search-Mouser $terms
         }
-        if ($mAbort) { $useMouser = $false }
+        Write-Host ("Mouser: {0} Abfragen in {1} s" -f $script:mouserCalls, [math]::Round($watch.Elapsed.TotalSeconds)) -ForegroundColor DarkGray
+        if ($script:mouserAbort) { $useMouser = $false }
     }
     if ($useMouser) {
-        # Treffer den Bauteilen zuordnen: gleiche Herstellernummer, moeglichst gleicher Hersteller, groesster Lagerbestand
-        foreach ($p in $parts) {
-            if (-not $p.MPN) { $p.MouserStatus = "keine MPN"; continue }
-            $cands = $mouserHits[(Norm $p.MPN)]
-            if (-not $cands -or $cands.Count -eq 0) { $p.MouserStatus = "nicht bei Mouser"; continue }
-            $mf = (($p.Hersteller -split '[\s(/,]')[0]).ToUpperInvariant()
+        # Treffer den Bauteilen und ihren weiteren Bezugsquellen zuordnen: moeglichst gleicher Hersteller, groesster Lagerbestand
+        foreach ($o in $sources) {
+            if (-not $o.MPN -and -not $o.MouserBib) { $o.MouserStatus = "keine MPN"; continue }
+            $cands = @(Find-MouserHits $o)
+            if (-not $cands.Count) {
+                $noAnswer = ($o.MPN -and $mouserFailed.ContainsKey((Norm $o.MPN))) -or ($o.MouserBib -and $mouserFailed.ContainsKey((Norm $o.MouserBib)))
+                $o.MouserStatus = if ($noAnswer) { "keine Antwort" } else { "nicht bei Mouser" }
+                continue
+            }
             $best = $null; $bestScore = -1
             foreach ($c in $cands) {
                 $score = [double](Get-MouserStock $c)
-                if ($mf.Length -ge 3 -and ([string]$c.Manufacturer).ToUpperInvariant().Contains($mf)) { $score += 1e12 }
+                if (Test-Maker $c $o.Hersteller) { $score += 1e12 }
+                if ($o.MouserBib -and (Norm $c.MouserPartNumber) -eq (Norm $o.MouserBib)) { $score += 1e10 }   # eingetragene Mouser-Nummer behalten
                 if (@($c.PriceBreaks).Count -gt 0) { $score += 1e6 }
                 if ($score -gt $bestScore) { $best = $c; $bestScore = $score }
             }
-            $p.MouserNr = [string]$best.MouserPartNumber
-            $p.MouserUrl = [string]$best.ProductDetailUrl
-            $p.MouserLager = Get-MouserStock $best
-            $p.LcMouser = Get-MouserLifecycle $best
+            $o.MouserNr = [string]$best.MouserPartNumber
+            if ($o.PSObject.Properties["MouserUrl"]) { $o.MouserUrl = [string]$best.ProductDetailUrl }
+            $o.MouserLager = Get-MouserStock $best
+            # Status: der kritischste aller Eintraege dieses Herstellers (Mouser fuehrt manche Teile mehrfach)
+            foreach ($c in $cands) {
+                if ($c -ne $best -and [string]$c.Manufacturer -ne [string]$best.Manufacturer) { continue }
+                $lc = Get-MouserLifecycle $c
+                if ($LcRank[$lc] -gt $LcRank[$o.LcMouser]) { $o.LcMouser = $lc }
+            }
             $pb = @($best.PriceBreaks | Sort-Object { [int]$_.Quantity })
             if ($pb.Count) {
                 $tier = $pb[0]
@@ -400,63 +521,44 @@ try {
                 $cur = [string]$tier.Currency
                 if ($null -ne $v) {
                     if ($cur -eq "USD") { $v = $v / (Get-UsdEur) }
-                    elseif ($cur -and $cur -ne "EUR") { $p.MouserStatus = "Waehrung $cur" }
-                    $p.MouserEur = [math]::Round($v, 4)
+                    elseif ($cur -and $cur -ne "EUR") { $o.MouserStatus = "Waehrung $cur" }
+                    $o.MouserEur = [math]::Round($v, 4)
                 }
             }
-            if (-not $p.MouserStatus) { $p.MouserStatus = if ($null -eq $p.MouserEur) { "kein Preis" } else { "ok" } }
+            if (-not $o.MouserStatus) { $o.MouserStatus = if ($null -eq $o.MouserEur) { "kein Preis" } else { "ok" } }
         }
-        # weitere Bezugsquellen: gleiche Zuordnung ueber ihre eigene Herstellernummer
-        foreach ($a in $alts) {
-            if (-not $a.MPN) { $a.MouserStatus = "keine MPN"; continue }
-            $cands = $mouserHits[(Norm $a.MPN)]
-            if (-not $cands -or $cands.Count -eq 0) { $a.MouserStatus = "nicht bei Mouser"; continue }
-            $mf = (($a.Hersteller -split '[\s(/,]')[0]).ToUpperInvariant()
-            $best = $null; $bestScore = -1
-            foreach ($c in $cands) {
-                $score = [double](Get-MouserStock $c)
-                if ($mf.Length -ge 3 -and ([string]$c.Manufacturer).ToUpperInvariant().Contains($mf)) { $score += 1e12 }
-                if (@($c.PriceBreaks).Count -gt 0) { $score += 1e6 }
-                if ($score -gt $bestScore) { $best = $c; $bestScore = $score }
-            }
-            $a.MouserNr = [string]$best.MouserPartNumber
-            $a.MouserLager = Get-MouserStock $best
-            $a.LcMouser = Get-MouserLifecycle $best
-            $pb = @($best.PriceBreaks | Sort-Object { [int]$_.Quantity })
-            if ($pb.Count) {
-                $tier = $pb[0]
-                foreach ($x in $pb) { if ([int]$x.Quantity -le $Menge) { $tier = $x } }
-                $v = ParsePrice ([string]$tier.Price)
-                if ($null -ne $v) {
-                    if ([string]$tier.Currency -eq "USD") { $v = $v / (Get-UsdEur) }
-                    $a.MouserEur = [math]::Round($v, 4)
-                }
-            }
-            $a.MouserStatus = if ($null -eq $a.MouserEur) { "kein Preis" } else { "ok" }
-        }
+        foreach ($x in $script:lcUnknown.Keys) { Write-Host ("Mouser: unbekannter Bauteilstatus '{0}' (z. B. {1}), der bisherige Status bleibt." -f $x, $script:lcUnknown[$x]) -ForegroundColor Yellow }
         $mOk = @($parts | Where-Object { $_.MouserStatus -eq "ok" }).Count
-        Write-Host ("Mouser: {0} von {1} Bauelementen gefunden ({2} Abfragen)" -f $mOk, $parts.Count, $mouserCalls) -ForegroundColor $(if ($mOk) { "Green" } else { "Yellow" })
+        Write-Host ("Mouser: {0} von {1} Bauelementen gefunden ({2} Abfragen)" -f $mOk, $parts.Count, $script:mouserCalls) -ForegroundColor $(if ($mOk) { "Green" } else { "Yellow" })
     }
 
     # ---- 3. Vergleichen ------------------------------------------------------------
+    # Bauteilstatus: immer der kritischste Wert von Mouser und LCSC. Hat ein Lieferant diesmal keinen Status geliefert
+    # (nicht abgefragt, keine Antwort, nicht mehr gelistet), gilt sein zuletzt eingetragener Wert weiter: der andere
+    # Lieferant darf ein abgekuendigtes Bauteil nicht wieder auf "Mass Production" setzen.
+    function Set-Lifecycle($o, [string]$Old, [string]$OldSource) {
+        foreach ($src in @(@("Mouser", $o.LcMouser), @("LCSC", $o.LcLcsc))) {
+            if ($src[1] -and $LcRank[$src[1]] -gt $LcRank[$o.LcNeu]) { $o.LcNeu = $src[1]; $o.LcVon = $src[0] }
+        }
+        if (-not $LcRank.ContainsKey($Old) -or $LcRank[$Old] -le $LcRank[$o.LcNeu]) { return }
+        if ((-not $o.LcMouser -and $OldSource -match 'Mouser') -or (-not $o.LcLcsc -and $OldSource -match 'LCSC')) {
+            $o.LcNeu = $Old; $o.LcVon = $OldSource -replace '\s*\(.*$', ''
+        }
+    }
     foreach ($a in $alts) {
         if ($a.LCSC) {
             $l = $live[$a.LCSC]
             $a.Eur = $l.Eur; $a.Lager = $l.Lager; $a.Fehler = [string]$l.Fehler
             if (-not $l.Fehler) { $a.LcLcsc = [string]$l.Lc }
         }
-        # Status der weiteren Quelle: der schlechtere Wert von Mouser und LCSC
-        foreach ($src in @(@("Mouser", $a.LcMouser), @("LCSC", $a.LcLcsc))) {
-            if ($src[1] -and $LcRank[$src[1]] -gt $LcRank[$a.LcNeu]) { $a.LcNeu = $src[1]; $a.LcVon = $src[0] }
-        }
+        Set-Lifecycle $a $a.LcBib $a.LcBibQuelle
     }
     foreach ($p in $parts) {
         $l = $live[$p.LCSC]
-        # Bauteilstatus: der schlechtere Wert von Mouser und LCSC
         $p.LcLcsc = [string]$l.Lc
-        foreach ($src in @(@("Mouser", $p.LcMouser), @("LCSC", $p.LcLcsc))) {
-            if ($src[1] -and $LcRank[$src[1]] -gt $LcRank[$p.LcNeu]) { $p.LcNeu = $src[1]; $p.LcVon = $src[0] }
-        }
+        if ($p.LcAuto) { Set-Lifecycle $p $p.LcAuto $p.LcAutoQuelle }
+        elseif ($p.LcQuelle -like "Benutzer*") { Set-Lifecycle $p "" "" }
+        else { Set-Lifecycle $p $p.LcBib $p.LcQuelle }
         $p.PreisLive = $l.Eur; $p.Lager = $l.Lager; $p.Staffel = $l.Staffel
         if ($l.Fehler) { $p.Status = "Fehler: " + $l.Fehler; continue }
         if ($null -eq $p.PreisBib) { $p.Status = "kein Bibliothekspreis"; continue }

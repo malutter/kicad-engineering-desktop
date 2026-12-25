@@ -687,8 +687,8 @@ async fn create_library(lib: String, name: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn query_part_status(lcsc: String, mpn: String, manufacturer: Option<String>) -> Result<String, String> {
-    libedit::query_part_status(&lcsc, &mpn, &manufacturer.unwrap_or_default())
+async fn query_part_status(lcsc: String, mpn: String, manufacturer: Option<String>, mouser: Option<String>) -> Result<String, String> {
+    libedit::query_part_status(&lcsc, &mpn, &manufacturer.unwrap_or_default(), &mouser.unwrap_or_default())
 }
 
 #[tauri::command]

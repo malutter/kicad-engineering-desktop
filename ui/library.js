@@ -495,6 +495,7 @@ const LibDesk = {
     if (on) this.expanded.add(k); else this.expanded.delete(k);
     this.renderList();
   },
+  collapseAll() { this.expanded.clear(); this.renderList(); },
 
   updateButtons() {
     const one = !!this.cur, any = this.sel.size > 0;
@@ -600,6 +601,8 @@ const LibDesk = {
       { label: 'Zurück auf automatisch', icon: 'auto', action: () => this.setStatus(list, '') },
       '-',
       { label: 'Feld für alle markierten setzen …', icon: 'edit', action: () => this.bulkField(list) },
+      '-',
+      { label: 'Alle Bauteile einklappen', icon: 'chevRight', disabled: !this.rows.some(x => x._alt.length && this.expanded.has(partKey(x))), action: () => this.collapseAll() },
       ...(p ? [
         '-',
         { label: 'Im Engineering Desktop zeigen', icon: 'chip', disabled: p._np, action: () => this.showInEng(p) },
@@ -844,7 +847,9 @@ const LibDesk = {
     if (a === 'query') {
       const out = $('#edQuery', el);
       b.disabled = true; out.textContent = 'wird abgefragt …';
-      const r = await this.queryOne({ props: Object.assign({}, p.props, { LCSC: val('LCSC'), MPN: val('MPN'), Manufacturer: val('Manufacturer') }) });
+      // andere Nummern eingetragen: der bisherige Status gehört nicht zu diesem Bauteil
+      const fresh = val('LCSC') !== prop(p, 'LCSC') || val('MPN') !== prop(p, 'MPN') ? { 'Lifecycle': '', 'Lifecycle Auto': '' } : {};
+      const r = await this.queryOne({ props: Object.assign({}, p.props, fresh, { LCSC: val('LCSC'), MPN: val('MPN'), Manufacturer: val('Manufacturer'), Mouser: val('Mouser') }) });
       this.syncQueryLock(b);
       out.innerHTML = this.resultHtml(r);
       if (r.status) {
@@ -926,6 +931,11 @@ const LibDesk = {
     if (edLc['1'] && !p._np) {
       props.push(['Lifecycle Auto', edLc['1'].st], ['Lifecycle Auto Source', edLc['1'].src]);
       if (!lcUser(p) && !props.some(x => x[0] === 'Lifecycle')) props.push(['Lifecycle', edLc['1'].st], ['Lifecycle Source', edLc['1'].src]);
+    }
+    // andere Hauptquelle: ihr bisheriger Status gilt nicht mehr (bis zur nächsten Abfrage), von Hand gesetzter bleibt
+    if (!edLc['1'] && !p._np && (nv.LCSC !== old('LCSC') || nv.MPN !== old('MPN'))) {
+      remove.push('Lifecycle Auto', 'Lifecycle Auto Source');
+      if (!lcUser(p) && !props.some(x => x[0] === 'Lifecycle')) remove.push('Lifecycle', 'Lifecycle Source');
     }
     const oldKey = Lager.key(p);
     try {
@@ -1511,11 +1521,13 @@ const LibDesk = {
     return `<span class="st-r">${part('LCSC', r.lcsc)}${part('Mouser', r.mouser)}${alt}${r.note ? `<span class="muted small">${esc(r.note)}</span>` : ''}${sug}</span>`;
   },
 
-  // eine Quelle abfragen; Ergebnis: schlechterer Status aus LCSC und Mouser
-  async queryOneSource(lcsc, mpn, manufacturer) {
-    if (!lcsc && !mpn) return { error: 'keine LCSC-Nummer und keine MPN' };
+  // eine Quelle abfragen ({ lcsc, mpn, man, mouser }); Ergebnis: der kritischste Status aus LCSC und Mouser. Liefert ein
+  // Lieferant diesmal keinen Status, gilt sein zuletzt eingetragener weiter (old = { st, src }, wie in Check_Prices.ps1)
+  async queryOneSource(s, old) {
+    const { lcsc, mpn, mouser } = s;
+    if (!lcsc && !mpn && !mouser) return { error: 'keine LCSC-Nummer und keine MPN' };
     let j;
-    try { j = JSON.parse(await invoke('query_part_status', { lcsc, mpn, manufacturer })); }
+    try { j = JSON.parse(await invoke('query_part_status', { lcsc, mpn, manufacturer: s.man, mouser })); }
     catch (e) { return { error: String(e) }; }
     const r = { lcsc: j.lcsc, mouser: j.mouser, status: '', from: '' };
     const cands = [['LCSC', j.lcsc], ['Mouser', j.mouser]].filter(([, x]) => x && x.status && !x.error);
@@ -1523,19 +1535,27 @@ const LibDesk = {
       if (!r.status || LIFECYCLE[x.status].rank > LIFECYCLE[r.status].rank) { r.status = x.status; r.from = n; }
       else if (x.status === r.status) r.from = r.from ? r.from + ' + ' + n : n;
     });
-    if (mpn && !j.mouser) r.note = 'Mouser nicht abgefragt (kein API-Key)';
+    if (old && old.st && r.status && LIFECYCLE[old.st].rank > LIFECYCLE[r.status].rank) {
+      const n = [['Mouser', j.mouser], ['LCSC', j.lcsc]].filter(([k, x]) => old.src.includes(k) && !(x && x.status && !x.error)).map(([k]) => k)[0];
+      if (n) { r.status = old.st; r.from = n; }
+    }
+    if ((mpn || mouser) && !j.mouser) r.note = 'Mouser nicht abgefragt (kein API-Key)';
     return r;
+  },
+  mainSource(p) { return { lcsc: prop(p, 'LCSC'), mpn: prop(p, 'MPN'), man: prop(p, 'Manufacturer'), mouser: prop(p, 'Mouser') }; },
+  // zuletzt automatisch ermittelter Status der Hauptquelle mit Herkunft
+  lcAuto(p) {
+    if (prop(p, 'Lifecycle Auto')) return { st: lcNorm(prop(p, 'Lifecycle Auto')), src: prop(p, 'Lifecycle Auto Source') };
+    return lcUser(p) ? null : { st: lcNorm(prop(p, 'Lifecycle')), src: prop(p, 'Lifecycle Source') };
   },
   // Bauteil abfragen: Hauptquelle und die eingetragenen weiteren Quellen (r.alt[n]). stopped: nach dem Abbrechen keine weiteren Quellen
   async queryOne(p, stopped = () => false) {
-    const r = await this.queryOneSource(prop(p, 'LCSC'), prop(p, 'MPN'), prop(p, 'Manufacturer'));
+    const r = await this.queryOneSource(this.mainSource(p), this.lcAuto(p));
     r.alt = {};
     for (const a of altSources(p)) {
-      if (!a.lcsc && !a.mpn) continue;
+      if (!a.lcsc && !a.mpn && !a.mouser) continue;
       if (stopped()) break;
-      if (a.mpn) await new Promise(ok => setTimeout(ok, 2100));   // Mouser: höchstens 30 Abfragen pro Minute
-      if (stopped()) break;
-      r.alt[a.n] = await this.queryOneSource(a.lcsc, a.mpn, a.man);
+      r.alt[a.n] = await this.queryOneSource(a, { st: lcNorm(prop(p, 'Lifecycle ' + a.n)), src: prop(p, `Lifecycle ${a.n} Source`) });
     }
     return r;
   },
@@ -1645,7 +1665,7 @@ const LibDesk = {
   // „Zurück auf automatisch“ ohne gemerkten Status: jetzt bei LCSC / Mouser abfragen
   async autoProps(p) {
     status(`${p.symbol}: letzter bekannter Status wird abgefragt …`);
-    const r = await this.queryOneSource(prop(p, 'LCSC'), prop(p, 'MPN'), prop(p, 'Manufacturer'));
+    const r = await this.queryOneSource(this.mainSource(p), this.lcAuto(p));
     if (r.status) {
       const src = `${r.from} (${todayStr()})`;
       return [['Lifecycle', r.status], ['Lifecycle Source', src], ['Lifecycle Auto', r.status], ['Lifecycle Auto Source', src]];

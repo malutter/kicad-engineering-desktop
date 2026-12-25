@@ -539,6 +539,11 @@ const Parts = {
     this.render();
     this.select(p);
   },
+  collapseAll() {
+    this.expanded.clear();
+    this.render();
+    this.select(this.cur);
+  },
 
   select(p, scroll) {
     this.cur = p;
@@ -905,6 +910,7 @@ const Parts = {
         ? { label: `Datenblätter öffnen (Ordner mit ${p._alt.length + 1} Bauteilen)`, icon: 'datasheet', bold: true, key: 'Eingabe', action: () => this.openDatasheet(p) }
         : { label: 'Datenblatt öffnen', icon: 'datasheet', bold: true, key: 'Eingabe', disabled: !fExists && !this.datasheetUrl(p), action: () => this.openDatasheet(p) },
       { label: 'Details anzeigen', icon: 'info', key: 'Leertaste', action: () => this.showDetails(p) },
+      { label: 'Alle Bauteile einklappen', icon: 'chevRight', disabled: !this.rows.some(x => x._alt.length && this.expanded.has(partKey(x))), action: () => this.collapseAll() },
       { label: priceable(p) ? 'Preise und Lagerbestand abfragen' : 'Preise und Lagerbestand abfragen   (keine LCSC-Nummer)', icon: 'refresh', disabled: !priceable(p) || Tools.running, action: () => Tools.queryPart(p) },
       '-',
       { header: 'Alternativen suchen' },
