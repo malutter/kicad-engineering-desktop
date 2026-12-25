@@ -336,7 +336,7 @@ fn set_value(nodes: &mut [Node], name: &str, value: &str) {
 }
 
 // ================================================================== Änderung anwenden
-fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
+pub(crate) fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     fs::create_dir_all(to).map_err(|e| format!("{}: {}", to.display(), e))?;
     for e in fs::read_dir(from).map_err(|e| format!("{}: {}", from.display(), e))?.flatten() {
         let (a, b) = (e.path(), to.join(e.file_name()));

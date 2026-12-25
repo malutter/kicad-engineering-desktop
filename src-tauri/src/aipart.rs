@@ -7,6 +7,7 @@ use crate::env;
 use crate::extra;
 use crate::libedit;
 use crate::library;
+use crate::lifecycle;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -14,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 // ================================================================== S-Ausdrücke
 // Ende (Index der schließenden Klammer) der Liste, die bei start mit „(“ beginnt
-fn list_end(t: &str, start: usize) -> Option<usize> {
+pub(crate) fn list_end(t: &str, start: usize) -> Option<usize> {
     let b = t.as_bytes();
     if b.get(start) != Some(&b'(') {
         return None;
@@ -484,9 +485,12 @@ pub fn find_part(lib: &Path, lcsc: &str, mpn: &str) -> Option<Hit> {
 
 pub fn part_props(lib: &Path, library: &str, symbol: &str) -> Result<std::collections::HashMap<String, String>, String> {
     let library = known_library(lib, library)?;
-    library::parse_symbols(&read(&sym_path(lib, &library))?, &library)
+    let mut parts = library::parse_symbols(&read(&sym_path(lib, &library))?, &library);
+    parts.retain(|p| p.symbol == symbol);
+    lifecycle::overlay(&mut parts);
+    parts
         .into_iter()
-        .find(|p| p.symbol == symbol)
+        .next()
         .map(|p| p.props)
         .ok_or_else(|| format!("Das Symbol „{}“ gibt es in {} nicht.", symbol, library))
 }
@@ -676,19 +680,19 @@ pub struct Order {
     pub stage: PathBuf,
 }
 
-#[derive(Serialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Check {
     pub state: String, // ok | warn
     pub text: String,
 }
 
-#[derive(Serialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Row {
     pub name: String,
     pub value: String,
 }
 
-#[derive(Serialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone, Default)]
 pub struct PinRow {
     pub number: String,
     pub symbol: String,
@@ -696,7 +700,8 @@ pub struct PinRow {
 }
 
 // geprüftes Ergebnis für die Vorschau; gespeichert wird erst mit commit()
-#[derive(Serialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
 pub struct Draft {
     pub slot: u8,
     pub library: String,
@@ -937,7 +942,10 @@ fn build_symbol(o: &Order, s: &PartSpec, program: &[(String, String)]) -> Result
         if let Some(pos) = positions.iter().find(|x| x.field.trim() == k) {
             p = set_position(&p, pos);
         }
-        out.push_str(&format!("\n\t\t{}", p));
+        // die Herkunft des Status steht nicht im Symbol, sondern in den Daten des Programms
+        if !lifecycle::is_private(k) {
+            out.push_str(&format!("\n\t\t{}", p));
+        }
         rows.push(Row { name: k.clone(), value: v });
     }
     if let Some(p) = positions.iter().find(|p| !order.iter().any(|k| k == p.field.trim())) {
@@ -1298,7 +1306,7 @@ pub(crate) fn stage_symbol(stage: &Path, library: &str, head: &str, name: &str, 
     let p = sym_path(stage, library);
     write_new(&p, format!("{}\n\t{}\n)\n", head, block).as_bytes())?;
     let back = library::parse_symbols(&read(&p)?, library);
-    if back.len() != 1 || back[0].symbol != name || fields.iter().any(|r| back[0].props.get(&r.name) != Some(&r.value)) {
+    if back.len() != 1 || back[0].symbol != name || fields.iter().filter(|r| !lifecycle::is_private(&r.name)).any(|r| back[0].props.get(&r.name) != Some(&r.value)) {
         return Err("Das Symbol lässt sich nicht fehlerfrei zurücklesen. Bitte Sonderzeichen in den Feldern prüfen.".into());
     }
     Ok(())
@@ -1328,15 +1336,15 @@ pub(crate) fn pin_key(n: &str) -> (u32, String) {
 
 // Kopf einer Symboldatei bis vor das erste Symbol
 fn library_head(lib: &Path, library: &str) -> Result<String, String> {
-    let first = libraries(lib);
-    let library = if library == TEMPLATE { first.first().map(String::as_str).unwrap_or("") } else { library };
+    if library == TEMPLATE {
+        return Ok(libedit::new_head(lib));
+    }
     head_of(&sym_path(lib, library))
 }
 
 pub(crate) fn head_of(file: &Path) -> Result<String, String> {
     let t = lf(&read(file)?);
-    let end = extra::top_symbols(&t).first().map(|x| x.1).unwrap_or_else(|| t.rfind(')').unwrap_or(t.len()));
-    Ok(t[..end].trim_end().to_string())
+    libedit::file_head(&t).ok_or_else(|| format!("{}: Die Symbolbibliothek ist beschädigt.", file.display()))
 }
 
 pub(crate) fn render(o: &Order, library: &str, symbol: &str, fp: &str, checks: &mut Vec<Check>) -> Result<(String, String), String> {
@@ -1542,13 +1550,17 @@ pub fn commit_change(lib: &Path, d: &Draft, backup_dir: &Path) -> Result<Saved, 
 
 // Sicherung der Symboldatei; die letzten 20 bleiben erhalten
 fn backup(file: &Path, dir: &Path) -> Result<PathBuf, String> {
+    copy_backup(file, dir, 20)
+}
+
+pub(crate) fn copy_backup(file: &Path, dir: &Path, keep: usize) -> Result<PathBuf, String> {
     fs::create_dir_all(dir).map_err(|e| format!("{}: {}", dir.display(), e))?;
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     let stem = file.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
     let to = dir.join(format!("{}_{}.kicad_sym", ms, stem));
     fs::copy(file, &to).map_err(|e| format!("Die Sicherung ist fehlgeschlagen: {}", e))?;
     let mut old = file_names(dir, &["kicad_sym"]);
-    while old.len() > 20 {
+    while old.len() > keep {
         let _ = fs::remove_file(dir.join(old.remove(0)));
     }
     Ok(to)
@@ -1563,20 +1575,23 @@ pub fn commit(lib: &Path, d: &Draft, backup_dir: &Path) -> Result<Saved, String>
     }
     let mut made: Vec<PathBuf> = Vec::new();
     let mut saved_copy: Option<PathBuf> = None;
+    let status = lifecycle::get(&d.library, &d.symbol);
     let r = (|| -> Result<(), String> {
-        if d.new_library {
-            if !file.is_file() {
-                libedit::create_library(lib, &d.library)?;
-                made.push(file.clone());
-            }
+        // ein aufgehobener Entwurf kann älter sein als die Library
+        if !file.is_file() && (d.new_library || d.slot == 1) {
+            libedit::create_library(lib, &d.library)?;
+            made.push(file.clone());
         } else {
             saved_copy = Some(backup(&file, backup_dir)?);
         }
         for (from, to) in &d.files {
+            let data = fs::read(from).map_err(|e| format!("{}: {}", from.display(), e))?;
             if to.is_file() {
+                if fs::read(to).is_ok_and(|x| x == data) {
+                    continue;
+                }
                 return Err(format!("Die Datei {} gibt es inzwischen.", to.display()));
             }
-            let data = fs::read(from).map_err(|e| format!("{}: {}", from.display(), e))?;
             made.push(to.clone());
             write_new(to, &data)?;
         }
@@ -1597,12 +1612,14 @@ pub fn commit(lib: &Path, d: &Draft, backup_dir: &Path) -> Result<Saved, String>
             let block = d.block.replace('\n', eol);
             let out = format!("{}{eol}\t{}{eol}{}", before[..end].trim_end(), block, &before[end..]);
             libedit::write_atomic(&file, &out)?;
+            let (_, private) = lifecycle::split(&d.fields.iter().map(|r| (r.name.clone(), r.value.clone())).collect::<Vec<_>>());
+            lifecycle::put(&d.library, &d.symbol, private.into_iter().filter(|x| !x.1.is_empty()).collect())?;
         }
         // Kontrolle: alle anderen Symbole unverändert, das neue ist da
         let after = fs::read_to_string(&file).map_err(|e| e.to_string())?;
         let others = |t: &str| -> Vec<String> { extra::top_symbols(t).into_iter().filter(|x| x.0 != d.symbol).map(|(_, a, b)| t[a..=b].to_string()).collect() };
         let props = part_props(lib, &d.library, &d.symbol)?;
-        if others(&before) != others(&after) || d.fields.iter().any(|r| props.get(&r.name) != Some(&r.value)) {
+        if others(&before) != others(&after) || d.fields.iter().any(|r| props.get(&r.name).map(String::as_str).unwrap_or("") != r.value) {
             return Err("Die Kontrolle nach dem Schreiben ist fehlgeschlagen.".into());
         }
         Ok(())
@@ -1615,12 +1632,13 @@ pub fn commit(lib: &Path, d: &Draft, backup_dir: &Path) -> Result<Saved, String>
         for f in &made {
             let _ = fs::remove_file(f);
         }
+        let _ = lifecycle::put(&d.library, &d.symbol, status);
         return Err(e);
     }
     Ok(Saved {
         library: d.library.clone(),
         symbol: d.symbol.clone(),
-        block: d.block.clone(),
+        block: lifecycle::with_entry(&d.block, &lifecycle::get(&d.library, &d.symbol)),
         files: made.iter().map(|p| p.strip_prefix(lib).unwrap_or(p).to_string_lossy().replace('\\', "/")).collect(),
         backup: saved_copy.map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
         kicad_running: !env::running_kicad().is_empty(),

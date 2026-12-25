@@ -622,7 +622,7 @@ kbd { font: 600 10.5px/1 var(--mono); padding: 3px 5px; border-radius: 4px; bord
 
 /* Einstellungen */
 #page-settings.active { max-width: 900px; }
-.set-card .set-body { padding: 0 18px 16px; display: flex; flex-direction: column; }
+.set-card .set-body { padding: 0 18px 10px; display: flex; flex-direction: column; }
 .seg { display: inline-flex; background: var(--surface-3); border-radius: 9px; padding: 3px; }
 .seg button { border: 0; background: transparent; color: var(--muted); padding: 5px 14px; border-radius: 7px; cursor: pointer; font: 500 13px var(--font); }
 .seg button.on { background: var(--surface); color: var(--accent); box-shadow: var(--shadow-sm); }
@@ -673,12 +673,12 @@ kbd { font: 600 10.5px/1 var(--mono); padding: 3px 5px; border-radius: 4px; bord
 .mig-m span { overflow-wrap: anywhere; }
 /* Dokumentation: Kontextmenü nur Text kopieren */
 /* Einstellungen: Gruppen mit Trennlinie, innen gleichmäßige Zeilen, Knöpfe rechts und gleich breit */
-.set-grp { display: flex; flex-direction: column; gap: 10px; padding: 16px 0; border-bottom: 1px solid var(--border); }
+.set-grp { display: flex; flex-direction: column; gap: 4px; padding: 9px 0; border-bottom: 1px solid var(--border); }
 .set-grp:last-child { border-bottom: 0; padding-bottom: 0; }
-.srow { display: grid; grid-template-columns: 185px minmax(0, 1fr) 210px; align-items: center; gap: 12px 16px; min-height: 34px; }
+.srow { display: grid; grid-template-columns: 185px minmax(0, 1fr) 210px; align-items: center; gap: 4px 16px; min-height: 32px; }
 .srow[hidden] { display: none; }
 .srow > label { color: var(--muted); font-weight: 500; }
-.srow .s-main { display: flex; align-items: center; gap: 14px; min-width: 0; line-height: 1.5; }
+.srow .s-main { display: flex; align-items: center; gap: 14px; min-width: 0; line-height: 1.4; }
 .srow .s-main > * { flex: none; }
 .srow .s-main > .small, .srow .s-main > .check, .srow .s-main > .zoom-ctl, .srow .s-main > .upd-state { flex: 0 1 auto; min-width: 0; }
 /* Pfade nur an <wbr> (nach „\“) umbrechen; ein einzelner zu langer Ordnername wird notfalls doch getrennt */
@@ -689,8 +689,8 @@ kbd { font: 600 10.5px/1 var(--mono); padding: 3px 5px; border-radius: 4px; bord
 /* Zeile ohne Knopf: Inhalt über die ganze Breite */
 .srow.s-wide .s-main { grid-column: 2 / -1; }
 .srow.s-wide .s-right { display: none; }
-.set-card .hint-text { margin: 0; padding: 16px 0 2px 201px; line-height: 1.55; max-width: 980px; }
-.set-card .hint-text .d-p + .d-p { margin-top: 8px; }
+.set-card .hint-text { margin: 0; padding: 9px 0 2px 201px; line-height: 1.45; max-width: 980px; }
+.set-card .hint-text .d-p + .d-p { margin-top: 4px; }
 /* Knopf so breit wie die längste Beschriftung aller Sprachen; angezeigt wird nur die aktuelle */
 .btn-fit { flex: none; }
 .lbl-both { display: inline-grid; }
@@ -830,7 +830,8 @@ body.row-resizing, body.row-resizing * { cursor: row-resize !important; user-sel
 .lh-stat:hover { border-color: var(--accent); }
 .lh-libs { padding-top: 8px; overflow: auto; max-height: 420px; }
 .lh-grip { margin: 0 18px 4px; }
-.lh-table td.lh-act { text-align: right; padding: 2px 6px; }
+.lh-table td.lh-act { text-align: right; padding: 2px 6px; white-space: nowrap; position: sticky; right: 0; background: var(--surface); }
+.lh-table tr.item:hover td.lh-act { background: linear-gradient(var(--hover), var(--hover)), var(--surface); }
 .lh-table .icon-btn { width: 28px; height: 28px; display: inline-grid; }
 .lh-table .icon-btn .ico { width: 16px; height: 16px; }
 .lh-table .fname .ico { color: var(--accent); }
@@ -1219,6 +1220,14 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 .ai-none { padding: 8px 9px; }
 .ai-err { min-height: 18px; }
 .ai-form .d-p + .d-p { margin-top: 6px; }
+.ai-l[hidden] { display: none; }
+.ai-draft { align-items: center; cursor: default; }
+.ai-report { display: flex; flex-direction: column; gap: 10px; }
+.ai-rsum { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ai-rsum .btn { margin-left: auto; }
+.ai-report .ai-tab { table-layout: fixed; }
+.ai-report .ai-tab td:first-child { width: 22%; }
+.ai-report .ai-rtab th:first-child, .ai-report .ai-rtab td:first-child { width: 28px; }
 
 .ai-eg { margin-top: -8px; }
 

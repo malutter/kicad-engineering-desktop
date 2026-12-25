@@ -4,6 +4,8 @@
   Wird von Export_BOM, Manufacturing, Package und Check_Project per Punkt-Aufruf geladen.
   Status steht im Symbolfeld "Lifecycle" der Bibliothek: Mass Production | NRND | EOL | Gesperrt
   (gesetzt im Reiter Bauteile per Rechtsklick oder automatisch von "Preise pruefen" aus Mouser/LCSC).
+  Woher der Status stammt und was zuletzt automatisch ermittelt wurde, steht nicht in den Symbolen, sondern in
+  %APPDATA%\KiCadEngineeringDesktop\part_status.txt ("Bibliothek:Symbol<Tab>Feld<Tab>Wert"; dieselbe Datei nutzt das Programm).
   Fuer die Bauteile eines Schaltplans gilt der aktuelle Wert der Bibliothek; fehlt das Symbol dort,
   der beim Platzieren kopierte Wert im Schaltplan.
 
@@ -12,6 +14,48 @@
 #>
 
 $script:KedStatusRank = @{ "Mass Production" = 0; "NRND" = 1; "EOL" = 2; "Gesperrt" = 3 }
+
+$script:KedStatusFields = @("Lifecycle Source", "Lifecycle Auto", "Lifecycle Auto Source", "Lifecycle 2 Source", "Lifecycle 3 Source")
+
+function Get-KedStatusFile { return (Join-Path $env:APPDATA "KiCadEngineeringDesktop\part_status.txt") }
+
+# "Bibliothek:Symbol" -> Hashtable Feld -> Wert; Gross- und Kleinschreibung zaehlt (R_1m ist nicht R_1M)
+function Read-KedStatusStore {
+    $s = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+    $f = Get-KedStatusFile
+    if (-not (Test-Path -LiteralPath $f)) { return , $s }
+    foreach ($ln in [IO.File]::ReadAllLines($f, [Text.Encoding]::UTF8)) {
+        $c = $ln.Split([char[]]"`t", 3)
+        if ($c.Count -lt 3 -or $script:KedStatusFields -cnotcontains $c[1] -or -not $c[2].Trim()) { continue }
+        if (-not $s.ContainsKey($c[0])) { $s[$c[0]] = @{} }
+        $s[$c[0]][$c[1]] = $c[2].Trim()
+    }
+    return , $s
+}
+
+# geaenderte Werte eintragen: $New wie bei Read-KedStatusStore; alle anderen Eintraege bleiben
+function Update-KedStatusStore($New) {
+    if (-not $New.Count) { return }
+    $s = Read-KedStatusStore
+    foreach ($k in $New.Keys) {
+        if (-not $s.ContainsKey($k)) { $s[$k] = @{} }
+        foreach ($n in $New[$k].Keys) { $s[$k][$n] = $New[$k][$n] }
+    }
+    $keys = [string[]]@($s.Keys)
+    [Array]::Sort($keys, [StringComparer]::Ordinal)
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add("# Bauteilstatus: Herkunft und zuletzt ermittelter Wert (KiCad Engineering Desktop)")
+    foreach ($k in $keys) {
+        foreach ($n in ($s[$k].Keys | Sort-Object)) {
+            $v = ([string]$s[$k][$n] -replace '[\t\r\n]', ' ').Trim()
+            if ($v) { $lines.Add("$k`t$n`t$v") }
+        }
+    }
+    $f = Get-KedStatusFile
+    New-Item -ItemType Directory -Force -Path (Split-Path $f -Parent) | Out-Null
+    [IO.File]::WriteAllText($f + ".neu", (($lines -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false))
+    Move-Item -LiteralPath ($f + ".neu") -Destination $f -Force
+}
 
 # Fiducials (Passermarken), Testpunkte und Programmierports (AVR ISP, ARM SWD) sind keine Bauteile zum Bestuecken: sie stehen in keiner
 # Stueckliste/BOM (nur in den Bestueckungsdaten, dort zaehlen Position und Winkel), haben immer den
@@ -44,9 +88,12 @@ function Get-KedStatusText([string]$st) {
 
 # wirksamer Status eines Symbolblocks: von Hand gesetzt ("Lifecycle Source" beginnt mit "Benutzer") gilt immer,
 # sonst der beste Status aus Hauptquelle ("Lifecycle") und weiteren Quellen ("Lifecycle 2" / "Lifecycle 3")
-function Get-KedEffectiveStatus([string]$Blk) {
+# $Entry: Angaben zum Symbol aus part_status.txt; "Gesperrt" setzt nur der Nutzer
+function Get-KedEffectiveStatus([string]$Blk, $Entry = $null) {
     $st = ConvertTo-KedLifecycle ([regex]::Match($Blk, '\(property "Lifecycle" "([^"]*)"').Groups[1].Value)
     $src = [regex]::Match($Blk, '\(property "Lifecycle Source" "([^"]*)"').Groups[1].Value
+    if (-not $src -and $Entry) { $src = [string]$Entry["Lifecycle Source"] }
+    if (-not $src -and $st -eq "Gesperrt") { $src = "Benutzer" }
     if ($src.StartsWith("Benutzer")) { return [pscustomobject]@{ Status = $st; Quelle = $src } }
     foreach ($n in 2, 3) {
         if (-not ([regex]::IsMatch($Blk, '\(property "(Manufacturer|MPN|LCSC|Mouser) ' + $n + '" "[^"]+"'))) { continue }
@@ -66,6 +113,7 @@ function Get-LibStatusMap([string]$LibraryRoot) {
     if (-not $LibraryRoot) { return $map }
     $symDir = Join-Path $LibraryRoot "symbols"
     if (-not (Test-Path -LiteralPath $symDir)) { return $map }
+    $store = Read-KedStatusStore
     foreach ($f in Get-ChildItem -LiteralPath $symDir -Filter "*.kicad_sym") {
         $txt = [IO.File]::ReadAllText($f.FullName, [Text.Encoding]::UTF8)
         if (-not $txt.Contains('(property "Lifecycle')) { continue }
@@ -73,7 +121,7 @@ function Get-LibStatusMap([string]$LibraryRoot) {
         for ($k = 0; $k -lt $heads.Count; $k++) {
             $end = if ($k + 1 -lt $heads.Count) { $heads[$k + 1].Index } else { $txt.Length }
             $blk = $txt.Substring($heads[$k].Index, $end - $heads[$k].Index)
-            $e = Get-KedEffectiveStatus $blk
+            $e = Get-KedEffectiveStatus $blk $store[$f.BaseName + ":" + $heads[$k].Groups[1].Value]
             if (-not $e.Status) { continue }
             $map[$f.BaseName + ":" + $heads[$k].Groups[1].Value] = $e
         }

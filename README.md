@@ -12,19 +12,21 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.6
+## What's new in 0.3.7
 
-- **Change existing parts with AI:** *Change with AI* under *Manage parts*, or a right-click on any part, opens its symbol
-  and footprint for [changes by text](#change-an-existing-part-with-ai).
-- **Versions of a change:** every change stays in a list below the text field. The selected version is shown in the
-  preview, and *Save* stores that version. *Confirm change* is red as soon as there is text in the field.
-- **Model for drawing:** when the program asks whether the AI may create a symbol or footprint, you can choose the model
-  for this part and see the estimated cost.
-- **Links in the preview:** the product pages at LCSC and Mouser and the datasheet open from the preview.
-- **LCSC prices:** price and stock are filled in when the part is created. Before, the price was missing until the next
-  *Check prices & stock*.
-- **Special characters:** Ω, ± and similar characters from LCSC are displayed correctly.
-- **Settings:** all sections use the layout of *AI access*, with groups, dividing lines and evenly spaced rows.
+- **Cleaner symbols:** *Lifecycle Source*, *Lifecycle Auto* and *Lifecycle Auto Source* are no longer stored in the
+  symbols, also for the 2nd and 3rd source. The program keeps the existing values and shows them as before.
+- **Suggested alternatives:** for a 2nd or 3rd source, click the existing part and the AI suggests replacements. An
+  LCSC number or MPN is no longer required.
+- **Check a part with AI:** *Check part* compares all fields and the pinout with the datasheet, LCSC, Mouser and the web
+  and lists the [differences](#check-a-part-with-ai).
+- **Drafts:** a part created with AI can be saved as a draft and finished later. Drafts never appear in KiCad.
+- **Libraries:** a right-click on a library shows all its functions, including *Delete library*. Each row also has a button
+  for creating a part with AI, and *New library* is available under *Manage parts*.
+- **Empty library:** the first part in a new library is saved. Before, the program reported that the symbol did not exist.
+- **Edit in KiCad:** the symbol or footprint opens directly in the editor, without the extra click and without the
+  info window.
+- **Settings:** the rows are closer together.
 
 ## Getting started
 
@@ -180,7 +182,7 @@ Tips:
 
 | Page | Use it to |
 |---|---|
-| Library | See all libraries with their parts, footprints, 3D models, datasheets and the number of NRND, EOL and locked parts, the recycle bin and recent stock bookings. Drag the lower edge of the list to see more libraries. |
+| Library | See all libraries with their parts, footprints, 3D models, datasheets and the number of NRND, EOL and locked parts, the recycle bin and recent stock bookings. Drag the lower edge of the list to see more libraries. Right-click a library for all functions. |
 | Manage parts | Add, edit, duplicate, rename, move and delete parts. Ctrl+S saves. The table has the same columns as *Parts* in the Engineering Desktop; width, order and hidden columns apply to both. Right-click → *Collapse all parts* closes all opened 2nd / 3rd sources. |
 | Stock | Book receipts, withdrawals and stocktaking. CSV import and export. |
 | Part status | Query and set the status (Mass Production, NRND, EOL, Gesperrt). *Cancel query* stops a running query; results already received are kept. |
@@ -188,10 +190,11 @@ Tips:
 
 - **New part:** pick a library and a template; an LCSC number fills in manufacturer, MPN and datasheet.
 - **Create part with AI:** creates a part from an LCSC number, MPN or description (see [below](#create-part-with-ai)).
+- **Check part:** compares a part with online data (see [below](#check-a-part-with-ai)).
 - **Change with AI:** changes the symbol and footprint of an existing part (see [below](#change-an-existing-part-with-ai)).
 - **Right-click → Edit symbol in KiCad / Edit footprint in KiCad** starts KiCad if necessary and opens the part in the
-  matching editor. If KiCad does not open the part, its name is already in the search field of the editor. Press F5 in the
-  program after saving in KiCad.
+  matching editor. This can take up to half a minute while KiCad loads its libraries. KiCad finds a part created while it
+  was open only after a restart. Press F5 in the program after saving in KiCad.
 - **Query LCSC / Mouser:** the query buttons are greyed out while *Check prices & stock* is running in the
   Engineering Desktop.
 - **2nd / 3rd source:** up to two alternative parts per symbol. Each source gets the most critical status from LCSC and Mouser; the part
@@ -199,6 +202,11 @@ Tips:
 - **Double-click** a part under *Part status* or *Check library* to open it in *Manage parts*.
 - **Right-click → Show in Engineering Desktop** opens the part in the parts table of the Engineering Desktop.
 - **Delete** moves parts to the recycle bin; *Restore* puts them back.
+- **Right-click a library → Delete library** moves the symbol library and, if selected, its footprints, 3D models and
+  datasheets to the Windows Recycle Bin. Run *Tools → Set up KiCad* afterwards so that KiCad no longer looks for it.
+- **Source of the status:** the symbol only stores the status itself. Whether it was queried or set by hand is kept in the
+  program data on this PC. On the first start, the program moves these values out of existing symbols and backs up the
+  symbol files first.
 
 ### Create part with AI
 
@@ -206,8 +214,9 @@ This needs an API key from Claude with usage credit. Create one in the
 [Claude Console](https://platform.claude.com/settings/keys) and enter it under *Settings → AI access*.
 
 1. Click *Create part with AI …* on the *Library* page or *Create with AI* under *Manage parts*.
-2. Enter an LCSC number, MPN, link or description and choose *New part*, *2nd source* or *3rd source*. For a further
-   source, also select the existing part. A 3rd source needs a 2nd source first.
+2. Enter an LCSC number, MPN, link or description and choose *New part*, *2nd source* or *3rd source*. For a new
+   part you can also choose the library. For a further source, leave the first field empty and click the existing part:
+   the AI looks for alternatives with matching values, package and pinout. A 3rd source needs a 2nd source first.
 3. Confirm the part that was found. If the input is not unique, the window lists the parts that match with
    manufacturer, package, stock and price. Parts already in the library are marked.
 4. The window shows each step, the time and the cost so far. If no library fits, the program asks which one to use or
@@ -217,7 +226,7 @@ This needs an API key from Claude with usage credit. Create one in the
 6. To change the symbol or footprint, describe the change in the text field and click *Confirm change*. All versions stay
    in a list below the field. Click one to see it in the preview; the next change starts from it. Each change costs a
    request to the AI.
-7. Click *Save* to store the selected version, or *Discard*.
+7. Click *Save* to store the selected version, *Save as draft* to finish the part later, or *Discard*.
 
 | Item | Rule |
 |---|---|
@@ -231,6 +240,7 @@ This needs an API key from Claude with usage credit. Create one in the
 | Checks | Pins against pads, pinout against the datasheet, and whether KiCad can read symbol and footprint |
 | Saving | Only changes the local library, never Git. The symbol file is backed up first; the last 20 backups are kept. |
 | Undo | *Back* removes the symbol or the added fields again. New footprint, 3D model and datasheet files stay. |
+| Drafts | Kept in the program data with all versions, outside the library. *Drafts* on the *Library* page and under *Manage parts* opens or deletes them; opening costs nothing. *Save* puts the part into the library and removes the draft. |
 | New library | Run *Tools → Set up KiCad* once so that KiCad finds it |
 | Model | Claude Haiku is the default. A selected model is used for everything; with Haiku, check the pinout and footprint of ICs carefully in the preview. *Automatic* uses Haiku for missing fields of two-terminal parts created from a library part, Claude Opus for footprints drawn from scratch, and Claude Sonnet for everything else. If Haiku fails, Sonnet takes over. A model chosen before drawing applies to that part only. |
 | Changing the draft | The program checks the changed symbol and footprint, the AI also looks at the image. If the change is not possible, the previous draft stays. Files in the library are not overwritten; a changed copy of an existing footprint gets a new name. |
@@ -252,6 +262,19 @@ window is the same preview as for a new part. Opening it costs nothing; each cha
 | Undo | *Back* and *Forward* switch between the old and the new state. A footprint copy stays. |
 | Projects | Projects that already use the part keep their version until you update symbols and footprints from the library in KiCad. |
 | Derived symbols | Symbols derived from another symbol cannot be changed here. |
+
+#### Check a part with AI
+
+Select a part under *Manage parts* and click *Check part*, or right-click it and choose *Check part with AI …*. The part
+needs an MPN, LCSC number or Mouser number.
+
+| Item | Rule |
+|---|---|
+| Sources | Datasheet, LCSC, Mouser and a web search by the AI |
+| Result | Differences first, with the stored value, the value found and its source. Below them are the fields that could not be verified and the ones that match. |
+| Applying values | Nothing changes by itself. Select differences and click *Take over selected values*. Pinout, footprint, datasheet, order numbers and status are only reported. |
+| Not checked | Price and stock; use *Check prices & stock* for these |
+| Cost | Each check is a request to the AI and counts toward the limits from *Settings → AI access*. |
 
 ## Settings
 
@@ -295,7 +318,7 @@ The update keeps library, settings, own stock and reports.
 | What | Where |
 |---|---|
 | Program | `%LOCALAPPDATA%\Programs\KiCadEngineeringDesktop` (only for me) or `%ProgramFiles%\KiCadEngineeringDesktop` (all users) |
-| Settings, own stock, reports, backups | `%APPDATA%\KiCadEngineeringDesktop` |
+| Settings, own stock, reports, backups, AI drafts, source of the part status | `%APPDATA%\KiCadEngineeringDesktop` |
 | Library | default `Documents\KiCad\LIBRARY` |
 | Projects | default `Documents\KiCad\Projekte` |
 

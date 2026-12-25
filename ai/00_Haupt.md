@@ -28,7 +28,7 @@ Feldnamen sind englisch und exakt so geschrieben. Reihenfolge:
 
 1. `Reference`, `Value`, `Footprint`, `Datasheet`, `Datasheet URL`, `Description`, `MPN`, `Manufacturer`
 2. `LCSC`, `Price (EUR, <N> pcs)`, `Stock (LCSC)`, `Mouser`, `Price Mouser (EUR, <N> pcs)`, `Stock (Mouser)`
-3. `Lifecycle`, `Lifecycle Source`
+3. `Lifecycle`
 4. `Package`, danach die Merkmale der Kategorie
 5. `Operating Temperature`, `Height`, `ki_keywords`, `ki_fp_filters`
 

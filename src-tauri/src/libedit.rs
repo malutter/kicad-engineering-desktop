@@ -1,7 +1,7 @@
 // Library Desktop: Symbole löschen, wiederherstellen, umbenennen, kopieren/verschieben, neue Bibliothek,
 // Bauteilstatus einzeln abfragen (LCSC und Mouser)
-use crate::env;
 use crate::extra::{remove_prop, set_prop, top_symbols};
+use crate::{aipart, env, lifecycle};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs;
@@ -117,6 +117,11 @@ pub fn delete_symbols(lib: &Path, items: &[(String, String)]) -> Result<Vec<Remo
             write_atomic(&file, &res)?;
         }
     }
+    // Herkunft des Bauteilstatus in den Papierkorb mitgeben
+    for r in &mut out {
+        r.block = lifecycle::with_entry(&r.block, &lifecycle::get(&r.library, &r.symbol));
+        lifecycle::put(&r.library, &r.symbol, Default::default())?;
+    }
     Ok(out)
 }
 
@@ -136,7 +141,10 @@ pub fn restore_symbol(lib: &Path, library: &str, block: &str) -> Result<String, 
             return Err(format!("Das Symbol ist von „{}“ abgeleitet, das in {} fehlt. Bitte zuerst dieses wiederherstellen.", base, library));
         }
     }
-    write_atomic(&file, &append_block(&t, block)?)?;
+    let mut block = block.to_string();
+    let status = lifecycle::take(&mut block);
+    write_atomic(&file, &append_block(&t, &block)?)?;
+    lifecycle::put(library, &name, status)?;
     Ok(name)
 }
 
@@ -158,7 +166,8 @@ pub fn rename_symbol(lib: &Path, library: &str, old: &str, new: &str) -> Result<
     res.push_str(&rename_block(&t[s..=e], old, &new));
     res.push_str(&t[e + 1..]);
     let res = res.replace(&format!("(extends \"{}\")", old), &format!("(extends \"{}\")", new));
-    write_atomic(&file, &res)
+    write_atomic(&file, &res)?;
+    lifecycle::rename(library, old, &new)
 }
 
 // Symbol als neues Bauteil kopieren (Vorlage aus beliebiger Bibliothek) oder verschieben (move = true).
@@ -194,9 +203,17 @@ pub fn copy_symbol(
     for k in remove {
         while remove_prop(&mut block, k) {}
     }
-    for (k, v) in props {
+    let (props, private) = lifecycle::split(props);
+    for (k, v) in &props {
         set_prop(&mut block, k, v);
     }
+    let status = lifecycle::copied(from_library, symbol, &private, remove);
+    let done = || -> Result<(), String> {
+        if mv {
+            lifecycle::put(from_library, symbol, Default::default())?;
+        }
+        lifecycle::put(to_library, &new_name, status)
+    };
     if from_library == to_library {
         let syms = top_symbols(&src);
         if mv {
@@ -205,14 +222,16 @@ pub fn copy_symbol(
                 return Err(format!("Das Symbol „{}“ gibt es in {} schon.", new_name, to_library));
             }
             let res = format!("{}{}{}", &src[..s], block, &src[e + 1..]);
-            return write_atomic(&src_file, &res);
+            write_atomic(&src_file, &res)?;
+            return done();
         }
         if syms.iter().any(|x| x.0 == new_name) {
             return Err(format!("Das Symbol „{}“ gibt es in {} schon.", new_name, to_library));
         }
         // direkt hinter der Vorlage einfügen
         let res = format!("{}\n\t{}{}", &src[..=e], block, &src[e + 1..]);
-        return write_atomic(&src_file, &res);
+        write_atomic(&src_file, &res)?;
+        return done();
     }
     let dst = read(&dst_file)?;
     if top_symbols(&dst).iter().any(|x| x.0 == new_name) {
@@ -224,7 +243,60 @@ pub fn copy_symbol(
         let res = format!("{}{}", &src[..a], &src[z..]);
         write_atomic(&src_file, &res)?;
     }
-    Ok(())
+    done()
+}
+
+const HEAD: &str = "(kicad_symbol_lib\n\t(version 20241209)\n\t(generator \"kicad_symbol_editor\")\n\t(generator_version \"9.0\")";
+
+// Kopf einer Symboldatei: alles vor dem ersten Symbol, bei einer leeren Bibliothek alles vor der schließenden Klammer
+pub(crate) fn file_head(t: &str) -> Option<String> {
+    let t = t.trim_start_matches('\u{feff}');
+    if !t.starts_with("(kicad_symbol_lib") {
+        return None;
+    }
+    let end = top_symbols(t).first().map(|x| x.1).or_else(|| aipart::list_end(t, 0))?;
+    Some(t[..end].trim_end().to_string())
+}
+
+// Kopf für eine neue Bibliothek: Version und Generator wie in den vorhandenen
+pub(crate) fn new_head(lib: &Path) -> String {
+    let text = |n: String| fs::read_to_string(sym_file(lib, &n)).ok().map(|t| aipart::lf(&t));
+    aipart::libraries(lib).into_iter().filter_map(text).find_map(|t| file_head(&t)).unwrap_or_else(|| HEAD.to_string())
+}
+
+// Bis 0.3.6 bekam eine neue Bibliothek eine schließende Klammer zu viel, wenn die vorhandenen leer waren. Danach eingefügte
+// Symbole stehen dadurch außerhalb der Bibliothek. Liefert den berichtigten Text; None: nichts zu berichtigen
+fn repaired(t: &str) -> Option<String> {
+    let head = file_head(t)?;
+    let t = t.trim_start_matches('\u{feff}');
+    let end = aipart::list_end(t, 0)?;
+    let mut rest = t[end + 1..].trim_start_matches(|c: char| c.is_whitespace() || c == ')');
+    if rest.is_empty() && t[end + 1..].trim().is_empty() {
+        return None;
+    }
+    let mut blocks: Vec<&str> = top_symbols(t).into_iter().filter(|x| x.2 < end).map(|x| &t[x.1..=x.2]).collect();
+    while !rest.is_empty() {
+        if !rest.starts_with("(symbol \"") {
+            return None;
+        }
+        let z = aipart::list_end(rest, 0)?;
+        blocks.push(&rest[..=z]);
+        rest = rest[z + 1..].trim_start_matches(|c: char| c.is_whitespace() || c == ')');
+    }
+    let blocks: String = blocks.iter().map(|b| format!("\t{}\n", b)).collect();
+    Some(format!("{}\n{})\n", head, blocks))
+}
+
+pub fn repair(lib: &Path, backup_dir: &Path) -> Vec<String> {
+    let mut errors = Vec::new();
+    for name in aipart::libraries(lib) {
+        let file = sym_file(lib, &name);
+        let Some(new) = fs::read_to_string(&file).ok().and_then(|t| repaired(&t)) else { continue };
+        if let Err(e) = aipart::copy_backup(&file, backup_dir, 100).and_then(|_| write_atomic(&file, &new)) {
+            errors.push(format!("{}: {}", name, e));
+        }
+    }
+    errors
 }
 
 // neue, leere Symbolbibliothek (dazu ein leerer Footprint-Ordner); Kopf wie die vorhandenen Bibliotheken
@@ -239,27 +311,7 @@ pub fn create_library(lib: &Path, name: &str) -> Result<String, String> {
     if file.exists() {
         return Err(format!("Die Bibliothek {} gibt es schon.", name));
     }
-    // Version und Generator aus einer vorhandenen Bibliothek übernehmen
-    let mut head = "(kicad_symbol_lib\n\t(version 20241209)\n\t(generator \"kicad_symbol_editor\")\n\t(generator_version \"9.0\")\n".to_string();
-    if let Ok(rd) = fs::read_dir(&dir) {
-        for e in rd.flatten() {
-            let p = e.path();
-            if !p.extension().map(|x| x.eq_ignore_ascii_case("kicad_sym")).unwrap_or(false) {
-                continue;
-            }
-            if let Ok(t) = fs::read_to_string(&p) {
-                let first_sym = t.find("\n\t(symbol \"").unwrap_or(t.len());
-                if let Some(end) = t[..first_sym].rfind(')') {
-                    let h = &t[..=end];
-                    if h.starts_with("(kicad_symbol_lib") {
-                        head = format!("{}\n", h);
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    fs::write(&file, format!("{})\n", head)).map_err(|e| e.to_string())?;
+    fs::write(&file, format!("{}\n)\n", new_head(lib))).map_err(|e| e.to_string())?;
     let _ = fs::create_dir_all(lib.join("footprints").join(format!("{}.pretty", name)));
     Ok(file.to_string_lossy().to_string())
 }
@@ -491,4 +543,51 @@ try {
 "#;
     mouser_slot(None);
     env::run_ps_capture(&script.replace("#LIFECYCLE#", LIFECYCLE_PS), &[("KED_NR", nr.to_string()), ("KED_KEY", key)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SYM: &str = "(symbol \"R\"\n\t\t(property \"Value\" \"R)\"\n\t\t\t(at 0 0 0)\n\t\t)\n\t)";
+
+    fn lib(name: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("ked_libedit_{}_{}", std::process::id(), name));
+        let _ = fs::remove_dir_all(&p);
+        p
+    }
+
+    fn names(p: &Path, l: &str) -> Vec<String> {
+        crate::library::parse_symbols(&read(&sym_file(p, l)).unwrap(), l).into_iter().map(|x| x.symbol).collect()
+    }
+
+    #[test]
+    fn libraries_created_beside_empty_ones_take_symbols() {
+        let p = lib("leer");
+        for l in ["Diode", "Kondensator", "Widerstand"] {
+            create_library(&p, l).unwrap();
+            assert_eq!(read(&sym_file(&p, l)).unwrap(), format!("{}\n)\n", HEAD));
+        }
+        restore_symbol(&p, "Widerstand", SYM).unwrap();
+        assert_eq!(names(&p, "Widerstand"), ["R"]);
+        create_library(&p, "Zuletzt").unwrap();
+        assert_eq!(read(&sym_file(&p, "Zuletzt")).unwrap(), format!("{}\n)\n", HEAD));
+        let _ = fs::remove_dir_all(p);
+    }
+
+    #[test]
+    fn surplus_bracket_is_repaired() {
+        let p = lib("klammer");
+        create_library(&p, "Gut").unwrap();
+        let good = read(&sym_file(&p, "Gut")).unwrap();
+        fs::write(sym_file(&p, "Leer"), format!("{})\n", good)).unwrap();
+        fs::write(sym_file(&p, "Voll"), format!("{}\n\t{}\n)\n", good.trim_end(), SYM)).unwrap();
+        assert!(names(&p, "Voll").is_empty());
+        assert!(repair(&p, &p.join("sicherung")).is_empty());
+        assert_eq!(read(&sym_file(&p, "Leer")).unwrap(), good);
+        assert_eq!(names(&p, "Voll"), ["R"]);
+        assert_eq!(read(&sym_file(&p, "Gut")).unwrap(), good);
+        assert_eq!(fs::read_dir(p.join("sicherung")).unwrap().count(), 2);
+        let _ = fs::remove_dir_all(p);
+    }
 }

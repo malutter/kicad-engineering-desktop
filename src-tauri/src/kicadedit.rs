@@ -2,8 +2,13 @@
 //
 // KiCad kennt dafür keinen Aufruf: „kicad.exe --frame“ öffnet keinen Symbol-Editor und importiert einen Footprint nur lose,
 // ohne Bezug zur Bibliothek. Deshalb wie von Hand: Projektverwaltung suchen oder starten, den Editor über ihren
-// Menüeintrag öffnen, „Bibliothek:Name“ in die Suche des Bibliotheksbaums eintragen und mit der Eingabetaste öffnen.
-// Die Eingabetaste geht nur ab, wenn das Suchfeld nachweislich den Tastaturfokus hat.
+// Menüeintrag öffnen, „Bibliothek:Name“ in die Suche des Bibliotheksbaums eintragen und den Treffer mit der Eingabetaste
+// öffnen.
+// Beim ersten Öffnen lädt der Editor noch die Bibliotheken und ist so lange gesperrt. Deshalb wird gewartet, bis er wieder
+// Eingaben annimmt, und so oft versucht, bis der Fenstertitel das Teil zeigt.
+// Die Eingabetaste geht nur ab, wenn das Suchfeld nachweislich den Tastaturfokus hat, und gezielt an den Baum darunter: Sie
+// landet nie in einem anderen Fenster, auch wenn der Benutzer inzwischen woanders arbeitet.
+// Rückfragen von KiCad (z. B. ungespeicherte Änderungen) beantwortet immer der Benutzer.
 use crate::env;
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
@@ -49,8 +54,8 @@ extern "system" {
     fn ShowWindow(h: Hwnd, cmd: i32) -> i32;
     fn GetClassNameW(h: Hwnd, buf: *mut u16, n: i32) -> i32;
     fn GetWindowTextW(h: Hwnd, buf: *mut u16, n: i32) -> i32;
-    fn GetWindowRect(h: Hwnd, r: *mut Rect) -> i32;
     fn GetWindowThreadProcessId(h: Hwnd, pid: *mut u32) -> u32;
+    fn GetParent(h: Hwnd) -> Hwnd;
     fn GetMenu(h: Hwnd) -> *mut c_void;
     fn GetSubMenu(m: *mut c_void, pos: i32) -> *mut c_void;
     fn GetMenuItemCount(m: *mut c_void) -> i32;
@@ -63,7 +68,7 @@ extern "system" {
     fn GetForegroundWindow() -> Hwnd;
     fn SetFocus(h: Hwnd) -> Hwnd;
     fn GetGUIThreadInfo(tid: u32, g: *mut GuiThreadInfo) -> i32;
-    fn keybd_event(vk: u8, scan: u8, flags: u32, extra: usize);
+    fn BringWindowToTop(h: Hwnd) -> i32;
 }
 #[link(name = "kernel32")]
 extern "system" {
@@ -73,10 +78,16 @@ extern "system" {
     fn CloseHandle(h: *mut c_void) -> i32;
 }
 
+const WM_NULL: u32 = 0x0000;
 const WM_SETTEXT: u32 = 0x000C;
+const WM_GETTEXT: u32 = 0x000D;
+const WM_KEYDOWN: u32 = 0x0100;
+const WM_KEYUP: u32 = 0x0101;
 const WM_COMMAND: u32 = 0x0111;
 const SW_RESTORE: i32 = 9;
 const MF_BYPOSITION: u32 = 0x400;
+const SMTO_ABORTIFHUNG: u32 = 2;
+const LIMIT: Duration = Duration::from_secs(60); // für den ganzen Ablauf
 const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -206,32 +217,34 @@ fn manager(kind: Kind) -> Option<(Window, u32)> {
     w.into_iter().filter(|x| main(&x.title)).find_map(|x| command(x.h, kind).map(|id| (x, id)))
 }
 
-// Suchfeld des Bibliotheksbaums: das breiteste sichtbare Eingabefeld
-fn search_field(h: usize) -> Option<usize> {
+fn children(h: usize) -> Vec<usize> {
     let mut all: Vec<usize> = Vec::new();
     unsafe { EnumChildWindows(h as Hwnd, collect, &mut all as *mut Vec<usize> as isize) };
-    all.into_iter()
-        .filter(|c| unsafe { IsWindowVisible(*c as Hwnd) } != 0 && class(*c).eq_ignore_ascii_case("edit"))
-        .map(|c| {
-            let mut r = Rect::default();
-            unsafe { GetWindowRect(c as Hwnd, &mut r) };
-            (r.right - r.left, c)
-        })
-        .filter(|x| x.0 > 40)
-        .max()
-        .map(|x| x.1)
+    all.retain(|c| unsafe { IsWindowVisible(*c as Hwnd) } != 0);
+    all
 }
 
-fn wait<T>(secs: u64, mut f: impl FnMut() -> Option<T>) -> Option<T> {
-    let t = Instant::now();
+// Suchfeld und Liste des Bibliotheksbaums. Beide liegen im selben Bereich; Eingabefelder anderer Bereiche
+// (z. B. Eigenschaften) zählen nicht.
+fn search_field(h: usize) -> Option<(usize, usize)> {
+    let parent = |c: usize| unsafe { GetParent(c as Hwnd) as usize };
+    let all = children(h);
+    let edits: Vec<usize> = all.iter().copied().filter(|c| class(*c).eq_ignore_ascii_case("edit")).collect();
+    all.iter().filter(|c| class(**c) == "wxDataView").find_map(|list| {
+        let area = parent(parent(*list));
+        edits.iter().find(|e| area != 0 && area != h && parent(parent(**e)) == area).map(|e| (*e, *list))
+    })
+}
+
+fn wait<T>(end: Instant, mut f: impl FnMut() -> Option<T>) -> Option<T> {
     loop {
         if let Some(x) = f() {
             return Some(x);
         }
-        if t.elapsed().as_secs() >= secs {
+        if Instant::now() >= end {
             return None;
         }
-        sleep(Duration::from_millis(250));
+        sleep(Duration::from_millis(150));
     }
 }
 
@@ -239,15 +252,60 @@ fn enabled(h: usize) -> bool {
     unsafe { IsWindowEnabled(h as Hwnd) != 0 }
 }
 
-// Fenster nach vorn holen; mit field bekommt dieses den Fokus und die Eingabetaste
-fn raise(win: usize, field: Option<usize>) -> bool {
-    unsafe {
-        let w = win as Hwnd;
-        if IsIconic(w) != 0 {
-            ShowWindow(w, SW_RESTORE);
+// Das Fenster hat alles bisher Gesendete verarbeitet und nimmt wieder Nachrichten an
+fn responds(h: usize) -> bool {
+    let mut r = 0usize;
+    unsafe { SendMessageTimeoutW(h as Hwnd, WM_NULL, 0, std::ptr::null(), SMTO_ABORTIFHUNG, 1000, &mut r) != 0 }
+}
+
+fn field_text(field: usize) -> String {
+    text(|b, n| {
+        let mut r = 0usize;
+        unsafe { SendMessageTimeoutW(field as Hwnd, WM_GETTEXT, n as usize, b as *const u16, SMTO_ABORTIFHUNG, 1000, &mut r) };
+        r as i32
+    })
+}
+
+fn set_text(field: usize, s: &str) {
+    let wide: Vec<u16> = std::ffi::OsStr::new(s).encode_wide().chain([0]).collect();
+    let mut r = 0usize;
+    unsafe { SendMessageTimeoutW(field as Hwnd, WM_SETTEXT, 0, wide.as_ptr(), SMTO_ABORTIFHUNG, 5000, &mut r) };
+}
+
+// KiCad zeigt gerade einen Fortschritt an („Symbolbibliotheken werden geladen“) und wartet nicht auf den Benutzer
+fn loading(pid: u32) -> bool {
+    let mut all: Vec<usize> = Vec::new();
+    unsafe { EnumWindows(collect, &mut all as *mut Vec<usize> as isize) };
+    all.into_iter()
+        .filter(|h| {
+            let mut p = 0;
+            unsafe { GetWindowThreadProcessId(*h as Hwnd, &mut p) };
+            p == pid && unsafe { IsWindowVisible(*h as Hwnd) } != 0
+        })
+        .any(|h| children(h).into_iter().any(|c| class(c) == "msctls_progress32"))
+}
+
+// Warten, bis das Fenster Eingaben annimmt. false: Ein Dialog von KiCad sperrt es, oder die Zeit ist um.
+fn ready(w: &Window, end: Instant) -> bool {
+    let mut locked: Option<Instant> = None;
+    while Instant::now() < end {
+        if !responds(w.h) || loading(w.pid) {
+            locked = None;
+        } else if enabled(w.h) {
+            return true;
+        } else if locked.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(2) {
+            return false;
         }
+        sleep(Duration::from_millis(150));
+    }
+    false
+}
+
+// f mit gekoppelter Eingabe ausführen: Nur so darf ein fremdes Fenster nach vorn geholt und sein Fokus gesetzt werden
+fn attached<T>(win: usize, f: impl FnOnce(u32) -> T) -> T {
+    unsafe {
         let mut pid = 0;
-        let (me, theirs) = (GetCurrentThreadId(), GetWindowThreadProcessId(w, &mut pid));
+        let (me, theirs) = (GetCurrentThreadId(), GetWindowThreadProcessId(win as Hwnd, &mut pid));
         let front = GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
         let attach = |on: i32| {
             AttachThreadInput(me, theirs, on);
@@ -256,23 +314,47 @@ fn raise(win: usize, field: Option<usize>) -> bool {
             }
         };
         attach(1);
-        SetForegroundWindow(w);
-        sleep(Duration::from_millis(300));
-        let mut sent = false;
-        if let Some(f) = field {
-            SetFocus(f as Hwnd);
-            sleep(Duration::from_millis(200));
-            let mut g: GuiThreadInfo = std::mem::zeroed();
-            g.size = std::mem::size_of::<GuiThreadInfo>() as u32;
-            if GetGUIThreadInfo(theirs, &mut g) != 0 && GetForegroundWindow() == w && g.focus == f as Hwnd {
-                keybd_event(0x0D, 0x1C, 0, 0);
-                keybd_event(0x0D, 0x1C, 2, 0);
-                sent = true;
-            }
-        }
+        let r = f(theirs);
         attach(0);
-        sent
+        r
     }
+}
+
+// Fenster nach vorn holen, auch aus der Taskleiste
+fn raise(win: usize) {
+    let w = win as Hwnd;
+    unsafe {
+        if IsIconic(w) != 0 {
+            ShowWindow(w, SW_RESTORE);
+        }
+        for _ in 0..3 {
+            if GetForegroundWindow() == w {
+                return;
+            }
+            attached(win, |_| {
+                BringWindowToTop(w);
+                SetForegroundWindow(w);
+            });
+            sleep(Duration::from_millis(150));
+        }
+    }
+}
+
+// Eingabetaste an die Liste, nur wenn das Suchfeld wirklich den Fokus hat. Ans Suchfeld selbst geschickt bliebe sie ohne
+// Wirkung: KiCad wertet sie dort nur als echten Tastendruck aus, und der träfe das gerade vordere Fenster.
+fn press_enter(win: usize, field: usize, list: usize) -> bool {
+    attached(win, |thread| unsafe {
+        SetFocus(field as Hwnd);
+        sleep(Duration::from_millis(100));
+        let mut g: GuiThreadInfo = std::mem::zeroed();
+        g.size = std::mem::size_of::<GuiThreadInfo>() as u32;
+        if !enabled(win) || GetGUIThreadInfo(thread, &mut g) == 0 || g.focus != field as Hwnd {
+            return false;
+        }
+        PostMessageW(list as Hwnd, WM_KEYDOWN, 0x0D, 0x001C_0001);
+        PostMessageW(list as Hwnd, WM_KEYUP, 0x0D, 0xC01C_0001u32 as isize);
+        true
+    })
 }
 
 static BUSY: Mutex<()> = Mutex::new(());
@@ -292,6 +374,7 @@ pub fn open(kind: &str, library: &str, name: &str) -> Result<String, String> {
         // zuerst nach dem Titel, in anderen Sprachen das neu erschienene Fenster mit Suchfeld
         w.iter().find(|x| is_editor(&x.title, kind)).or_else(|| w.iter().find(|x| !known.is_empty() && !known.contains(&x.h) && x.title.contains('—') && search_field(x.h).is_some())).cloned()
     };
+    let end = Instant::now() + LIMIT;
     let ed = match editor(&[]) {
         Some(e) => e,
         None => {
@@ -299,35 +382,62 @@ pub fn open(kind: &str, library: &str, name: &str) -> Result<String, String> {
                 Some(x) => x,
                 None => {
                     start()?;
-                    wait(60, || manager(kind)).ok_or("KiCad ist gestartet, aber der Editor lässt sich nicht öffnen. Bitte den Editor in KiCad von Hand öffnen.")?
+                    wait(end, || manager(kind)).ok_or("KiCad ist gestartet, aber der Editor lässt sich nicht öffnen. Bitte den Editor in KiCad von Hand öffnen.")?
                 }
             };
-            if !enabled(m.h) {
-                raise(m.h, None);
+            if !ready(&m, end) {
+                raise(m.h);
                 return Err(blocked());
             }
             let known: Vec<usize> = windows().iter().map(|w| w.h).collect();
             unsafe { PostMessageW(m.h as Hwnd, WM_COMMAND, id as usize, 0) };
-            wait(60, || editor(&known).filter(|e| e.pid == m.pid)).ok_or("Der Editor von KiCad hat sich nicht geöffnet.")?
+            wait(end, || editor(&known).filter(|e| e.pid == m.pid)).ok_or("Der Editor von KiCad hat sich nicht geöffnet.")?
         }
     };
-    if shows(&title(ed.h), &item) {
-        raise(ed.h, None);
-        return Ok("open".into());
+    raise(ed.h);
+    let mut tries = 0;
+    let mut no_field = 0;
+    // Ein Teil, das KiCad (noch) nicht kennt, bleibt auch nach mehreren Versuchen ohne Treffer
+    while Instant::now() < end && tries < 4 {
+        if shows(&title(ed.h), &item) {
+            raise(ed.h);
+            return Ok("open".into());
+        }
+        if !ready(&ed, end) {
+            raise(ed.h);
+            return if enabled(ed.h) { Ok("search".into()) } else { Err(blocked()) };
+        }
+        let Some((field, list)) = search_field(ed.h) else {
+            // Bibliotheksbaum ausgeblendet
+            no_field += 1;
+            if no_field > 20 {
+                break;
+            }
+            sleep(Duration::from_millis(250));
+            continue;
+        };
+        // Suchtext setzen; nach mehreren Fehlversuchen neu, falls die Suche noch ohne die geladenen Bibliotheken lief
+        if field_text(field) != item || tries % 3 == 2 {
+            set_text(field, "");
+            set_text(field, &item);
+            // die Suche startet verzögert; danach muss KiCad damit fertig sein
+            sleep(Duration::from_millis(600));
+            if !responds(ed.h) || !enabled(ed.h) {
+                continue;
+            }
+            sleep(Duration::from_millis(100));
+        }
+        tries += 1;
+        if press_enter(ed.h, field, list) {
+            // zeigt der Titel das Teil nicht, sperrt ein Dialog das Fenster oder die Bibliotheken fehlen noch
+            wait(end.min(Instant::now() + Duration::from_secs(3)), || (shows(&title(ed.h), &item) || !enabled(ed.h)).then_some(()));
+        } else {
+            raise(ed.h);
+            sleep(Duration::from_millis(300));
+        }
     }
-    let Some(field) = wait(30, || search_field(ed.h).filter(|_| enabled(ed.h))) else {
-        raise(ed.h, None);
-        return if enabled(ed.h) { Ok("search".into()) } else { Err(blocked()) };
-    };
-    let wide: Vec<u16> = std::ffi::OsStr::new(&item).encode_wide().chain([0]).collect();
-    let mut r = 0usize;
-    unsafe { SendMessageTimeoutW(field as Hwnd, WM_SETTEXT, 0, wide.as_ptr(), 2, 5000, &mut r) };
-    // die Suche startet verzögert und braucht bei großen Bibliotheken etwas
-    sleep(Duration::from_millis(1500));
-    if raise(ed.h, Some(field)) && wait(8, || shows(&title(ed.h), &item).then_some(())).is_some() {
-        return Ok("open".into());
-    }
-    Ok("search".into())
+    raise(ed.h);
+    Ok(if shows(&title(ed.h), &item) { "open" } else { "search" }.into())
 }
 
 // Projektverwaltung ohne das zuletzt geöffnete Projekt starten

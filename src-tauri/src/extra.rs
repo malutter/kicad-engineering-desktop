@@ -2,6 +2,7 @@
 // Git-Änderungen, Update-Prüfung, LCSC-Abfrage, neues Symbol aus Vorlage, Aufgabenplanung, alte Versionen
 use crate::env;
 use crate::library;
+use crate::lifecycle;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -1022,15 +1023,21 @@ pub fn create_symbol(lib: &Path, library: &str, template: &str, name: &str, prop
     let mut block = t[*s..=*e].to_string();
     block = block.replacen(&format!("(symbol \"{}\"", template), &format!("(symbol \"{}\"", name), 1);
     block = block.replace(&format!("(symbol \"{}_", template), &format!("(symbol \"{}_", name));
-    for (k, v) in props {
+    let (public, private) = lifecycle::split(props);
+    for (k, v) in &public {
         set_prop(&mut block, k, v);
+    }
+    let mut status = lifecycle::copied(library, template, &private, &[]);
+    for (k, v) in lifecycle::take(&mut block) {
+        status.entry(k).or_insert(v);
     }
     let mut out = String::with_capacity(t.len() + block.len() + 2);
     out.push_str(&t[..=*e]);
     out.push_str("\n\t");
     out.push_str(&block);
     out.push_str(&t[*e + 1..]);
-    fs::write(&file, out).map_err(|e| e.to_string())
+    fs::write(&file, out).map_err(|e| e.to_string())?;
+    lifecycle::put(library, name, status)
 }
 
 // Felder vorhandener Symbole setzen (z. B. Bauteilstatus); items = (Bibliothek, Symbol), je Datei einmal schreiben
@@ -1039,6 +1046,8 @@ pub fn set_symbol_props(lib: &Path, items: &[(String, String)], props: &[(String
     for (l, sname) in items {
         by_lib.entry(l.clone()).or_default().push(sname.clone());
     }
+    // Herkunft des Bauteilstatus steht nicht im Symbol (siehe lifecycle.rs)
+    let (props, private) = lifecycle::split(props);
     let mut n = 0usize;
     for (library, names) in by_lib {
         let file = lib.join("symbols").join(format!("{}.kicad_sym", library));
@@ -1054,7 +1063,7 @@ pub fn set_symbol_props(lib: &Path, items: &[(String, String)], props: &[(String
             for k in remove {
                 while remove_prop(&mut block, k) {}
             }
-            for (k, v) in props {
+            for (k, v) in &props {
                 set_prop(&mut block, k, v);
             }
             out.push_str(&t[last..*s]);
@@ -1069,6 +1078,7 @@ pub fn set_symbol_props(lib: &Path, items: &[(String, String)], props: &[(String
             fs::rename(&tmp, &file).map_err(|e| e.to_string())?;
         }
     }
+    lifecycle::set(items, &private, remove)?;
     Ok(n)
 }
 

@@ -555,7 +555,7 @@ I18N.build({
   'Symbol in KiCad bearbeiten': 'Edit symbol in KiCad', 'Footprint in KiCad bearbeiten': 'Edit footprint in KiCad', 'Symbol in KiCad bearbeiten (Symbol-Editor)': 'Edit symbol in KiCad (Symbol Editor)',
   'Symbol-Editor': 'Symbol Editor', 'Footprint-Editor': 'Footprint Editor', '{0} von KiCad wird geöffnet …': 'Opening the KiCad {0} …', '{0} nicht geöffnet': '{0} not opened',
   '{0} im {1} geöffnet, nach dem Speichern in KiCad hier mit F5 neu einlesen': '{0} opened in the {1}; after saving in KiCad, press F5 here to reload',
-  'Der {0} ist offen. „{1}“ steht dort im Suchfeld des Bibliotheksbaums, bitte mit der Eingabetaste oder einem Doppelklick öffnen.\n\nNach dem Speichern in KiCad hier mit F5 neu einlesen.': 'The {0} is open. “{1}” is entered in the search field of its library tree; open it with Enter or a double-click.\n\nAfter saving in KiCad, press F5 here to reload.',
+  'KiCad kennt „{0}“ noch nicht, bitte KiCad neu starten': 'KiCad does not know “{0}” yet, please restart KiCad',
   'KiCad wird gerade geöffnet. Bitte einen Moment warten.': 'KiCad is being opened. Please wait a moment.', 'Zu diesem Bauteil gibt es keinen gültigen Namen.': 'This part has no valid name.',
   'KiCad wartet auf eine Eingabe. Bitte das offene Fenster in KiCad schließen und erneut versuchen.': 'KiCad is waiting for input. Please close the open window in KiCad and try again.',
   'KiCad ist gestartet, aber der Editor lässt sich nicht öffnen. Bitte den Editor in KiCad von Hand öffnen.': 'KiCad has started, but the editor cannot be opened. Please open the editor in KiCad by hand.',
@@ -589,4 +589,44 @@ I18N.build({
   'Farben, Größe, Animation': 'Colors, size, animation', 'Claude-API für Bauteile mit KI': 'Claude API for parts with AI',
   'Mit dem Schlüssel legt die KI Bauteile an und ändert sie. Bezahlt wird über das Nutzungsguthaben des Kontos bei Claude.': 'With this key, the AI creates and changes parts. Payment uses the credit balance of the Claude account.',
   'Sobald ein Bauteil {0} gekostet hat, bricht der Auftrag ab. Braucht das Programm die KI, gehen deine Eingabe, Seiten des Datenblatts, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek an Claude, beim Ändern das Bauteil selbst.': 'The job stops once a part has cost {0}. If the program needs the AI, your input, datasheet pages, the data from LCSC and Mouser and similar parts of the library are sent to Claude; when changing a part, the part itself.',
+});
+
+// Ergänzungen 0.3.7: Alternativen, Entwürfe, Bauteil prüfen, Bibliotheken im Kontextmenü
+I18N.build({
+  // Alternativen als weitere Quelle
+  'Bauteil (optional):': 'Part (optional):', 'leer lassen: Die KI schlägt Alternativen vor': 'leave empty: the AI suggests alternatives', 'Alternativen suchen': 'Find alternatives',
+  'Das vorhandene Bauteil anklicken: Ist das Feld „Bauteil“ leer, sucht die KI sofort gleichwertige Alternativen und du wählst eine aus. Mit LCSC-Nummer, MPN oder Beschreibung sucht sie genau dieses Teil.': 'Click the existing part: if the “Part” field is empty, the AI immediately looks for equivalent alternatives and you choose one. With an LCSC number, MPN or description it looks for exactly that part.',
+  'Welche Alternative soll als {0}. Quelle eingetragen werden?': 'Which alternative should be entered as source {0}?', 'Soll diese Alternative als {0}. Quelle eingetragen werden?': 'Enter this alternative as source {0}?',
+  'Alternativen zu {0} · 2. Quelle': 'Alternatives to {0} · 2nd source', 'Alternativen zu {0} · 3. Quelle': 'Alternatives to {0} · 3rd source',
+  'Keine gleichwertige Alternative gefunden': 'No equivalent alternative found', 'Im Feld „Bauteil“ lässt sich auch selbst eine MPN, LCSC-Nummer oder Beschreibung eingeben.': 'You can also enter an MPN, LCSC number or description yourself in the “Part” field.',
+  'Sucht Alternativen zu {0}': 'Looking for alternatives to {0}', 'Passend zur Kategorie': 'Matching the category',
+  // Entwürfe
+  'Als Entwurf speichern': 'Save as draft', 'Entwürfe ({0}) …': 'Drafts ({0}) …', 'Entwürfe ({0})': 'Drafts ({0})', 'Gespeicherte Entwürfe': 'Saved drafts',
+  'Der Entwurf konnte nicht gespeichert werden:\n{0}': 'The draft could not be saved:\n{0}', 'Entwurf {0} gespeichert': 'Draft {0} saved',
+  'Gespeichert am {0}': 'Saved on {0}', 'Kosten bisher: etwa {0}': 'Cost so far: about {0}', 'Entwurf löschen': 'Delete draft', 'Keine Entwürfe gespeichert.': 'No drafts saved.',
+  'Entwürfe liegen nur in den Daten dieses Programms. In der Bibliothek und in KiCad erscheint ein Bauteil erst nach „Speichern“ in der Vorschau.': 'Drafts are kept only in the data of this program. A part appears in the library and in KiCad only after “Save” in the preview.',
+  'Der Entwurf lässt sich nicht öffnen:\n{0}': 'The draft cannot be opened:\n{0}', 'Den Entwurf „{0}“ endgültig löschen?': 'Permanently delete the draft “{0}”?', 'Der Entwurf konnte nicht gelöscht werden:\n{0}': 'The draft could not be deleted:\n{0}',
+  'Änderungen verwerfen?': 'Discard changes?', 'Entwurf verwerfen?': 'Discard draft?',
+  'Der gespeicherte Entwurf bleibt erhalten, die Änderungen seitdem gehen verloren.': 'The saved draft is kept; the changes made since then are lost.',
+  'Die Kosten der KI sind schon entstanden. Als Entwurf gespeichert, lässt sich das Bauteil später weiterbearbeiten und anlegen. In KiCad erscheint ein Entwurf nicht.': 'The AI costs have already been incurred. Saved as a draft, the part can be edited and created later. A draft does not appear in KiCad.',
+  'Der Entwurf ist nicht mehr vorhanden.': 'The draft no longer exists.', 'Ungültiger Entwurf.': 'Invalid draft.', '{0}: Der Entwurf ist unvollständig.': '{0}: The draft is incomplete.',
+  // Bauteil prüfen
+  'Bauteil prüfen': 'Check part', 'Bauteil mit KI prüfen': 'Check part with AI', 'Bauteil mit KI prüfen …': 'Check part with AI …', 'Erneut prüfen': 'Check again', 'Prüfung abgebrochen': 'Check cancelled',
+  'Alle Merkmale mit Datenblatt, LCSC, Mouser und Web vergleichen': 'Compare all fields with datasheet, LCSC, Mouser and web',
+  'Daten von LCSC und Mouser': 'Data from LCSC and Mouser', 'Merkmale mit allen Quellen vergleichen': 'Compare fields with all sources',
+  'Das Bauteil lässt sich nicht prüfen': 'This part cannot be checked', 'Für den Vergleich braucht es eine MPN, LCSC- oder Mouser-Nummer.': 'The comparison needs an MPN, LCSC number or Mouser number.', 'Das Bauteil lässt sich nicht öffnen': 'This part cannot be opened',
+  '1 Abweichung': '1 difference', '{0} Abweichungen': '{0} differences', '{0} nicht prüfbar': '{0} not verifiable', '{0} stimmen überein': '{0} match', 'Abweichungen': 'Differences', 'Nicht prüfbar': 'Not verifiable', 'Übereinstimmungen ({0})': 'Matches ({0})',
+  'Merkmal': 'Field', 'Gespeichert': 'Stored', 'Gefunden': 'Found', 'Pinbelegung': 'Pinout', 'Gefundenen Wert übernehmen': 'Take over the found value', 'Ausgewählte Werte übernehmen': 'Take over selected values', 'Bauteil zeigen': 'Show part',
+  'Preis und Lagerbestand prüft „Preise & Lager prüfen“. Die KI kann sich irren, bitte Abweichungen vor dem Übernehmen mit dem Datenblatt vergleichen.': 'Price and stock are checked by “Check prices & stock”. The AI can make mistakes; please compare differences with the datasheet before taking them over.',
+  'Die Werte konnten nicht gespeichert werden:\n{0}': 'The values could not be saved:\n{0}',
+  'Fragt {0} bei LCSC ab': 'Querying {0} at LCSC', 'Fragt {0} bei Mouser ab': 'Querying {0} at Mouser',
+  // Bibliotheken
+  'Bauteil mit KI in dieser Bibliothek anlegen …': 'Create part with AI in this library …', 'Bauteil mit KI anlegen …': 'Create part with AI …', 'Bauteile zeigen': 'Show parts', 'Bauteilstatus abfragen (LCSC / Mouser)': 'Query part status (LCSC / Mouser)',
+  'Footprints öffnen': 'Open footprints', '3D-Modelle öffnen': 'Open 3D models', 'Datenblätter öffnen': 'Open datasheets', 'Bibliothek löschen …': 'Delete library …', 'Bibliothek löschen?': 'Delete library?', 'Bibliothek löschen': 'Delete library',
+  'Footprints, 3D-Modelle und Datenblätter dieser Bibliothek ebenfalls löschen': 'Also delete the footprints, 3D models and datasheets of this library',
+  'Die Bibliothek enthält ein Bauteil. Es wird mit gelöscht.': 'The library contains one part. It will be deleted as well.', 'Die Bibliothek enthält {0} Bauteile. Sie werden mit gelöscht.': 'The library contains {0} parts. They will be deleted as well.', 'Die Bibliothek enthält keine Bauteile.': 'The library contains no parts.',
+  'Achtung: In Projekten verwendete Bauteile: {0}. Die Schaltpläne behalten ihre Kopie der Symbole.': 'Caution: parts used in projects: {0}. The schematics keep their copy of the symbols.',
+  'Achtung: Bauteile anderer Bibliotheken, die Dateien daraus verwenden: {0}': 'Caution: parts of other libraries that use files from it: {0}',
+  'Die Dateien kommen in den Papierkorb von Windows und lassen sich von dort wiederherstellen. Danach bitte „KiCad einrichten“ im Reiter Werkzeuge ausführen, damit KiCad die Bibliothek nicht mehr sucht.': 'The files go to the Windows Recycle Bin and can be restored from there. Afterwards, please run “Set up KiCad” on the Tools tab so that KiCad no longer looks for the library.',
+  'Nicht alles konnte gelöscht werden:\n{0}': 'Not everything could be deleted:\n{0}', 'Bibliothek {0} gelöscht': 'Library {0} deleted', '{0}: Die Symbolbibliothek ist beschädigt.': '{0}: The symbol library is damaged.',
 });

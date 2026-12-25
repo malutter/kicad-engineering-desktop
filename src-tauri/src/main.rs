@@ -5,6 +5,8 @@
 
 mod ai;
 mod aichange;
+mod aicheck;
+mod aidraft;
 mod aidraw;
 mod aifind;
 mod aiident;
@@ -19,6 +21,7 @@ mod kicad;
 mod kicadedit;
 mod libedit;
 mod library;
+mod lifecycle;
 mod runner;
 mod sidebuttons;
 
@@ -354,8 +357,19 @@ async fn overview(lib: String, projects_root: Option<String>) -> Overview {
 }
 
 #[tauri::command]
-async fn scan_library(lib: String) -> library::ScanResult {
-    library::scan(Path::new(&lib))
+async fn scan_library(app: AppHandle, lib: String) -> library::ScanResult {
+    let lib = Path::new(&lib);
+    let mut errors = Vec::new();
+    // nicht, während ein Werkzeug die Symboldateien schreibt
+    if !runner::is_running(&app) {
+        let dir = env::app_data_dir().join("backup").join("status");
+        errors = libedit::repair(lib, &dir);
+        errors.extend(lifecycle::migrate(lib, &dir));
+    }
+    let mut r = library::scan(lib);
+    lifecycle::overlay(&mut r.parts);
+    r.errors.extend(errors);
+    r
 }
 
 #[tauri::command]
@@ -614,6 +628,38 @@ async fn ai_identify(app: AppHandle, req: aiident::Query) -> Result<aiident::Fou
         })
     };
     blocking(run).await.map_err(ai_failed)?
+}
+
+// vorhandenes Bauteil mit den Daten im Netz vergleichen
+#[tauri::command]
+async fn ai_check(app: AppHandle, req: aicheck::Query) -> Result<aicheck::Report, ai::AiError> {
+    let run = move || {
+        ai::check(req, None, &|event, data| {
+            let _ = app.emit(event, data);
+        })
+    };
+    blocking(run).await.map_err(ai_failed)?
+}
+
+// Entwürfe aufheben, auflisten, wieder öffnen und löschen (nur in den Daten des Programms)
+#[tauri::command]
+async fn ai_store_draft(id: u64, now: String) -> Result<(), String> {
+    ai::store_draft(id, &now)
+}
+
+#[tauri::command]
+async fn ai_drafts() -> Vec<aidraft::Info> {
+    aidraft::list()
+}
+
+#[tauri::command]
+async fn ai_open_draft(id: String, lib: String) -> Result<ai::Outcome, ai::AiError> {
+    blocking(move || aidraft::open(&id, &lib)).await.map_err(ai_failed)?
+}
+
+#[tauri::command]
+async fn ai_delete_draft(id: String) -> Result<(), String> {
+    aidraft::delete(&id)
 }
 
 // Entwurf in der Vorschau nach einem Wunsch ändern
@@ -1266,6 +1312,11 @@ fn main() {
             ai_start,
             ai_identify,
             ai_change,
+            ai_check,
+            ai_store_draft,
+            ai_drafts,
+            ai_open_draft,
+            ai_delete_draft,
             ai_select,
             ai_open,
             swap_part,

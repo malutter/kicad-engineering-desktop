@@ -7,6 +7,8 @@
 const LIB_PAGES = ['libhome', 'libparts', 'libstock', 'libstatus', 'libcheck'];
 const LH_MIN = 420, LH_ALL = 99999;      // Höhe der Bibliotheksliste auf der Startseite: Standard (wie .lh-libs in style.css), alles
 const LC_ORDER = ['Mass Production', 'NRND', 'EOL', 'Gesperrt'];
+// Herkunft des Status: steht nicht im Symbol, sondern in den Daten des Programms (src-tauri/src/lifecycle.rs)
+const LC_PRIVATE = ['Lifecycle Source', 'Lifecycle Auto', 'Lifecycle Auto Source', 'Lifecycle 2 Source', 'Lifecycle 3 Source'];
 // Pflichtfelder eines KiCad-Symbols: werden nie entfernt, nur geleert
 const KI_REQUIRED = ['Reference', 'Value', 'Footprint', 'Datasheet', 'Description'];
 // Felder mit eigenem Eingabefeld im Editor
@@ -127,6 +129,7 @@ const LibDesk = {
     this.buildStock();
     this.buildStatus();
     this.buildCheck();
+    AiPart.loadDrafts();
   },
 
   // Tabellen des Library Desktop: Spalten wie in der Bauteiltabelle des Engineering Desktop
@@ -165,8 +168,8 @@ const LibDesk = {
         { key: 'models', head: '3D-Modelle', w: 80, num: true, get: x => x.models, td: x => `<td class="num">${nf0.format(x.models)}</td>` },
         { key: 'ds', head: 'Datenblätter', w: 90, num: true, get: x => x.ds, td: x => `<td class="num">${nf0.format(x.ds)}</td>` },
         { key: 'nrnd', head: 'NRND / EOL / Gesperrt', w: 165, num: true, get: x => x.bad, td: x => `<td class="num${x.bad ? ' warn-text' : ''}"${x.bad ? ` title="${esc(`NRND ${x.st.NRND} · EOL ${x.st.EOL} · Gesperrt ${x.st.Gesperrt}`)}"` : ''}>${x.bad || ''}</td>` },
-        { key: 'act', head: '', menu: 'Aktionen', w: 100,
-          td: () => `<td class="lh-act"><button class="icon-btn" data-a="show" title="Bauteile dieser Bibliothek zeigen">${icon('chip')}</button><button class="icon-btn" data-a="new" title="Neues Bauteil in dieser Bibliothek …">${icon('plus')}</button><button class="icon-btn" data-a="file" title="Symbolbibliothek im Explorer zeigen">${icon('folder')}</button></td>` },
+        { key: 'acts', head: '', menu: 'Aktionen', w: 132,
+          td: () => `<td class="lh-act"><button class="icon-btn" data-a="show" title="Bauteile dieser Bibliothek zeigen">${icon('chip')}</button><button class="icon-btn" data-a="new" title="Neues Bauteil in dieser Bibliothek …">${icon('plus')}</button><button class="icon-btn" data-a="ai" title="Bauteil mit KI in dieser Bibliothek anlegen …">${icon('ai')}</button><button class="icon-btn" data-a="file" title="Symbolbibliothek im Explorer zeigen">${icon('folder')}</button></td>` },
       ] }),
       lc: g({ id: 'lc', setting: 'TauriGridLibCheck', onChange: () => this.renderCheck(), group: x => x.key.split(':')[0], unit: n => `${n} Befunde`, empty: 'Keine Befunde – alles in Ordnung.', cols: [
         { key: 'sev', head: 'Schwere', menu: 'Schwere (Symbol)', w: 34, num: true, headHtml: () => '', get: x => ({ err: 0, warn: 1, info: 2 })[x.sev],
@@ -251,6 +254,7 @@ const LibDesk = {
       </div>
       <div class="card quick">
         <button class="btn primary" id="lhAi"><span data-icon="ai"></span>Bauteil mit KI anlegen …</button>
+        <button class="btn" data-ai-drafts hidden><span data-icon="edit"></span><span></span></button>
         <button class="btn" id="lhNew"><span data-icon="plus"></span>Neues Bauteil …</button>
         <button class="btn" id="lhNewLib"><span data-icon="library"></span>Neue Bibliothek …</button>
         <button class="btn" id="lhStatus"><span data-icon="dot"></span>Bauteilstatus abfragen</button>
@@ -282,6 +286,7 @@ const LibDesk = {
     }, { prop: 'maxHeight', min: LH_MIN, max: () => box.scrollHeight, scroller: $('#page-libhome') });
     $('#lhNew').onclick = () => this.newPart();
     $('#lhAi').onclick = () => AiPart.open();
+    $('[data-ai-drafts]', el).onclick = () => AiPart.openDrafts();
     $('#lhNewLib').onclick = () => this.newLibrary();
     $('#lhStatus').onclick = () => App.go('libstatus');
     $('#lhStock').onclick = () => App.go('libstock');
@@ -330,10 +335,12 @@ const LibDesk = {
     $$('#lhLibs tr.item').forEach(tr => {
       const l = shown[+tr.dataset.r].name;
       tr.ondblclick = () => this.showLib(l);
+      tr.oncontextmenu = e => { e.preventDefault(); this.libMenu(e.clientX, e.clientY, shown[+tr.dataset.r]); };
       $$('button', tr).forEach(b => b.onclick = e => {
         e.stopPropagation();
         if (b.dataset.a === 'show') this.showLib(l);
         else if (b.dataset.a === 'new') this.newPart(l);
+        else if (b.dataset.a === 'ai') AiPart.open(null, l);
         else showInExplorer(P.join(App.lib, 'symbols', l + '.kicad_sym'));
       });
     });
@@ -385,6 +392,69 @@ const LibDesk = {
     return `<div class="lh-lg${jump ? ' jump' : ''}"${idx != null ? ` data-i="${idx}"` : ''}${jump ? ' title="Doppelklick: im Reiter Lager zeigen"' : ''}><span class="muted small">${esc(fmtDate(new Date(e.t).getTime()))}</span><span class="lh-lg-n">${esc(name)}</span><span class="lh-lg-d ${e.d > 0 ? 'ok-text' : e.d < 0 ? 'warn-text' : 'muted'}">${esc(d)}</span><span class="muted small">→ ${e.n < 0 ? '–' : nf0.format(e.n)}</span>${e.note ? `<span class="muted small lh-lg-note">${esc(e.note)}</span>` : ''}</div>`;
   },
 
+  // Kontextmenü einer Bibliothek; row: Zeile der Übersicht
+  libMenu(x, y, row) {
+    const l = row.name;
+    const list = Parts.all.filter(p => p.library === l && !p._np);
+    const busy = !!Tools.running;
+    contextMenu(x, y, [
+      { header: l },
+      { label: 'Bauteile zeigen', icon: 'chip', bold: true, action: () => this.showLib(l) },
+      { label: 'Bauteil mit KI anlegen …', icon: 'ai', action: () => AiPart.open(null, l) },
+      { label: 'Neues Bauteil …', icon: 'plus', action: () => this.newPart(l) },
+      '-',
+      { label: 'Bauteilstatus abfragen (LCSC / Mouser)', icon: 'refresh', disabled: !list.length || Tools.querying(), action: () => this.jumpToStatus(list) },
+      { label: 'Bibliothek prüfen', icon: 'check', disabled: !row.parts, action: () => this.checkLib(l) },
+      '-',
+      { label: 'Symbolbibliothek im Explorer zeigen', icon: 'folder', action: () => showInExplorer(P.join(App.lib, 'symbols', l + '.kicad_sym')) },
+      { label: 'Footprints öffnen', icon: 'folder', disabled: !row.fp, action: () => openPath(P.join(App.lib, 'footprints', l + '.pretty')) },
+      { label: '3D-Modelle öffnen', icon: 'folder', disabled: !row.models, action: () => openPath(P.join(App.lib, '3dmodels', l + '.3dshapes')) },
+      { label: 'Datenblätter öffnen', icon: 'folder', disabled: !row.ds, action: () => openPath(P.join(App.lib, 'datasheets', l)) },
+      '-',
+      { label: 'Neue Bibliothek …', icon: 'library', action: () => this.newLibrary() },
+      { label: 'Bibliothek löschen …', icon: 'trash', danger: true, disabled: busy, action: () => this.deleteLibrary(l) },
+    ]);
+  },
+  // Befunde nur dieser Bibliothek aufklappen
+  async checkLib(l) {
+    await App.go('libcheck');
+    if (App.page !== 'libcheck') return;
+    this.symLibs().forEach(x => this.grids.lc.collapsed[x === l ? 'delete' : 'add'](x));
+    await this.runCheck();
+  },
+  // Bibliothek mit allen Symbolen löschen, auf Wunsch samt Footprints, 3D-Modellen und Datenblättern; alles in den Papierkorb von Windows
+  async deleteLibrary(l) {
+    if (!await this.confirmLeave()) return;
+    const list = Parts.all.filter(p => p.library === l);
+    const m = await Usage.load().catch(() => ({}));
+    const used = list.filter(p => (m[partKey(p)] || []).length);
+    const others = Parts.all.filter(p => p.library !== l && (prop(p, 'Footprint').startsWith(l + ':') || ['Datasheet', ...ALT_N.map(n => 'Datasheet ' + n)].some(k => prop(p, k).startsWith('${KICAD_LIBRARY}/datasheets/' + l + '/'))));
+    const files = [];
+    for (const [k, f] of [['sym', P.join(App.lib, 'symbols', l + '.kicad_sym')], ['fp', P.join(App.lib, 'footprints', l + '.pretty')], ['3d', P.join(App.lib, '3dmodels', l + '.3dshapes')], ['ds', P.join(App.lib, 'datasheets', l)]]) {
+      if ((await invoke('path_info', { path: f }).catch(() => ({}))).exists) files.push([k, f]);
+    }
+    const more = files.some(x => x[0] !== 'sym');
+    const box = h(`<label class="check"><input type="checkbox"${others.length ? '' : ' checked'}><span>Footprints, 3D-Modelle und Datenblätter dieser Bibliothek ebenfalls löschen</span></label>`);
+    const r = await dialog({
+      kind: 'warning', title: 'Bibliothek löschen?', extra: more ? box : null, defaultValue: false,
+      html: `<div class="d-p mono" data-no-i18n>${esc(l)}</div>` + paras(
+        list.length === 1 ? 'Die Bibliothek enthält ein Bauteil. Es wird mit gelöscht.' : list.length ? `Die Bibliothek enthält ${list.length} Bauteile. Sie werden mit gelöscht.` : 'Die Bibliothek enthält keine Bauteile.',
+        used.length ? `Achtung: In Projekten verwendete Bauteile: ${used.length}. Die Schaltpläne behalten ihre Kopie der Symbole.` : '',
+        others.length ? `Achtung: Bauteile anderer Bibliotheken, die Dateien daraus verwenden: ${others.length}` : '',
+        'Die Dateien kommen in den Papierkorb von Windows und lassen sich von dort wiederherstellen. Danach bitte „KiCad einrichten“ im Reiter Werkzeuge ausführen, damit KiCad die Bibliothek nicht mehr sucht.'),
+      buttons: [{ label: 'Bibliothek löschen', value: true, danger: true }, { label: 'Abbrechen', value: false, primary: true }],
+    });
+    if (!r) return;
+    const all = $('input', box).checked;
+    const errs = await invoke('delete_paths', { paths: files.filter(x => all || x[0] === 'sym').map(x => x[1]) }).catch(e => [String(e)]);
+    if (errs.length) msg.warn('Nicht alles konnte gelöscht werden:\n' + errs.join('\n'));
+    this.extraLibs = (this.extraLibs || []).filter(x => x !== l);
+    if (this.libFilter === l) this.libFilter = '';
+    Parts.svgCache = {}; this.libFiles = null;
+    const gone = !(await invoke('path_info', { path: P.join(App.lib, 'symbols', l + '.kicad_sym') }).catch(() => ({}))).exists;
+    await this.afterChange(gone ? `Bibliothek ${l} gelöscht` : '');
+  },
+
   showLib(l) { this.libFilter = l; this.search = ''; App.go('libparts'); const s = $('#lpSearch'); if (s) s.value = ''; },
 
   // ================================================================== Seite: Bauteile verwalten
@@ -396,6 +466,8 @@ const LibDesk = {
         <div class="icon-bar">
           <button class="btn primary" id="lpAi"><span data-icon="ai"></span>Mit KI anlegen</button>
           <button class="btn" id="lpNew"><span data-icon="plus"></span>Neues Bauteil</button>
+          <button class="btn" id="lpNewLib"><span data-icon="library"></span>Neue Bibliothek</button>
+          <button class="btn" data-ai-drafts hidden><span data-icon="edit"></span><span></span></button>
           <span class="sep"></span>
           <button class="btn icon-btn" id="lpDup" title="Duplizieren (als neues Bauteil kopieren)"><span data-icon="duplicate"></span></button>
           <button class="btn icon-btn" id="lpRen" title="Umbenennen (F2)"><span data-icon="pencil"></span></button>
@@ -425,6 +497,8 @@ const LibDesk = {
     this.grids.lp.bind();
     $('#lpNew').onclick = () => this.newPart(this.libFilter || (this.cur && this.cur.library));
     $('#lpAi').onclick = () => AiPart.open(this.cur);
+    $('#lpNewLib').onclick = () => this.newLibrary();
+    $('[data-ai-drafts]', el).onclick = () => AiPart.openDrafts();
     $('#lpDup').onclick = () => this.cur && this.duplicate(this.cur);
     $('#lpRen').onclick = () => this.cur && this.rename(this.cur);
     $('#lpMove').onclick = () => this.moveSel();
@@ -653,7 +727,7 @@ const LibDesk = {
     const fp0 = prop(p, 'Footprint').trim();
     el.innerHTML = `<div class="ed-scroll" id="edScroll"><div class="ed-head">
         <div class="ed-title"><div class="pd-t">${esc(p.symbol)}</div><div class="muted small">${esc(p.library)}${Usage.map ? '' : ''}</div><div class="muted small" id="edUse"></div>
-          <div class="row ed-head-btns"><button class="btn small" data-act="ren">${icon('pencil')}Umbenennen</button><button class="btn small" data-act="dup">${icon('duplicate')}Duplizieren</button><button class="btn small" data-act="move">${icon('library')}Verschieben</button><button class="btn small" data-act="ai" title="Symbol und Footprint mit KI ändern">${icon('ai')}Mit KI ändern</button><button class="btn small danger" data-act="del">${icon('trash')}Löschen</button></div></div>
+          <div class="row ed-head-btns"><button class="btn small" data-act="ren">${icon('pencil')}Umbenennen</button><button class="btn small" data-act="dup">${icon('duplicate')}Duplizieren</button><button class="btn small" data-act="move">${icon('library')}Verschieben</button><button class="btn small" data-act="ai" title="Symbol und Footprint mit KI ändern">${icon('ai')}Mit KI ändern</button><button class="btn small" data-act="check" title="Alle Merkmale mit Datenblatt, LCSC, Mouser und Web vergleichen">${icon('check')}Bauteil prüfen</button><button class="btn small danger" data-act="del">${icon('trash')}Löschen</button></div></div>
       </div>
       <div class="ed-pv" id="edPv"${this.pvH ? ` style="height:${this.pvH}px"` : ''}>
         <div class="ed-pv-c"><div class="ed-pv-l">Symbol</div><div class="pd-img" id="edPrev"><span class="muted small">Symbol wird gezeichnet …</span></div></div>
@@ -760,6 +834,7 @@ const LibDesk = {
     if (a === 'ren') return this.rename(p);
     if (a === 'dup') return this.duplicate(p);
     if (a === 'ai') return AiPart.openChange(p);
+    if (a === 'check') return AiPart.openCheck(p);
     if (a === 'move') return this.moveSel([p]);
     if (a === 'del') return this.deleteSel([p]);
     if (a === 'ds') {
@@ -1028,12 +1103,12 @@ const LibDesk = {
     props.push(['Value', value || name]);
     if (mpn) props.push(['MPN', mpn]);
     // Daten der Vorlage, die nicht zum neuen Bauteil gehören
-    const remove = ['Price (EUR, ', 'Stock (LCSC)', 'Price Mouser (EUR, ', 'Stock (Mouser)', 'Lifecycle', 'Lifecycle Source', 'Datasheet URL'];
+    const remove = ['Price (EUR, ', 'Stock (LCSC)', 'Price Mouser (EUR, ', 'Stock (Mouser)', 'Lifecycle', ...LC_PRIVATE, 'Datasheet URL'];
     if (!code) remove.push('LCSC');
     if (!mpn) remove.push('MPN');
     if (!props.some(x => x[0] === 'Manufacturer')) remove.push('Manufacturer');
     remove.push('Mouser');
-    ALT_N.forEach(n => { ALT_FIELDS.forEach(k => remove.push(k + ' ' + n)); remove.push(`Price ${n} (EUR, `, `Stock ${n} (LCSC)`, `Price Mouser ${n} (EUR, `, `Stock ${n} (Mouser)`); });
+    ALT_N.forEach(n => { ALT_FIELDS.forEach(k => remove.push(k + ' ' + n)); remove.push('Lifecycle ' + n, `Price ${n} (EUR, `, `Stock ${n} (LCSC)`, `Price Mouser ${n} (EUR, `, `Stock ${n} (Mouser)`); });
     try {
       await invoke('copy_symbol', { lib: App.lib, fromLibrary: tpl.library, symbol: tpl.symbol, toLibrary: v.lib, newName: name, props, remove, mv: false });
     } catch (e) { msg.warn('Das Bauteil konnte nicht angelegt werden:\n' + e); return; }
@@ -1054,8 +1129,8 @@ const LibDesk = {
       validate: v => !v.name.trim() ? 'Bitte einen Namen eingeben.' : Parts.all.some(x => x.library === v.lib && x.symbol === v.name.trim()) ? 'Diesen Namen gibt es in der Bibliothek schon.' : null,
     });
     if (!v) return;
-    const remove = v.keep ? [] : ['LCSC', 'MPN', 'Mouser', 'Price (EUR, ', 'Stock (LCSC)', 'Price Mouser (EUR, ', 'Stock (Mouser)', 'Lifecycle', 'Lifecycle Source',
-      ...ALT_N.flatMap(m => [...ALT_FIELDS.map(k => k + ' ' + m), `Price ${m} (EUR, `, `Stock ${m} (LCSC)`, `Price Mouser ${m} (EUR, `, `Stock ${m} (Mouser)`])];
+    const remove = v.keep ? [] : ['LCSC', 'MPN', 'Mouser', 'Price (EUR, ', 'Stock (LCSC)', 'Price Mouser (EUR, ', 'Stock (Mouser)', 'Lifecycle', ...LC_PRIVATE,
+      ...ALT_N.flatMap(m => ['Lifecycle ' + m, ...ALT_FIELDS.map(k => k + ' ' + m), `Price ${m} (EUR, `, `Stock ${m} (LCSC)`, `Price Mouser ${m} (EUR, `, `Stock ${m} (Mouser)`])];
     try { await invoke('copy_symbol', { lib: App.lib, fromLibrary: p.library, symbol: p.symbol, toLibrary: v.lib, newName: v.name.trim(), props: [], remove, mv: false }); }
     catch (e) { msg.warn('Das Bauteil konnte nicht dupliziert werden:\n' + e); return; }
     await this.afterChange(`${p.symbol} dupliziert als ${v.name.trim()}`, v.lib + ':' + v.name.trim());
@@ -1198,6 +1273,7 @@ const LibDesk = {
       { label: 'Symbol in KiCad bearbeiten', icon: 'kicad', disabled: off, action: () => this.openEditor('symbol', p) },
       { label: 'Footprint in KiCad bearbeiten', icon: 'kicad', disabled: off || !/^[^:]+:.+/.test(prop(p, 'Footprint').trim()), action: () => this.openEditor('footprint', p) },
       { label: 'Symbol und Footprint mit KI ändern …', icon: 'ai', action: () => AiPart.openChange(p) },
+      { label: 'Bauteil mit KI prüfen …', icon: 'check', disabled: p._np, action: () => AiPart.openCheck(p) },
     ];
   },
   // kind: symbol | footprint
@@ -1216,8 +1292,13 @@ const LibDesk = {
     this.kicadBusy = false;
     if (!this.status.running) $('#statusDot').classList.remove('busy');
     if (bad) { status(`${editor} nicht geöffnet`); msg.warn(bad); return; }
+    if (r !== 'open') {
+      // KiCad liest neu angelegte Teile erst nach einem Neustart ein; ein Hinweis am Rand statt eines Fensters
+      const t = `KiCad kennt „${name}“ noch nicht, bitte KiCad neu starten`;
+      status(t); toast(t, true);
+      return;
+    }
     status(`${name} im ${editor} geöffnet, nach dem Speichern in KiCad hier mit F5 neu einlesen`);
-    if (r === 'search') msg.info(`Der ${editor} ist offen. „${library}:${name}“ steht dort im Suchfeld des Bibliotheksbaums, bitte mit der Eingabetaste oder einem Doppelklick öffnen.\n\nNach dem Speichern in KiCad hier mit F5 neu einlesen.`);
   },
 
   // ================================================================== Seite: eigenes Lager

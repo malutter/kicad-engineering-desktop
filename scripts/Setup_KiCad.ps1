@@ -166,7 +166,9 @@ function Update-LibTable([string]$TableFile, [string]$Root, [string]$Kind, $Entr
         if ($t -match '^\(version\s+\d+\)$') { $version = $t; continue }
         $m = [regex]::Match($t, '^\(lib\s+\(name\s+"?([^")]+)"?\)')
         if ($m.Success) {
-            if ($names -notcontains $m.Groups[1].Value) { $keep += "  " + $t }
+            # geloeschte Bibliotheken dieser Library nicht weiter eintragen
+            $own = $t -match '\(uri\s+"?\$\{KICAD_LIBRARY\}/(symbols|footprints)/'
+            if ($names -notcontains $m.Groups[1].Value -and -not $own) { $keep += "  " + $t }
         }
     }
     $out = @("($Root", "  $version") + $keep

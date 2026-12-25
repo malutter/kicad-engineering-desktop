@@ -65,6 +65,8 @@ function Find-LibraryRoot([string]$Start) {
 if (-not $LibraryRoot) { $LibraryRoot = Find-LibraryRoot $PSScriptRoot }
 $LibraryRoot = (Resolve-Path $LibraryRoot).Path
 
+. (Join-Path $PSScriptRoot "KED_Status.ps1")   # Herkunft des Bauteilstatus (part_status.txt)
+
 $logDir = Join-Path $env:APPDATA "KiCadEngineeringDesktop\log"
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 # Im Programm schreibt die App das Protokoll selbst (mit allen Ausgaben)
@@ -81,6 +83,7 @@ try {
     $parts = New-Object System.Collections.Generic.List[object]
     $ohneLcsc = New-Object System.Collections.Generic.List[string]
     $symFiles = @(Get-ChildItem -Path (Join-Path $LibraryRoot "symbols") -Filter "*.kicad_sym" | Sort-Object Name)
+    $lcStore = Read-KedStatusStore
     foreach ($f in $symFiles) {
         $txt = [IO.File]::ReadAllText($f.FullName, [Text.Encoding]::UTF8)
         $heads = [regex]::Matches($txt, '(?m)^\t\(symbol "([^"]+)"')
@@ -93,6 +96,10 @@ try {
             foreach ($m in [regex]::Matches($blk, '\(property "([^"]+)" "([^"]*)"')) {
                 if (-not $p.ContainsKey($m.Groups[1].Value)) { $p[$m.Groups[1].Value] = $m.Groups[2].Value }
             }
+            # Herkunft des Bauteilstatus; steht ein Feld aus einer frueheren Version noch im Symbol, gilt es
+            $lcEntry = $lcStore[$f.BaseName + ":" + $heads[$k].Groups[1].Value]
+            if ($lcEntry) { foreach ($n in $lcEntry.Keys) { if (-not $p[$n]) { $p[$n] = $lcEntry[$n] } } }
+            if (-not $p["Lifecycle Source"] -and $p["Lifecycle"] -eq "Gesperrt") { $p["Lifecycle Source"] = "Benutzer" }
             # Fiducials und Testpunkte sind keine Bauteile zum Bestuecken: keine Preis-, Lager- oder Statusabfrage
             if (([string]$p["Reference"]) -match '^(FID|TP)[\d?]*$' -or (($heads[$k].Groups[1].Value + " " + [string]$p["Value"] + " " + [string]$p["Footprint"]) -match 'fiducial|test[ _-]?point|testpunkt|passermarke|^prog_|[ :_]prog_|avr[ _-]?isp|arm[ _-]?swd|\bswd\b|\bisp\b|programmierport|programming[ _-]?port')) { continue }
             if ($p["LCSC"] -notmatch '^C\d+$') {
@@ -175,7 +182,7 @@ try {
 
     # ---- Bauteilstatus (Lifecycle) aus den Haendlerdaten ------------------------------
     # Werte im Symbolfeld "Lifecycle": Mass Production | NRND | EOL | Gesperrt (Gesperrt nur von Hand)
-    # "Lifecycle Source" = Benutzer/Mouser/LCSC (Datum); von Hand gesetzte Werte werden nie ueberschrieben
+    # "Lifecycle Source" = Benutzer/Mouser/LCSC (Datum), steht in part_status.txt; von Hand gesetzte Werte werden nie ueberschrieben
     $LcRank = @{ "" = -1; "Mass Production" = 0; "NRND" = 1; "EOL" = 2; "Gesperrt" = 3 }
     function ConvertTo-Lifecycle([string]$s) {
         # Mouser antwortet je nach Konto auf Deutsch ("End-of-Life-Produkt", "abgekuendigt" mit Umlaut) oder Englisch
@@ -798,6 +805,11 @@ if(num)return (x-y)*d;return x.localeCompare(y,'de',{numeric:true})*d;});rs.forE
             # (z. B. Fenster geschlossen), bleibt die Bibliothek unverändert
             $pending = New-Object System.Collections.Generic.List[object]
             $lcChanges = New-Object System.Collections.Generic.List[object]
+            $lcNew = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+            function Set-LcEntry([string]$Key, [string]$Name, [string]$Value) {
+                if (-not $lcNew.ContainsKey($Key)) { $lcNew[$Key] = @{} }
+                $lcNew[$Key][$Name] = $Value
+            }
             foreach ($f in $symFiles) {
                 $bytes = [IO.File]::ReadAllBytes($f.FullName)
                 $bom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
@@ -812,7 +824,17 @@ if(num)return (x-y)*d;return x.localeCompare(y,'de',{numeric:true})*d;});rs.forE
                     $end = if ($k + 1 -lt $heads.Count) { $heads[$k + 1].Index } else { $txt.Length }
                     $blk = $txt.Substring($start, $end - $start)
                     $q = $byKey[$f.BaseName + "|" + $heads[$k].Groups[1].Value]
+                    $lcKey = $f.BaseName + ":" + $heads[$k].Groups[1].Value
                     $orig = $blk
+                    # Felder aus frueheren Versionen gehoeren in part_status.txt, nicht ins Symbol
+                    if ($blk.Contains('(property "Lifecycle ')) {
+                        foreach ($n in $script:KedStatusFields) {
+                            $m = [regex]::Match($blk, '(?s)\t\t\(property "' + $n + '" "([^"]*)"\r?\n.*?\r?\n\t\t\)\r?\n')
+                            if (-not $m.Success) { continue }
+                            if ($m.Groups[1].Value) { Set-LcEntry $lcKey $n $m.Groups[1].Value }
+                            $blk = $blk.Remove($m.Index, $m.Length)
+                        }
+                    }
                     if ($q -and $null -ne $q.PreisLive -and $null -ne $q.Lager -and -not ($q.Status -like "Fehler*")) {
                         $val = $q.PreisLive.ToString("0.0000", $Inv) + " " + [char]0x20AC
                         $blk = $rxPrice.Replace($blk, { param($m) '(property "' + $priceName + '" "' + $val + '"' }, 1)
@@ -886,24 +908,24 @@ if(num)return (x-y)*d;return x.localeCompare(y,'de',{numeric:true})*d;});rs.forE
                     if ($q -and $q.LcNeu -and $q.LcQuelle -notlike "Benutzer*") {
                         if ($q.LcBib -ne $q.LcNeu -or -not $q.LcQuelle) {
                             $blk = Set-SymField $blk "Lifecycle" $q.LcNeu $lcAnchor
-                            $blk = Set-SymField $blk "Lifecycle Source" ("{0} ({1})" -f $q.LcVon, $today) (@("Lifecycle") + $lcAnchor)
+                            Set-LcEntry $lcKey "Lifecycle Source" ("{0} ({1})" -f $q.LcVon, $today)
                             if ($q.LcBib -ne $q.LcNeu) { $lcChanges.Add($q) }
                         }
                     }
                     # zuletzt automatisch ermittelter Status (auch bei von Hand gesetztem Status), fuer "Zurueck auf automatisch"
-                    if ($q -and $q.LcNeu -and ($q.LcAuto -ne $q.LcNeu -or -not $blk.Contains('(property "Lifecycle Auto Source"'))) {
-                        $blk = Set-SymField $blk "Lifecycle Auto" $q.LcNeu (@("Lifecycle Source", "Lifecycle") + $lcAnchor)
-                        $blk = Set-SymField $blk "Lifecycle Auto Source" ("{0} ({1})" -f $q.LcVon, $today) (@("Lifecycle Auto", "Lifecycle Source", "Lifecycle") + $lcAnchor)
+                    if ($q -and $q.LcNeu -and ($q.LcAuto -ne $q.LcNeu -or -not $q.LcAutoQuelle)) {
+                        Set-LcEntry $lcKey "Lifecycle Auto" $q.LcNeu
+                        Set-LcEntry $lcKey "Lifecycle Auto Source" ("{0} ({1})" -f $q.LcVon, $today)
                     }
-                    # Status der weiteren Quellen ("Lifecycle 2", "Lifecycle 2 Source", ...)
+                    # Status der weiteren Quellen ("Lifecycle 2", ...)
                     if ($q) {
                         foreach ($a in @($q.Alt)) {
                             if (-not $a.LcNeu) { continue }
                             $an = $a.N
-                            if ($a.LcBib -eq $a.LcNeu -and $blk.Contains('(property "Lifecycle ' + $an + ' Source"')) { continue }
+                            if ($a.LcBib -eq $a.LcNeu -and $a.LcBibQuelle) { continue }
                             $aAnchor = @("Stock $an (Mouser)", "Stock $an (LCSC)", "Mouser $an", "LCSC $an", "MPN $an", "Manufacturer $an")
                             $blk = Set-SymField $blk "Lifecycle $an" $a.LcNeu $aAnchor
-                            $blk = Set-SymField $blk "Lifecycle $an Source" ("{0} ({1})" -f $a.LcVon, $today) (@("Lifecycle $an") + $aAnchor)
+                            Set-LcEntry $lcKey "Lifecycle $an Source" ("{0} ({1})" -f $a.LcVon, $today)
                         }
                     }
                     if ($blk -ne $orig) { $changed++ }
@@ -913,6 +935,7 @@ if(num)return (x-y)*d;return x.localeCompare(y,'de',{numeric:true})*d;});rs.forE
                     $pending.Add([pscustomobject]@{ File = $f; Text = $sb.ToString(); Bom = $bom; Changed = $changed })
                 }
             }
+            Update-KedStatusStore $lcNew
             # schreiben: zuerst alle als temporäre Dateien, dann in einem Zug austauschen
             foreach ($p in $pending) {
                 [IO.File]::WriteAllText($p.File.FullName + ".ked-neu", $p.Text, (New-Object Text.UTF8Encoding $p.Bom))
