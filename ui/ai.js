@@ -50,7 +50,7 @@ const AiPart = {
   view: '',        // form | run | ask | error | preview | saving | done
   form: null,      // letzte Eingaben
 
-  usd(v) { return '$' + Number(v || 0).toFixed(2); },
+  usd(v) { const n = Number(v || 0); return '$' + (n > 0 && n < 0.01 ? Math.max(n, 0.0001).toFixed(4) : n.toFixed(2)); },   // Haiku kostet oft unter einem Cent
   error(e) { return e && e.code ? e : { code: 'api', detail: String((e && e.message) || e || '') }; },
   parseNo(t) { const m = String(t || '').trim().match(/^(?:https?:\/\/\S*?[_/])?(C\d{2,10})(?:\.html\S*)?$/i); return m ? m[1].toUpperCase() : ''; },
   modelName(s) { return s.model === 'auto' ? 'Automatisch' : (s.models.find(x => x.id === s.model) || {}).name || s.model; },
@@ -272,7 +272,7 @@ const AiPart = {
     if (!this.win || !a || a.id !== this.job || this.cancelling) return;
     clearInterval(this.timer);
     const cost = a.usd ? `Geschätzte Kosten für dieses Bauteil: etwa ${this.usd(a.usd)}` : '';
-    const spent = a.spent >= 0.005 ? `Kosten bisher: etwa ${this.usd(a.spent)}` : '';
+    const spent = a.spent > 0 ? `Kosten bisher: etwa ${this.usd(a.spent)}` : '';
     const answer = v => { invoke('ai_answer', { id: a.id, text: v }); this.showRun(); };
     const stop = { label: 'Abbrechen', fn: () => { this.cancelling = true; invoke('ai_cancel'); this.showRun(); } };
     const page = (title, texts, buttons, extra) => {
@@ -507,7 +507,7 @@ const AiPart = {
       box.append(
         srow('Status:', [h(`<span class="pill ${cls}">${esc(text)}</span>`), ...(when && s.has_key ? [say(`Stand: ${when}`)] : [])], test),
         srow('API-Schlüssel:', say(s.has_key ? 'hinterlegt, verschlüsselt auf diesem PC' : 'nicht hinterlegt'), btn('key', 'API-Schlüssel …', () => this.editKey(s.has_key, draw))),
-        wide(srow('Modell:', [sel, say(m ? `$${m.input} / $${m.output} je Million Token Eingabe / Ausgabe` : 'Sonnet, für selbst gezeichnete Footprints Opus')])),
+        wide(srow('Modell:', [sel, say(m ? `$${m.input} / $${m.output} je Million Token Eingabe / Ausgabe${m.long ? `, über ${nf0.format(m.long[0])} Token je Anfrage das ${m.long[1]}-Fache` : ''}` : 'Haiku für fehlende Felder, Opus für selbst gezeichnete Footprints, sonst Sonnet')])),
         wide(srow('Kostengrenze:', [cap, say('US-Dollar pro Bauteil')])),
         wide(srow('Nachfragen ab:', [warn, say('US-Dollar geschätzt pro Bauteil, vor dem Start der KI')])),
         srow('MD-Dateien:', md, pick),
@@ -521,7 +521,7 @@ const AiPart = {
       }
       box.appendChild(h(`<div class="hint-text">${paras('Die Beträge sind aus den Token dieses Programms geschätzt. Das Guthaben selbst zeigt nur die Abrechnung bei Claude, ein API-Schlüssel kann es nicht abfragen.',
         `Sobald ein Bauteil ${this.usd(s.max_cost)} gekostet hat, bricht der Auftrag ab. Braucht das Programm die KI, gehen die passenden MD-Dateien, Seiten des Datenblatts, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek an Claude.`,
-        s.model === 'auto' ? 'Anfragen an Claude Opus 5.6 bewahrt Anthropic 30 Tage auf.' : /opus-5-6|fable/.test(s.model) ? 'Für dieses Modell bewahrt Anthropic Anfragen 30 Tage auf.' : '')}</div>`));
+        s.model === 'auto' ? 'Anfragen an Claude Opus 5.6 bewahrt Anthropic 30 Tage auf.' : /opus-5-6|fable/.test(s.model) ? 'Für dieses Modell bewahrt Anthropic Anfragen 30 Tage auf.' : /haiku/.test(s.model) ? 'Claude Haiku übernimmt damit auch ICs und das Zeichnen. Bitte dort Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.' : '')}</div>`));
     };
     await draw();
   },

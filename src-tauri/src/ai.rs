@@ -46,19 +46,29 @@ pub struct Model {
     pub output: f64,
     pub cache_read: f64,
     pub cache_write: f64,
+    pub long: Option<(f64, f64)>, // ab mehr als so vielen Token Eingabe je Anfrage gilt der Faktor auf alle Preise
 }
 
-pub const MODELS: [Model; 3] = [
-    Model { id: "claude-opus-5-6", name: "Claude Opus 5.6", input: 4.0, output: 20.0, cache_read: 0.2, cache_write: 5.0 },
-    Model { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", input: 2.0, output: 10.0, cache_read: 0.1, cache_write: 2.5 },
-    Model { id: "claude-fable-5-2", name: "Claude Fable 5.2", input: 8.0, output: 40.0, cache_read: 0.2, cache_write: 10.0 },
+pub const MODELS: [Model; 4] = [
+    Model { id: "claude-opus-5-6", name: "Claude Opus 5.6", input: 4.0, output: 20.0, cache_read: 0.2, cache_write: 5.0, long: None },
+    Model { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", input: 2.0, output: 10.0, cache_read: 0.1, cache_write: 2.5, long: None },
+    Model { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125, long: Some((100_000.0, 5.0)) },
+    Model { id: "claude-fable-5-2", name: "Claude Fable 5.2", input: 8.0, output: 40.0, cache_read: 0.2, cache_write: 10.0, long: None },
 ];
 const SEARCH_PRICE: f64 = 0.01; // US-Dollar je Websuche
 
-// automatische Wahl: Sonnet, für selbst gezeichnete Footprints Opus
+impl Model {
+    // Preisfaktor für eine Anfrage; die Länge zählt samt Cache
+    fn factor(&self, input: f64) -> f64 {
+        self.long.filter(|l| input > l.0).map(|l| l.1).unwrap_or(1.0)
+    }
+}
+
+// automatische Wahl: Sonnet, für selbst gezeichnete Footprints Opus, für offene Felder nach Vorlage Haiku
 const AUTO: &str = "auto";
 const STRONG: &Model = &MODELS[0];
 const NORMAL: &Model = &MODELS[1];
+const LIGHT: &Model = &MODELS[2];
 
 // fest eingestelltes Modell; None: automatisch
 fn fixed_model() -> Option<&'static Model> {
@@ -206,7 +216,7 @@ fn cost_of(m: &Model, u: &anthropic::types::messages::Usage) -> Sum {
         input: (inp + read + write) as u64,
         output: out as u64,
         searches,
-        usd: (inp * m.input + out * m.output + read * m.cache_read + write * m.cache_write) / 1e6 + searches as f64 * SEARCH_PRICE,
+        usd: (inp * m.input + out * m.output + read * m.cache_read + write * m.cache_write) * m.factor(inp + read + write) / 1e6 + searches as f64 * SEARCH_PRICE,
         parts: 0,
     }
 }
@@ -274,12 +284,12 @@ fn runtime() -> Result<tokio::runtime::Runtime, AiError> {
     tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| err("api", e.to_string()))
 }
 
-// Verbindungstest: kleinste echte Anfrage an das gewählte Modell (automatisch: an beide), prüft also auch das Guthaben
+// Verbindungstest: kleinste echte Anfrage an das gewählte Modell (automatisch: an alle drei), prüft also auch das Guthaben
 pub fn test(now: &str, base_url: Option<&str>) -> Result<(), AiError> {
     let r = (|| {
         let c = client(&load_key()?, base_url)?;
         let rt = runtime()?;
-        for m in fixed_model().map(|m| vec![m]).unwrap_or_else(|| vec![NORMAL, STRONG]) {
+        for m in fixed_model().map(|m| vec![m]).unwrap_or_else(|| vec![LIGHT, NORMAL, STRONG]) {
             let p = MessageCreateParams::new(m.id, [MessageParam::user("Antworte nur mit OK.")], 256).output_config(OutputConfig::new().effort(EffortLevel::Low));
             let reply = rt.block_on(async { c.messages().create(p).await }).map_err(call_error)?;
             let s = cost_of(m, &reply.usage);
@@ -400,6 +410,7 @@ struct Job<'a> {
 
 enum Next {
     Full(String), // Vorlage passt nicht: Ablauf mit Datenblatt
+    Normal(String), // Haiku kommt nicht zum Ziel: dieselbe Aufgabe mit Sonnet
     Draw(String), // neu zeichnen: hohe Denkstufe, bei automatischer Wahl mit dem stärkeren Modell
 }
 
@@ -931,12 +942,21 @@ impl Job<'_> {
             self.texts = aifind::page_texts(p);
         }
         check_cancel(self.id)?;
+        // Nur bei fester Pinbelegung: Pins ab drei Anschlüssen liest das stärkere Modell
+        if fixed_model().is_none() && self.simple.as_ref().map(|t| t.pins.is_empty()).unwrap_or(false) {
+            plan.model = LIGHT;
+        }
         if self.simple.is_none() {
             self.full_plan(&mut plan, &mut found, lcsc)?;
         }
         loop {
             if self.next.is_none() {
-                self.chat(key, &plan, lcsc, mouser, &found)?;
+                match self.chat(key, &plan, lcsc, mouser, &found) {
+                    Err(e) if self.light(plan.model) && matches!(e.code.as_str(), "refusal" | "no_result" | "too_large" | "model" | "denied") => {
+                        self.next = Some(Next::Normal(String::new()));
+                    }
+                    r => r?,
+                }
             }
             match self.next.take() {
                 None => return Ok(()),
@@ -950,6 +970,13 @@ impl Job<'_> {
                     self.full_plan(&mut plan, &mut found, lcsc)?;
                     plan.note = format!("Das Programm wollte das Bauteil aus einer Vorlage übernehmen. Das ging nicht: {}", why);
                 }
+                Some(Next::Normal(why)) => {
+                    self.log("Claude Haiku kommt nicht zum Ziel, Claude Sonnet übernimmt");
+                    plan.model = NORMAL;
+                    if !why.is_empty() {
+                        plan.note = format!("Ein erster Versuch hat die Prüfung im Programm nicht bestanden: {}", why);
+                    }
+                }
                 Some(Next::Draw(findings)) => {
                     plan.model = STRONG;
                     plan.note = format!("Vorarbeit aus dem ersten Durchgang (Werte am Datenblatt prüfen): {}", findings);
@@ -961,6 +988,11 @@ impl Job<'_> {
                 plan.note.push_str(&format!("\nDer Nutzer hat schon entschieden: Das Bauteil kommt in die Bibliothek {}.", l));
             }
         }
+    }
+
+    // Haiku aus der automatischen Wahl: Sonnet springt ein. Fest eingestellt bleibt es dabei.
+    fn light(&self, m: &Model) -> bool {
+        self.simple.is_some() && m.id == LIGHT.id && fixed_model().is_none()
     }
 
     // Gibt es die übliche Bibliothek nicht, fragt das Programm selbst, bevor Kosten entstehen
@@ -1079,7 +1111,7 @@ impl Job<'_> {
         if footprint {
             out += 9000.0;
         }
-        let usd = self.spent.usd + (input * (m.cache_write + (turns - 1.0) * m.cache_read) + turns * 1500.0 * m.cache_write + out * m.output) / 1e6;
+        let usd = self.spent.usd + (input * (m.cache_write + (turns - 1.0) * m.cache_read) + turns * 1500.0 * m.cache_write + out * m.output) * m.factor(input) / 1e6;
         if symbol && !self.symbol_ok || footprint && !self.footprint_ok {
             return self.allow_drawing(symbol, footprint, usd);
         }
@@ -1134,6 +1166,9 @@ impl Job<'_> {
                 x.push_str(&format!("\n\nPinbelegung der Vorlage (Nummer | Name):\n{}", row(&t.pins)));
             }
             x.push_str(&format!("\n\nDatenblatt: {}\n\n{}", if sheets.is_empty() { if o.sheet.is_some() { format!("{} Seiten, mit search_datasheet durchsuchbar", self.sheet_pages) } else { "keines".into() } } else { sheets.join("\n") }, data));
+            if !plan.note.is_empty() {
+                x.push_str(&format!("\n\n{}", plan.note));
+            }
             return Ok(x);
         }
         let task = if o.slot == 1 {
@@ -1195,7 +1230,8 @@ impl Job<'_> {
             Some(t) => (simple_text(plan.class, t, self.english), simple_tools(t)),
             None => (system_text(plan.class, self.order.slot, self.english), tools(self.order.slot)),
         };
-        let easy = self.simple.is_some();
+        // Haiku lässt auf niedriger Stufe eher eine Suche im Datenblatt aus
+        let easy = self.simple.is_some() && m.id != LIGHT.id;
         let effort = |drawing: bool| OutputConfig::new().effort(if easy { EffortLevel::Low } else if drawing { EffortLevel::High } else { EffortLevel::Medium });
         let cache = || CacheControl::from(CacheControlEphemeral::new());
         let mut params = MessageCreateParams::new(m.id, [MessageParam::user(blocks)], MAX_TOKENS)
@@ -1254,12 +1290,12 @@ impl Job<'_> {
                     let mut results: Vec<ToolResultBlockParam> = Vec::new();
                     for c in &calls {
                         check_cancel(self.id)?;
-                        results.push(self.call(c, lcsc, plan.class)?);
+                        results.push(self.call(c, lcsc, plan.class, self.light(m))?);
                     }
                     if self.done.is_some() || self.rejected.is_some() {
                         return Ok(());
                     }
-                    if matches!(self.next, Some(Next::Full(_))) || matches!(self.next, Some(Next::Draw(_))) && fixed_model().is_none() && m.id != STRONG.id {
+                    if matches!(self.next, Some(Next::Full(_) | Next::Normal(_))) || matches!(self.next, Some(Next::Draw(_))) && fixed_model().is_none() && m.id != STRONG.id {
                         return Ok(());
                     }
                     self.next = None;
@@ -1336,7 +1372,7 @@ impl Job<'_> {
         }
     }
 
-    fn call(&mut self, c: &ToolUseBlock, lcsc: &Value, class: Option<Class>) -> Result<ToolResultBlockParam, AiError> {
+    fn call(&mut self, c: &ToolUseBlock, lcsc: &Value, class: Option<Class>, light: bool) -> Result<ToolResultBlockParam, AiError> {
         let v = &c.input;
         let g = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
         let lib = self.order.lib.clone();
@@ -1388,7 +1424,12 @@ impl Job<'_> {
                         self.done = Some(d);
                         Ok("Angenommen.".into())
                     }
-                    Err(e) => Err(e),
+                    Err(e) => {
+                        if light {
+                            self.next = Some(Next::Normal(e.clone()));
+                        }
+                        Err(e)
+                    }
                 }
             }
             "start_drawing" if self.order.slot == 1 => {
@@ -1459,7 +1500,7 @@ impl Job<'_> {
         Ok(match r {
             Ok(t) => c.result(t),
             Err(e) => {
-                if c.name.starts_with("submit") {
+                if c.name.starts_with("submit") && self.next.is_none() {
                     self.log("Prüfung nicht bestanden, die KI bessert nach");
                 }
                 c.error_result(e)

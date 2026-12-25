@@ -478,7 +478,7 @@ I18N.build({
 
 // Ergänzungen 0.3.1: weniger Kosten bei „Bauteil mit KI anlegen“
 I18N.build({
-  'Automatisch (empfohlen)': 'Automatic (recommended)', 'Sonnet, für selbst gezeichnete Footprints Opus': 'Sonnet; Opus for footprints drawn from scratch',
+  'Automatisch (empfohlen)': 'Automatic (recommended)',
   'Kostengrenze:': 'Cost limit:', 'US-Dollar pro Bauteil': 'US dollars per part', 'Kostengrenze pro Bauteil: {0}': 'Cost limit per part: {0}',
   'Bitte einen Betrag zwischen 0.10 und 100 US-Dollar eintragen.': 'Please enter an amount between 0.10 and 100 US dollars.',
   'Anfragen an Claude Opus 5.6 bewahrt Anthropic 30 Tage auf.': 'Anthropic keeps requests to Claude Opus 5.6 for 30 days.',
@@ -525,4 +525,12 @@ I18N.build({
   'Mitgelieferte MD-Dateien zum Anpassen in einen Ordner schreiben, vorhandene bleiben unverändert': 'Write the included MD files to a folder for editing; existing files are left unchanged',
   'MD-Dateien für die Neuanlage': 'MD files for creating parts',
   'Sobald ein Bauteil {0} gekostet hat, bricht der Auftrag ab. Braucht das Programm die KI, gehen die passenden MD-Dateien, Seiten des Datenblatts, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek an Claude.': 'The job stops once a part has cost {0}. If the program needs the AI, the relevant MD files, datasheet pages, the data from LCSC and Mouser and similar parts of the library are sent to Claude.',
+});
+
+// Ergänzungen 0.3.4: Claude Haiku für fehlende Felder
+I18N.build({
+  'Haiku für fehlende Felder, Opus für selbst gezeichnete Footprints, sonst Sonnet': 'Haiku for missing fields, Opus for footprints drawn from scratch, otherwise Sonnet',
+  '{0} je Million Token Eingabe / Ausgabe, über {1} Token je Anfrage das {2}-Fache': '{0} per million tokens input / output, {2} times that above {1} tokens per request',
+  'Claude Haiku kommt nicht zum Ziel, Claude Sonnet übernimmt': 'Claude Haiku did not succeed, Claude Sonnet takes over',
+  'Claude Haiku übernimmt damit auch ICs und das Zeichnen. Bitte dort Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.': 'Claude Haiku then also handles ICs and drawing. For these, please compare pinout and footprint in the preview with the datasheet especially carefully.',
 });

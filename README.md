@@ -12,21 +12,18 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.3
+## What's new in 0.3.4
 
 All changes concern [Create part with AI](#create-part-with-ai).
 
-- **Less AI:** the program copies the symbol of a similar part and fills in the fields from LCSC and Mouser itself. The
-  AI only adds missing values. If nothing is missing, the part is created without AI and without cost.
-- **More part types:** this now also works for other package sizes and for diodes, LEDs, MOSFETs, crystals and tactile
-  switches.
-- **Footprints online:** if neither the library nor the installed KiCad has a footprint, the program searches the KiCad
-  libraries online. After a question for each part, it also searches EasyEDA/LCSC.
-- **Question before drawing:** the program shows the estimated cost before the AI creates a symbol or footprint, and
-  before any part estimated above $0.10. The amount can be changed in the settings.
-- **New symbols for ICs** are drawn by the program from the pin list. The AI checks a picture of everything drawn from
-  scratch before the preview opens.
-- **MD files:** one main file, one file per category and separate drawing rules replace the single MD file.
+- **Claude Haiku for missing fields:** when a two-terminal part such as a resistor, capacitor or diode is created from a
+  similar library part, *Automatic* now uses Claude Haiku for the missing values. Per token, Haiku costs a twentieth of
+  Claude Sonnet.
+- **Fallback:** Claude Sonnet takes over if the result fails the checks of the program or Haiku returns no result.
+- **ICs and drawing:** parts with three or more pins still use Claude Sonnet, footprints drawn from scratch Claude Opus.
+- **Settings:** Claude Haiku can also be selected as the model for everything.
+- **Cost display:** amounts below one cent are shown with four decimals. The higher Haiku price for requests above
+  100,000 tokens is included.
 
 ## Getting started
 
@@ -222,7 +219,7 @@ This needs an API key from Claude with usage credit. Create one in the
 | Saving | Only changes the local library, never Git. The symbol file is backed up first; the last 20 backups are kept. |
 | Undo | *Back* removes the symbol or the added fields again. New footprint, 3D model and datasheet files stay. |
 | New library | Run *Tools → Set up KiCad* once so that KiCad finds it |
-| Model | *Automatic* uses Claude Sonnet, and Claude Opus for footprints drawn from scratch. A model chosen in the settings is used for everything. |
+| Model | *Automatic* uses Claude Haiku for missing fields of two-terminal parts created from a library part, Claude Opus for footprints drawn from scratch, and Claude Sonnet for everything else. If Haiku fails, Sonnet takes over. A model chosen in the settings is used for everything; with Haiku, check the pinout and footprint of ICs carefully in the preview. |
 | Cost | Paid from the credit of the Claude account. If the estimate is above $0.10 (adjustable), the program asks before the AI starts. ICs often exceed this amount because more datasheet pages are needed. The job stops once a part has reached the cost limit from *Settings → AI access* ($5 by default). |
 | Data sent to Claude | The relevant MD files, pages of the datasheet, data from LCSC and Mouser, and similar parts of the library |
 
