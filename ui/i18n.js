@@ -108,7 +108,8 @@ const I18N = {
   },
 
   doAttr(el, a) {
-    if (!el.hasAttribute(a) || this.skip(el)) return;
+    // Der Inhalt von Textfeldern bleibt, ihr Platzhalter wird übersetzt
+    if (!el.hasAttribute(a) || this.skip(el.localName === 'textarea' && !el.hasAttribute('data-no-i18n') ? el.parentElement : el)) return;
     let m = this.attrs.get(el);
     if (!m) { m = {}; this.attrs.set(el, m); }
     const v = el.getAttribute(a);

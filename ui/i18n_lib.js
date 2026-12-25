@@ -372,18 +372,18 @@ I18N.build({
   // Fenster
   'Bauteil mit KI anlegen': 'Create part with AI', 'Bauteil mit KI anlegen …': 'Create part with AI …', 'Mit KI anlegen': 'Create with AI',
   'Aus einer LCSC-Nummer entstehen Symbol, Footprint und Felder': 'One LCSC number becomes a symbol, footprint and fields',
-  'LCSC-Nummer:': 'LCSC number:', 'Art:': 'Type:', 'Neuanlage': 'New part', '2. Quelle': '2nd source', '3. Quelle': '3rd source', '{0} · Neuanlage': '{0} · New part',
+  'Art:': 'Type:', 'Neuanlage': 'New part', '2. Quelle': '2nd source', '3. Quelle': '3rd source', '{0} · Neuanlage': '{0} · New part',
   '2. Quelle für {0}': '2nd source for {0}', '3. Quelle für {0}': '3rd source for {0}', '2. Quelle belegt': '2nd source in use', '3. Quelle belegt': '3rd source in use', 'noch keine 2. Quelle': 'no 2nd source yet',
   'Vorhandenes Bauteil:': 'Existing part:', 'Name, Wert, MPN oder LCSC-Nummer suchen': 'Search name, value, MPN or LCSC number',
   '{0} weitere, bitte die Suche eingrenzen': '{0} more, please narrow the search',
   'Die KI vergleicht Gehäuse und Pinbelegung beider Datenblätter. Passen sie, kommen nur die Felder der weiteren Quelle zum vorhandenen Symbol dazu.': 'The AI compares package and pinout of both datasheets. If they match, only the fields of the additional source are added to the existing symbol.',
   'Gespeichert wird erst, wenn du die Vorschau bestätigst.': 'Nothing is saved until you confirm the preview.',
   'Modell: {0} · Kostengrenze {1} pro Bauteil': 'Model: {0} · cost limit {1} per part', 'Abweichung: {0}': 'Difference: {0}',
-  'Bitte die LCSC-Nummer eintragen.': 'Please enter the LCSC number.', 'Bitte das vorhandene Bauteil auswählen.': 'Please select the existing part.',
+  'Bitte das vorhandene Bauteil auswählen.': 'Please select the existing part.',
   'Im Reiter Werkzeuge läuft gerade eine Aufgabe. Bitte warten, bis sie fertig ist.': 'A task is running on the Tools page. Please wait until it has finished.',
-  'Es ist noch kein Bibliotheksordner eingestellt.': 'No library folder has been set yet.', 'Starten': 'Start',
+  'Es ist noch kein Bibliotheksordner eingestellt.': 'No library folder has been set yet.',
   // Ablauf
-  'KI-Zugriff und MD-Dateien': 'AI access and MD files', 'Duplikate in der Bibliothek': 'Duplicates in the library', 'Daten von LCSC': 'Data from LCSC', 'Daten von Mouser': 'Data from Mouser',
+  'Duplikate in der Bibliothek': 'Duplicates in the library', 'Daten von LCSC': 'Data from LCSC', 'Daten von Mouser': 'Data from Mouser',
   'Ergebnis geprüft': 'Result checked',
   'Kein PDF bei LCSC. Die KI sucht beim Hersteller.': 'No PDF at LCSC. The AI searches the manufacturer.', '1 Seite': '1 page', '{0} Seiten': '{0} pages',
   'In den Einstellungen ist kein Mouser-Schlüssel hinterlegt.': 'No Mouser key is stored in the settings.', 'Mouser führt das Teil ohne Bestellnummer.': 'Mouser lists the part without an order number.',
@@ -463,7 +463,7 @@ I18N.build({
   'Verbindung prüfen': 'Check connection', 'Die Verbindung zu Claude funktioniert': 'The connection to Claude works', 'API-Schlüssel:': 'API key:', 'API-Schlüssel …': 'API key …',
   'hinterlegt, verschlüsselt auf diesem PC': 'stored, encrypted on this PC', 'nicht hinterlegt': 'not stored', 'Modell:': 'Model:',
   '{0} je Million Token Eingabe / Ausgabe': '{0} per million tokens input / output', 'Modell für die Neuanlage: {0}': 'Model for creating parts: {0}',
-  'MD-Dateien:': 'MD files:', 'mitgelieferte Dateien': 'included files', 'Auswählen …': 'Choose …', 'Zurücksetzen': 'Reset', 'Wieder die mitgelieferten Dateien verwenden': 'Use the included files again',
+  'Auswählen …': 'Choose …', 'Zurücksetzen': 'Reset',
   'Dieser Monat:': 'This month:', 'Insgesamt:': 'Total:', 'Verbrauch:': 'Usage:', 'etwa {0}': 'about {0}', 'noch keine Anfragen': 'no requests yet', 'seit {0}': 'since {0}',
   '1 Auftrag': '1 job', '{0} Aufträge': '{0} jobs', '1 Websuche': '1 web search', '{0} Token': '{0} tokens', '{0} Websuchen': '{0} web searches', 'Letzter Fehler:': 'Last error:', 'Stand: {0}': 'As of: {0}',
   'Die Beträge sind aus den Token dieses Programms geschätzt. Das Guthaben selbst zeigt nur die Abrechnung bei Claude, ein API-Schlüssel kann es nicht abfragen.': 'The amounts are estimated from the tokens used by this program. Only the Claude billing page shows the credit itself, an API key cannot query it.',
@@ -478,7 +478,6 @@ I18N.build({
 
 // Ergänzungen 0.3.1: weniger Kosten bei „Bauteil mit KI anlegen“
 I18N.build({
-  'Automatisch (empfohlen)': 'Automatic (recommended)',
   'Kostengrenze:': 'Cost limit:', 'US-Dollar pro Bauteil': 'US dollars per part', 'Kostengrenze pro Bauteil: {0}': 'Cost limit per part: {0}',
   'Bitte einen Betrag zwischen 0.10 und 100 US-Dollar eintragen.': 'Please enter an amount between 0.10 and 100 US dollars.',
   'Anfragen an Claude Opus 5.6 bewahrt Anthropic 30 Tage auf.': 'Anthropic keeps requests to Claude Opus 5.6 for 30 days.',
@@ -490,8 +489,6 @@ I18N.build({
 I18N.build({
   'Das Programm prüft auf Duplikate, holt die Daten von LCSC und Mouser und lädt das Datenblatt. Gibt es ein ähnliches Bauteil, übernimmt es dessen Symbol und füllt die Felder selbst. Die KI ergänzt nur, was fehlt. Muss sie zeichnen oder wird es teurer als eingestellt, fragt das Programm vorher.': 'The program checks for duplicates, fetches the data from LCSC and Mouser and downloads the datasheet. If there is a similar part, it takes over its symbol and fills in the fields itself. The AI only adds what is missing. If it has to draw or the part gets more expensive than configured, the program asks first.',
   'Vorlage, Footprint und fehlende Felder': 'Template, footprint and missing fields',
-  'Die MD-Dateien fehlen': 'The MD files are missing',
-  'Der eingestellte Ordner mit den MD-Dateien kann nicht gelesen werden. Bitte den Pfad prüfen oder auf die mitgelieferten Dateien zurücksetzen.': 'The configured folder with the MD files cannot be read. Please check the path or reset it to the included files.',
   'ohne KI': 'without AI', 'Alle Felder stehen fest, keine KI nötig': 'All fields are known, no AI needed',
   'Sucht den Footprint in den KiCad-Bibliotheken online': 'Looking for the footprint in the KiCad libraries online', 'KiCad online nicht erreichbar: {0}': 'KiCad online not reachable: {0}',
   'Sucht den Footprint bei EasyEDA/LCSC': 'Looking for the footprint at EasyEDA/LCSC', 'EasyEDA/LCSC: {0}': 'EasyEDA/LCSC: {0}',
@@ -517,14 +514,8 @@ I18N.build({
   // Einstellungen
   'Nachfragen ab:': 'Ask from:', 'Nachfragen ab: {0}': 'Ask from: {0}', 'US-Dollar geschätzt pro Bauteil, vor dem Start der KI': 'US dollars estimated per part, before the AI starts',
   'Bitte einen Betrag zwischen 0 und 100 US-Dollar eintragen.': 'Please enter an amount between 0 and 100 US dollars.',
-  'Gleichnamige Dateien im Ordner ersetzen die mitgelieferten.': 'Files with the same name in this folder replace the included ones.', 'Eine Hauptdatei, je Kategorie eine Datei und Regeln zum Zeichnen.': 'One main file, one file per category and rules for drawing.',
-  'Ordner mit MD-Dateien gewählt': 'Folder with MD files selected', 'Mitgelieferte MD-Dateien werden verwendet': 'Using the included MD files', 'Der Ordner kann nicht verwendet werden:\n{0}': 'The folder cannot be used:\n{0}',
-  '{0}: In diesem Ordner liegt keine der MD-Dateien (z. B. 00_Haupt.md).': '{0}: This folder contains none of the MD files (e.g. 00_Haupt.md).', '{0}: Den Ordner gibt es nicht.': '{0}: The folder does not exist.',
-  'Ordner mit eigenen MD-Dateien wählen': 'Choose the folder with your own MD files', 'Ordner für die Kopie der MD-Dateien wählen': 'Choose the folder for the copy of the MD files',
-  'Kopie speichern …': 'Save a copy …', '{0} MD-Dateien gespeichert': '{0} MD files saved', 'Die MD-Dateien konnten nicht gespeichert werden:\n{0}': 'The MD files could not be saved:\n{0}',
-  'Mitgelieferte MD-Dateien zum Anpassen in einen Ordner schreiben, vorhandene bleiben unverändert': 'Write the included MD files to a folder for editing; existing files are left unchanged',
-  'MD-Dateien für die Neuanlage': 'MD files for creating parts',
-  'Sobald ein Bauteil {0} gekostet hat, bricht der Auftrag ab. Braucht das Programm die KI, gehen die passenden MD-Dateien, Seiten des Datenblatts, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek an Claude.': 'The job stops once a part has cost {0}. If the program needs the AI, the relevant MD files, datasheet pages, the data from LCSC and Mouser and similar parts of the library are sent to Claude.',
+  'Der Ordner kann nicht verwendet werden:\n{0}': 'The folder cannot be used:\n{0}',
+  '{0}: Den Ordner gibt es nicht.': '{0}: The folder does not exist.',
 });
 
 // Ergänzungen 0.3.4: Claude Haiku für fehlende Felder
@@ -533,4 +524,40 @@ I18N.build({
   '{0} je Million Token Eingabe / Ausgabe, über {1} Token je Anfrage das {2}-Fache': '{0} per million tokens input / output, {2} times that above {1} tokens per request',
   'Claude Haiku kommt nicht zum Ziel, Claude Sonnet übernimmt': 'Claude Haiku did not succeed, Claude Sonnet takes over',
   'Claude Haiku übernimmt damit auch ICs und das Zeichnen. Bitte dort Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.': 'Claude Haiku then also handles ICs and drawing. For these, please compare pinout and footprint in the preview with the datasheet especially carefully.',
+});
+
+// Ergänzungen 0.3.5: Bauteil frei beschreiben, Entwurf per Text ändern, Kostenhistorie, Editoren von KiCad
+I18N.build({
+  'LCSC-Nummer, MPN, Link oder Beschreibung': 'LCSC number, MPN, link or description', 'Zum Beispiel C25744, TPS54302DDCR oder „100 nF 16 V X7R 0402“': 'For example C25744, TPS54302DDCR or “100 nF 16 V X7R 0402”',
+  'Symbol, Footprint und Felder nach den Angaben des Herstellers': 'Symbol, footprint and fields based on the manufacturer data',
+  'Die KI sucht das gemeinte Bauteil heraus, du bestätigst es. Eine LCSC-Nummer oder vollständige MPN findet das Programm auch ohne KI.': 'The AI finds the part you mean and you confirm it. The program finds an LCSC number or a complete MPN without AI.',
+  'Bauteil suchen': 'Find part', 'Bitte eingeben, welches Bauteil angelegt werden soll.': 'Please enter which part to create.',
+  'Bauteil erkennen': 'Identify part', 'Fragt {0} bei LCSC ab': 'Querying {0} at LCSC', 'Sucht bei LCSC: {0}': 'Searching LCSC: {0}', 'Sucht im Katalog: {0}': 'Searching the catalog: {0}',
+  'Die Suche im Katalog ist fehlgeschlagen: {0}': 'The catalog search failed: {0}', 'Prüft die Vorschläge bei LCSC': 'Checking the suggestions at LCSC',
+  'Kein passendes Bauteil gefunden': 'No matching part found', 'Bitte genauer beschreiben, zum Beispiel mit Wert, Bauform und Hersteller, oder die MPN oder LCSC-Nummer eingeben.': 'Please be more specific, for example with value, package and manufacturer, or enter the MPN or LCSC number.',
+  'Ist dieses Bauteil gemeint?': 'Is this the part you mean?', 'Die KI ist sich nicht sicher. Ist dieses Bauteil gemeint?': 'The AI is not sure. Is this the part you mean?', 'Welches Bauteil ist gemeint?': 'Which part do you mean?',
+  'Dieses Bauteil gibt es schon': 'This part already exists', 'Diese Bauteile gibt es schon': 'These parts already exist', 'Schon in der Bibliothek:': 'Already in the library:',
+  'Bestätigen und anlegen': 'Confirm and create', 'Bestätigen und prüfen': 'Confirm and check', 'Produktseite bei LCSC öffnen': 'Open the product page at LCSC',
+  '{0} Stück bei LCSC': '{0} pcs at LCSC', 'bei LCSC nicht auf Lager': 'out of stock at LCSC',
+  // Entwurf ändern
+  'Symbol oder Footprint ändern': 'Change symbol or footprint', 'Was soll die KI ändern? Zum Beispiel: Symbol 2,54 mm höher': 'What should the AI change? For example: make the symbol 2.54 mm taller',
+  'Änderung bestätigen': 'Confirm change', 'Letzte Änderung zurücknehmen': 'Undo last change', 'Entwurf ändern': 'Change draft', 'Entwurf geändert, noch nicht gespeichert': 'Draft changed, not saved yet',
+  'Die KI hat nichts geändert': 'The AI did not change anything', 'Der Entwurf ist unverändert.': 'The draft is unchanged.', 'Der Entwurf ist nicht mehr vorhanden': 'The draft no longer exists', 'Bitte das Bauteil neu anlegen.': 'Please create the part again.',
+  'Bitte den Wunsch in höchstens 2000 Zeichen beschreiben.': 'Please describe the change in no more than 2000 characters.',
+  'Änderung noch offen': 'Change still open', 'Der eingegebene Änderungswunsch ist noch nicht umgesetzt. Den Entwurf trotzdem so speichern, wie er jetzt ist?': 'The change you entered has not been carried out yet. Save the draft as it is now anyway?', 'So speichern': 'Save as is',
+  'Geändert: Belegung der Pins {0}. Bitte mit dem Datenblatt vergleichen.': 'Changed: assignment of pins {0}. Please compare with the datasheet.',
+  // Einstellungen
+  'Automatisch': 'Automatic', 'Kostenhistorie …': 'Cost history …', 'Kostenhistorie': 'Cost history', 'Die letzten 20 Abfragen an die KI, neueste zuerst. Die Beträge sind aus den Token geschätzt.': 'The last 20 AI requests, newest first. The amounts are estimated from the tokens.',
+  'Noch keine Abfragen aufgezeichnet.': 'No requests recorded yet.', 'Zeit': 'Time', 'Vorgang': 'Task', 'Bauteil': 'Part', 'Modell': 'Model', 'Token': 'Tokens', 'Kosten': 'Cost', 'Ergebnis': 'Result', 'Änderung': 'Change', 'fertig': 'done',
+  'Summe dieser Abfrage': 'Total of this request', 'Summe dieser {0} Abfragen': 'Total of these {0} requests',
+  'Sobald ein Bauteil {0} gekostet hat, bricht der Auftrag ab. Braucht das Programm die KI, gehen deine Eingabe, Seiten des Datenblatts, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek an Claude.': 'The job stops once a part has cost {0}. If the program needs the AI, your input, datasheet pages, the data from LCSC and Mouser and similar parts of the library are sent to Claude.',
+  // Editoren von KiCad
+  'Symbol in KiCad bearbeiten': 'Edit symbol in KiCad', 'Footprint in KiCad bearbeiten': 'Edit footprint in KiCad', 'Symbol in KiCad bearbeiten (Symbol-Editor)': 'Edit symbol in KiCad (Symbol Editor)',
+  'Symbol-Editor': 'Symbol Editor', 'Footprint-Editor': 'Footprint Editor', '{0} von KiCad wird geöffnet …': 'Opening the KiCad {0} …', '{0} nicht geöffnet': '{0} not opened',
+  '{0} im {1} geöffnet, nach dem Speichern in KiCad hier mit F5 neu einlesen': '{0} opened in the {1}; after saving in KiCad, press F5 here to reload',
+  'Der {0} ist offen. „{1}“ steht dort im Suchfeld des Bibliotheksbaums, bitte mit der Eingabetaste oder einem Doppelklick öffnen.\n\nNach dem Speichern in KiCad hier mit F5 neu einlesen.': 'The {0} is open. “{1}” is entered in the search field of its library tree; open it with Enter or a double-click.\n\nAfter saving in KiCad, press F5 here to reload.',
+  'KiCad wird gerade geöffnet. Bitte einen Moment warten.': 'KiCad is being opened. Please wait a moment.', 'Zu diesem Bauteil gibt es keinen gültigen Namen.': 'This part has no valid name.',
+  'KiCad wartet auf eine Eingabe. Bitte das offene Fenster in KiCad schließen und erneut versuchen.': 'KiCad is waiting for input. Please close the open window in KiCad and try again.',
+  'KiCad ist gestartet, aber der Editor lässt sich nicht öffnen. Bitte den Editor in KiCad von Hand öffnen.': 'KiCad has started, but the editor cannot be opened. Please open the editor in KiCad by hand.',
+  'Der Editor von KiCad hat sich nicht geöffnet.': 'The KiCad editor did not open.', 'KiCad wurde nicht gefunden.': 'KiCad was not found.',
 });

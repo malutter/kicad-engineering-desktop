@@ -4,7 +4,7 @@
 // Arbeitsanweisungen: aimd.rs. Die KI bekommt nur lesende Werkzeuge; die Library ändert erst commit().
 use crate::aifind::{self, Class, Found, Simple};
 use crate::aipart::{self, Draft, Facts, Order, PartSpec, SourceSpec};
-use crate::{aidraw, aimd, aisource};
+use crate::{aichange, aiident, aidraw, aimd, aisource};
 use crate::env;
 use crate::extra;
 use crate::libedit;
@@ -25,10 +25,11 @@ const KEY: &str = "ClaudeApiKey";
 const SET_MODEL: &str = "AiModel";
 const SET_COST: &str = "AiMaxCost";
 const SET_WARN: &str = "AiWarnCost";
+const SET_DEFAULTS: &str = "AiDefaults035"; // Vorgaben von 0.3.5 sind einmal gesetzt
 
-const MAX_TOKENS: i64 = 64_000;
+pub(crate) const MAX_TOKENS: i64 = 64_000;
 const MAX_TURNS: usize = 40;
-const COST_DEFAULT: f64 = 5.0; // US-Dollar je Bauteil, danach wird abgebrochen (einstellbar)
+const COST_DEFAULT: f64 = 1.0; // US-Dollar je Bauteil, danach wird abgebrochen (einstellbar)
 const REVIEWS: u32 = 2; // so oft bekommt die KI ein Bild des selbst gezeichneten Teils
 const COST_RANGE: (f64, f64) = (0.1, 100.0);
 const WARN_DEFAULT: f64 = 0.1; // ab dieser Schätzung fragt das Programm vorher (einstellbar, 0: immer)
@@ -49,11 +50,11 @@ pub struct Model {
     pub long: Option<(f64, f64)>, // ab mehr als so vielen Token Eingabe je Anfrage gilt der Faktor auf alle Preise
 }
 
-pub const MODELS: [Model; 4] = [
-    Model { id: "claude-opus-5-6", name: "Claude Opus 5.6", input: 4.0, output: 20.0, cache_read: 0.2, cache_write: 5.0, long: None },
-    Model { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", input: 2.0, output: 10.0, cache_read: 0.1, cache_write: 2.5, long: None },
+// Reihenfolge wie in den Einstellungen
+pub const MODELS: [Model; 3] = [
     Model { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125, long: Some((100_000.0, 5.0)) },
-    Model { id: "claude-fable-5-2", name: "Claude Fable 5.2", input: 8.0, output: 40.0, cache_read: 0.2, cache_write: 10.0, long: None },
+    Model { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", input: 2.0, output: 10.0, cache_read: 0.1, cache_write: 2.5, long: None },
+    Model { id: "claude-opus-5-6", name: "Claude Opus 5.6", input: 4.0, output: 20.0, cache_read: 0.2, cache_write: 5.0, long: None },
 ];
 const SEARCH_PRICE: f64 = 0.01; // US-Dollar je Websuche
 
@@ -62,18 +63,37 @@ impl Model {
     fn factor(&self, input: f64) -> f64 {
         self.long.filter(|l| input > l.0).map(|l| l.1).unwrap_or(1.0)
     }
+
+    // geschätzte Kosten eines Gesprächs: Eingabe in Token, Runden und Ausgabe
+    pub fn estimate(&self, input: f64, turns: f64, out: f64) -> f64 {
+        (input * (self.cache_write + (turns - 1.0) * self.cache_read) + turns * 1500.0 * self.cache_write + out * self.output) * self.factor(input) / 1e6
+    }
 }
 
 // automatische Wahl: Sonnet, für selbst gezeichnete Footprints Opus, für offene Felder nach Vorlage Haiku
 const AUTO: &str = "auto";
-const STRONG: &Model = &MODELS[0];
-const NORMAL: &Model = &MODELS[1];
-const LIGHT: &Model = &MODELS[2];
+pub(crate) const LIGHT: &Model = &MODELS[0];
+pub(crate) const NORMAL: &Model = &MODELS[1];
+const STRONG: &Model = &MODELS[2];
 
-// fest eingestelltes Modell; None: automatisch
-fn fixed_model() -> Option<&'static Model> {
+// fest eingestelltes Modell, ohne Einstellung Haiku; None: automatisch
+pub(crate) fn fixed_model() -> Option<&'static Model> {
     let id = env::get_setting(SET_MODEL).unwrap_or_default();
-    MODELS.iter().find(|m| m.id == id)
+    if id == AUTO {
+        return None;
+    }
+    Some(MODELS.iter().find(|m| m.id == id).unwrap_or(LIGHT))
+}
+
+// Mit 0.3.5 gelten neue Vorgaben. Einmal beim ersten Start setzen, spätere Änderungen des Nutzers bleiben.
+pub fn apply_defaults() {
+    if env::get_setting(SET_DEFAULTS).is_some_and(|v| !v.is_empty()) {
+        return;
+    }
+    env::set_setting(SET_MODEL, LIGHT.id);
+    env::set_setting(SET_COST, "1");
+    env::set_setting(SET_WARN, "0.1");
+    env::set_setting(SET_DEFAULTS, "1");
 }
 
 fn amount(key: &str) -> Option<f64> {
@@ -97,7 +117,7 @@ pub struct AiError {
     pub detail: String,
 }
 
-fn err(code: &str, detail: impl Into<String>) -> AiError {
+pub(crate) fn err(code: &str, detail: impl Into<String>) -> AiError {
     AiError { code: code.into(), detail: detail.into() }
 }
 
@@ -174,7 +194,22 @@ pub struct Usage {
     pub last_ok: String,
     pub last_error: AiError,
     pub last_error_at: String,
+    pub history: Vec<Entry>, // neueste zuerst
 }
+
+// ein Auftrag in der Kostenhistorie
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct Entry {
+    pub at: String,
+    pub kind: String, // new | source2 | source3 | identify | change | test
+    pub part: String,
+    pub models: Vec<String>,
+    pub sum: Sum,
+    pub state: String, // ok oder Fehlercode
+}
+
+const HISTORY: usize = 20;
 
 fn usage_file() -> PathBuf {
     env::app_data_dir().join("ai_usage.json")
@@ -236,8 +271,6 @@ pub struct Status {
     pub has_key: bool,
     pub model: String, // „auto“ oder Kennung des Modells
     pub models: &'static [Model],
-    pub md_path: String, // eigener Ordner, leer: mitgelieferte Dateien
-    pub md_ok: bool,
     pub max_cost: f64,
     pub warn_cost: f64,
     pub usage: Usage,
@@ -248,8 +281,6 @@ pub fn status(now: &str) -> Status {
         has_key: env::get_setting(KEY).map(|v| !v.is_empty()).unwrap_or(false),
         model: fixed_model().map(|m| m.id).unwrap_or(AUTO).into(),
         models: &MODELS,
-        md_ok: aimd::ok().is_ok(),
-        md_path: aimd::dir(),
         max_cost: max_cost(),
         warn_cost: warn_cost(),
         usage: load_usage(now),
@@ -265,7 +296,7 @@ pub fn set_key(key: &str) -> Result<(), String> {
 }
 
 // ================================================================== Client
-fn client(key: &str, base_url: Option<&str>) -> Result<Client, AiError> {
+pub(crate) fn client(key: &str, base_url: Option<&str>) -> Result<Client, AiError> {
     let mut b = Client::builder().api_key(key).connect_timeout(Duration::from_secs(20)).timeout(Duration::from_secs(600)).max_retries(3);
     if let Some(u) = base_url {
         b = b.base_url(u);
@@ -273,40 +304,38 @@ fn client(key: &str, base_url: Option<&str>) -> Result<Client, AiError> {
     b.build().map_err(|e| err("key", chain(&e)))
 }
 
-fn load_key() -> Result<String, AiError> {
+pub(crate) fn load_key() -> Result<String, AiError> {
     if env::get_setting(KEY).unwrap_or_default().is_empty() {
         return Err(err("no_key", ""));
     }
     env::get_secret(KEY).filter(|k| !k.trim().is_empty()).ok_or_else(|| err("key_read", ""))
 }
 
-fn runtime() -> Result<tokio::runtime::Runtime, AiError> {
+pub(crate) fn runtime() -> Result<tokio::runtime::Runtime, AiError> {
     tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| err("api", e.to_string()))
 }
 
 // Verbindungstest: kleinste echte Anfrage an das gewählte Modell (automatisch: an alle drei), prüft also auch das Guthaben
 pub fn test(now: &str, base_url: Option<&str>) -> Result<(), AiError> {
+    let mut meter = Meter::new(0, &|_, _| {}, now, 0.0);
     let r = (|| {
         let c = client(&load_key()?, base_url)?;
         let rt = runtime()?;
         for m in fixed_model().map(|m| vec![m]).unwrap_or_else(|| vec![LIGHT, NORMAL, STRONG]) {
             let p = MessageCreateParams::new(m.id, [MessageParam::user("Antworte nur mit OK.")], 256).output_config(OutputConfig::new().effort(EffortLevel::Low));
             let reply = rt.block_on(async { c.messages().create(p).await }).map_err(call_error)?;
-            let s = cost_of(m, &reply.usage);
-            change_usage(now, |u| {
-                add(&mut u.this_month, &s);
-                add(&mut u.total, &s);
-            });
+            meter.count(m, &reply.usage);
         }
         Ok(())
     })();
     note(now, r.as_ref().err());
+    meter.finish("test", "", r.as_ref().err());
     r
 }
 
 // Ergebnis der letzten Verbindung merken
 fn note(now: &str, e: Option<&AiError>) {
-    let local = |c: &str| matches!(c, "cancelled" | "no_key" | "md_missing" | "bad_number" | "duplicate" | "slot" | "lcsc_unknown" | "lcsc" | "rejected" | "cost_cap" | "no_result" | "file");
+    let local = |c: &str| matches!(c, "cancelled" | "no_key" | "bad_number" | "not_found" | "declined" | "draft_gone" | "duplicate" | "slot" | "lcsc_unknown" | "lcsc" | "rejected" | "cost_cap" | "no_result" | "file");
     match e {
         None => change_usage(now, |u| {
             u.last_ok = now.into();
@@ -331,6 +360,7 @@ pub struct Request {
     pub library: String,
     pub symbol: String,
     pub qty: u32,
+    pub before: f64,  // Kosten der Bauteilsuche davor
     pub now: String,  // TT.MM.JJJJ HH:MM
     pub lang: String, // de | en: Sprache der Texte für den Nutzer
 }
@@ -342,6 +372,7 @@ pub struct Outcome {
     pub draft: Draft,
     pub usd: f64,
     pub seconds: u64,
+    pub can_undo: bool, // es gibt einen früheren Stand des Entwurfs
 }
 
 pub type Emit<'a> = &'a dyn Fn(&str, Value);
@@ -349,7 +380,19 @@ pub type Emit<'a> = &'a dyn Fn(&str, Value);
 // Jeder Auftrag hat eine Nummer. Abbrechen zählt sie weiter, der alte Auftrag endet dann beim nächsten Schritt.
 static JOB: AtomicU64 = AtomicU64::new(0);
 static ANSWER: Mutex<Option<(u64, String)>> = Mutex::new(None);
-static DRAFT: Mutex<Option<(u64, PathBuf, Draft)>> = Mutex::new(None);
+static DRAFT: Mutex<Option<Open>> = Mutex::new(None);
+
+// Entwurf, der auf „Speichern“ wartet
+#[derive(Clone)]
+struct Open {
+    id: u64,
+    draft: Draft,
+    ctx: aichange::Context,
+}
+
+fn open_draft() -> std::sync::MutexGuard<'static, Option<Open>> {
+    DRAFT.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 pub fn cancel() {
     JOB.fetch_add(1, Ordering::SeqCst);
@@ -360,28 +403,67 @@ pub fn answer(id: u64, text: &str) {
     *ANSWER.lock().unwrap_or_else(|e| e.into_inner()) = Some((id, text.to_string()));
 }
 
-fn work_dir() -> PathBuf {
+pub(crate) fn work_dir() -> PathBuf {
     std::env::temp_dir().join("KED_ai")
 }
 
 // geprüften Entwurf speichern
 pub fn commit(id: u64) -> Result<aipart::Saved, String> {
-    let mut g = DRAFT.lock().unwrap_or_else(|e| e.into_inner());
-    let (_, lib, d) = g.as_ref().filter(|x| x.0 == id).ok_or("Der Entwurf ist nicht mehr vorhanden. Bitte das Bauteil neu anlegen.")?;
-    let r = aipart::commit(lib, d, &env::app_data_dir().join("backup"))?;
+    let mut g = open_draft();
+    let o = g.as_ref().filter(|x| x.id == id).ok_or("Der Entwurf ist nicht mehr vorhanden. Bitte das Bauteil neu anlegen.")?;
+    let r = aipart::commit(&o.ctx.order.lib, &o.draft, &env::app_data_dir().join("backup"))?;
     *g = None;
     let _ = fs::remove_dir_all(work_dir());
     Ok(r)
 }
 
 pub fn discard() {
-    *DRAFT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *open_draft() = None;
     let _ = fs::remove_dir_all(work_dir());
 }
 
-struct Job<'a> {
-    id: u64,
-    emit: Emit<'a>,
+// Entwurf nach dem Wunsch des Nutzers ändern. Klappt es nicht, bleibt der bisherige unverändert.
+pub fn change(draft: u64, wish: &str, now: &str, base_url: Option<&str>, emit: Emit) -> Result<Outcome, AiError> {
+    let start = std::time::Instant::now();
+    let mut o = open_draft().as_ref().filter(|x| x.id == draft).cloned().ok_or_else(|| err("draft_gone", ""))?;
+    let id = JOB.fetch_add(1, Ordering::SeqCst) + 1;
+    let mut meter = Meter::new(id, emit, now, o.ctx.usd);
+    let part = o.draft.symbol.clone();
+    let r = aichange::run(&mut meter, &mut o.ctx, &o.draft, wish, base_url);
+    note(now, r.as_ref().err());
+    meter.finish("change", &part, r.as_ref().err());
+    let mut g = open_draft();
+    let cur = g.as_mut().filter(|x| x.id == draft).ok_or_else(|| err("draft_gone", ""))?;
+    // auch ein erfolgloser Versuch zählt zu den Kosten des Bauteils
+    cur.ctx.usd = meter.usd();
+    o.ctx.usd = meter.usd();
+    let new = r?;
+    o.ctx.undo.push(std::mem::replace(&mut o.draft, new));
+    o.ctx.wishes.push(wish.trim().to_string());
+    o.ctx.seconds += start.elapsed().as_secs();
+    o.id = id;
+    let out = outcome(&o);
+    *g = Some(o);
+    Ok(out)
+}
+
+// letzte Änderung zurücknehmen
+pub fn undo(id: u64) -> Result<Outcome, AiError> {
+    let mut g = open_draft();
+    let o = g.as_mut().filter(|x| x.id == id).ok_or_else(|| err("draft_gone", ""))?;
+    if let Some(d) = o.ctx.undo.pop() {
+        o.draft = d;
+        o.ctx.wishes.pop();
+    }
+    Ok(outcome(o))
+}
+
+fn outcome(o: &Open) -> Outcome {
+    Outcome { id: o.id, lcsc: o.ctx.order.facts.lcsc.clone(), draft: o.draft.clone(), usd: o.ctx.usd, seconds: o.ctx.seconds, can_undo: !o.ctx.undo.is_empty() }
+}
+
+struct Job<'a, 'e> {
+    meter: &'a mut Meter<'e>,
     base_url: Option<String>,
     order: Order,
     dir: PathBuf,
@@ -396,13 +478,9 @@ struct Job<'a> {
     known: Vec<(String, String)>,        // vom Programm gefüllte Felder im vollständigen Ablauf
     library: Option<String>,             // vom Nutzer gewählte Bibliothek
     sources: u8,                         // schon abgefragte Quellen im Netz: 1 KiCad online, 2 auch EasyEDA
-    allowed: f64,                        // bis zu diesen Kosten wird nicht mehr nachgefragt
     pending: Option<Draft>,              // geprüftes Ergebnis, dessen Bild die KI noch ansieht
     reviews: u32,
-    used: Vec<&'static str>,             // eingesetzte Modelle
     next: Option<Next>,                  // Wechsel des Ablaufs, den ein Werkzeug verlangt
-    spent: Sum,
-    now: String,
     english: bool,
     done: Option<Draft>,
     rejected: Option<String>,
@@ -425,34 +503,241 @@ pub fn run(req: Request, base_url: Option<&str>, emit: Emit) -> Result<Outcome, 
     let start = std::time::Instant::now();
     let id = JOB.fetch_add(1, Ordering::SeqCst) + 1;
     discard();
-    let now = req.now.clone();
-    let r = run_inner(id, &req, base_url, emit);
-    note(&now, r.as_ref().err());
-    let (draft, usd, lib) = r?;
-    change_usage(&now, |u| {
+    let mut meter = Meter::new(id, emit, &req.now, req.before);
+    let mut part = req.lcsc.trim().to_uppercase();
+    let r = run_inner(&mut meter, &req, base_url, &mut part);
+    note(&req.now, r.as_ref().err());
+    let kind = match req.slot {
+        2 => "source2",
+        3 => "source3",
+        _ => "new",
+    };
+    meter.finish(kind, &part, r.as_ref().err());
+    let (draft, mut ctx) = r?;
+    change_usage(&req.now, |u| {
         u.this_month.parts += 1;
         u.total.parts += 1;
     });
-    *DRAFT.lock().unwrap_or_else(|e| e.into_inner()) = Some((id, lib, draft.clone()));
-    Ok(Outcome { id, lcsc: req.lcsc.trim().to_uppercase(), draft, usd, seconds: start.elapsed().as_secs() })
+    ctx.seconds = start.elapsed().as_secs();
+    let o = Open { id, draft, ctx };
+    let out = outcome(&o);
+    *open_draft() = Some(o);
+    Ok(out)
 }
 
-fn check_cancel(id: u64) -> Result<(), AiError> {
+// gemeintes Bauteil zu einer freien Eingabe finden; ein offener Entwurf bleibt davon unberührt
+pub fn identify(q: aiident::Query, base_url: Option<&str>, emit: Emit) -> Result<aiident::Found, AiError> {
+    let id = JOB.fetch_add(1, Ordering::SeqCst) + 1;
+    let mut meter = Meter::new(id, emit, &q.now, 0.0);
+    let r = aiident::run(&mut meter, &q, base_url);
+    note(&q.now, r.as_ref().err());
+    meter.finish("identify", q.text.trim(), r.as_ref().err());
+    r
+}
+
+pub(crate) fn check_cancel(id: u64) -> Result<(), AiError> {
     if JOB.load(Ordering::SeqCst) != id {
         return Err(err("cancelled", ""));
     }
     Ok(())
 }
 
-fn run_inner(id: u64, req: &Request, base_url: Option<&str>, emit: Emit) -> Result<(Draft, f64, PathBuf), AiError> {
-    let step = |s: &str, state: &str, text: &str| emit("ai-progress", json!({ "id": id, "step": s, "state": state, "text": text }));
-    emit("ai-progress", json!({ "id": id, "step": "start", "state": "run", "text": "" }));
+// ================================================================== Kosten, Rückfragen und Anfragen eines Auftrags
+pub(crate) struct Meter<'e> {
+    pub id: u64,
+    emit: Emit<'e>,
+    now: String,
+    before: f64,             // schon vorher für dieses Bauteil ausgegeben
+    spent: Sum,
+    pub allowed: f64,        // bis zu diesen Kosten wird nicht mehr nachgefragt
+    pub used: Vec<&'static str>, // eingesetzte Modelle
+}
+
+pub(crate) struct Reply {
+    pub stop: Option<StopReason>,
+    pub calls: Vec<ToolUseBlock>,
+}
+
+impl<'e> Meter<'e> {
+    fn new(id: u64, emit: Emit<'e>, now: &str, before: f64) -> Self {
+        let before = if before.is_finite() { before.max(0.0) } else { 0.0 };
+        Meter { id, emit, now: now.into(), before, spent: Sum::default(), allowed: warn_cost().max(before), used: Vec::new() }
+    }
+
+    // Kosten des Bauteils bisher
+    pub fn usd(&self) -> f64 {
+        self.before + self.spent.usd
+    }
+
+    pub fn emit(&self, event: &str, data: Value) {
+        (self.emit)(event, data)
+    }
+
+    pub fn step(&self, s: &str, state: &str, text: &str) {
+        self.emit("ai-progress", json!({ "id": self.id, "step": s, "state": state, "text": text }));
+    }
+
+    pub fn log(&self, text: impl Into<String>) {
+        self.emit("ai-progress", json!({ "id": self.id, "step": "ai", "state": "log", "text": text.into(), "usd": self.usd() }));
+    }
+
+    fn count(&mut self, m: &'static Model, u: &anthropic::types::messages::Usage) {
+        let s = cost_of(m, u);
+        add(&mut self.spent, &s);
+        if !self.used.contains(&m.name) {
+            self.used.push(m.name);
+        }
+        change_usage(&self.now, |u| {
+            add(&mut u.this_month, &s);
+            add(&mut u.total, &s);
+        });
+    }
+
+    // Auftrag in die Kostenhistorie eintragen; abgebrochene nur, wenn sie etwas gekostet haben
+    fn finish(&self, kind: &str, part: &str, e: Option<&AiError>) {
+        if self.spent.requests == 0 && (e.is_some() || kind != "new") {
+            return;
+        }
+        let x = Entry {
+            at: self.now.clone(),
+            kind: kind.into(),
+            part: part.chars().take(80).collect(),
+            models: self.used.iter().map(|m| m.to_string()).collect(),
+            sum: self.spent.clone(),
+            state: e.map(|e| e.code.clone()).unwrap_or_else(|| "ok".into()),
+        };
+        change_usage(&self.now, |u| {
+            u.history.insert(0, x);
+            u.history.truncate(HISTORY);
+        });
+    }
+
+    // Antwort des Nutzers auf eine Rückfrage
+    fn wait_answer(&self, event: &str, data: Value) -> Result<String, AiError> {
+        *ANSWER.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.emit(event, data);
+        loop {
+            check_cancel(self.id)?;
+            let got = ANSWER.lock().unwrap_or_else(|e| e.into_inner()).take();
+            match got {
+                Some((id, a)) if id == self.id => return Ok(a),
+                _ => std::thread::sleep(Duration::from_millis(100)),
+            }
+        }
+    }
+
+    // kind: easyeda (Footprint von dort übernehmen), draw (Symbol oder Footprint zeichnen), cost (Schätzung über der Schwelle)
+    fn confirm(&self, kind: &str, mut data: Value) -> Result<bool, AiError> {
+        data["id"] = json!(self.id);
+        data["kind"] = json!(kind);
+        data["spent"] = json!(self.usd());
+        Ok(self.wait_answer("ai-confirm", data)? == "yes")
+    }
+
+    // Schätzung über der Schwelle: vorher fragen. Nein beendet den Auftrag.
+    pub fn check_estimate(&mut self, usd: f64) -> Result<(), AiError> {
+        if usd > self.allowed {
+            if !self.confirm("cost", json!({ "usd": usd }))? {
+                return Err(err("cancelled", ""));
+            }
+            self.allowed = usd * 1.5;
+        }
+        Ok(())
+    }
+
+    // eine Anfrage samt Kostengrenze, Abrechnung und Abbruchgründen; die Antwort steht danach im Verlauf
+    pub fn turn(&mut self, rt: &tokio::runtime::Runtime, client: &Client, m: &'static Model, mut params: MessageCreateParams) -> Result<(MessageCreateParams, Reply), AiError> {
+        let mut schema_retries = 0;
+        let mut reply = loop {
+            check_cancel(self.id)?;
+            if self.usd() >= max_cost() {
+                return Err(err("cost_cap", format!("{:.2}", self.usd())));
+            }
+            if self.usd() > self.allowed {
+                // teurer als geschätzt: noch einmal fragen, nächste Frage erst beim Doppelten
+                if !self.confirm("cost", json!({ "usd": 0.0 }))? {
+                    return Err(err("cancelled", ""));
+                }
+                self.allowed = self.usd() * 2.0;
+            }
+            let reply = rt.block_on(self.send(client, &params))?;
+            self.count(m, &reply.usage);
+            if let Some(c) = &reply.container {
+                params = params.container(c.id.clone());
+            }
+            match reply.stop_reason {
+                Some(StopReason::SchemaEnforcementFailed) if schema_retries < 2 => schema_retries += 1,
+                Some(StopReason::SchemaEnforcementFailed) => return Err(err("no_result", "schema")),
+                Some(StopReason::Refusal) => return Err(err("refusal", reply.text())),
+                Some(StopReason::MaxTokens) => return Err(err("no_result", "max_tokens")),
+                Some(StopReason::ModelContextWindowExceeded) => return Err(err("too_large", "")),
+                _ => break reply,
+            }
+        };
+        let out = Reply { stop: reply.stop_reason.clone(), calls: reply.tool_uses().cloned().collect() };
+        // leere Textblöcke lehnt die API ab; alles andere geht unverändert zurück
+        reply.content.retain(|b| !matches!(b, ContentBlock::Text(t) if t.text.is_empty()));
+        Ok((params.add_message(reply), out))
+    }
+
+    // eine Antwort holen; Abbrechen wirkt sofort. Reißt der Datenstrom ab, wird die Anfrage wiederholt.
+    async fn send(&self, client: &Client, params: &MessageCreateParams) -> Result<Message, AiError> {
+        let id = self.id;
+        let cancelled = async move {
+            while JOB.load(Ordering::SeqCst) == id {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+        };
+        tokio::pin!(cancelled);
+        let mut tries = 0;
+        loop {
+            let work = async {
+                let mut stream = client.messages().create_stream(params.clone()).accumulate().await.map_err(call_error)?;
+                while let Some(e) = stream.try_next().await.map_err(stream_error)? {
+                    self.show(&e);
+                }
+                stream.final_message().await.map_err(stream_error)
+            };
+            let r = tokio::select! {
+                r = work => r,
+                _ = &mut cancelled => return Err(err("cancelled", "")),
+            };
+            match r {
+                Err(e) if tries < 2 && matches!(e.code.as_str(), "overloaded" | "timeout") => {
+                    tries += 1;
+                    self.log("Die Claude-API ist ausgelastet, neuer Versuch …");
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_secs(5 * tries)) => {}
+                        _ = &mut cancelled => return Err(err("cancelled", "")),
+                    }
+                }
+                r => return r,
+            }
+        }
+    }
+
+    // Web-Werkzeuge laufen auf dem Server: im Verlauf anzeigen
+    fn show(&self, e: &anthropic::types::messages::MessageStreamEvent) {
+        use anthropic::types::messages::MessageStreamEvent as E;
+        if let E::ContentBlockStart(s) = e {
+            match s.content_block.kind() {
+                "server_tool_use" => self.log("Sucht im Web …"),
+                "tool_use" => self.emit("ai-progress", json!({ "id": self.id, "step": "ai", "state": "busy", "text": "" })),
+                _ => {}
+            }
+        }
+    }
+}
+
+fn run_inner(meter: &mut Meter, req: &Request, base_url: Option<&str>, part: &mut String) -> Result<(Draft, aichange::Context), AiError> {
+    let id = meter.id;
+    let step = |s: &str, state: &str, text: &str| meter.step(s, state, text);
+    step("start", "run", "");
 
     // 1. Zugang und Eingaben
     step("access", "run", "");
     let lib = PathBuf::from(&req.lib);
     let code = aipart::valid_lcsc(&req.lcsc).ok_or_else(|| err("bad_number", req.lcsc.trim()))?;
-    aimd::ok().map_err(|e| err("md_missing", e))?;
     let key = load_key()?;
     let slot = req.slot.clamp(1, 3);
     let mut target_props = Default::default();
@@ -484,6 +769,9 @@ fn run_inner(id: u64, req: &Request, base_url: Option<&str>, emit: Emit) -> Resu
     f.price = aipart::lcsc_price(&lcsc, f.qty);
     if let Some(n) = lcsc["stockNumber"].as_i64().or_else(|| lcsc["stockNumber"].as_str().and_then(|x| x.parse().ok())) {
         f.stock = format!("{} ({})", n, date);
+    }
+    if !f.model.is_empty() {
+        *part = format!("{} ({})", f.model, code);
     }
     dup(&f.model)?;
     step("duplicate", "ok", "");
@@ -541,9 +829,9 @@ fn run_inner(id: u64, req: &Request, base_url: Option<&str>, emit: Emit) -> Resu
     });
 
     // 6. KI
+    step("ai", "run", "");
     let mut job = Job {
-        id,
-        emit,
+        meter,
         base_url: base_url.map(String::from),
         order: Order {
             lib: lib.clone(),
@@ -567,26 +855,22 @@ fn run_inner(id: u64, req: &Request, base_url: Option<&str>, emit: Emit) -> Resu
         known: Vec::new(),
         library: None,
         sources: 0,
-        allowed: warn_cost(),
         pending: None,
         reviews: 0,
-        used: Vec::new(),
         next: None,
-        spent: Sum::default(),
-        now: req.now.clone(),
         english: req.lang == "en",
         done: None,
         rejected: None,
     };
-    step("ai", "run", "");
-    job.talk(&key, &lcsc, &mouser)?;
+    let model = job.talk(&key, &lcsc, &mouser)?;
     if let Some(why) = job.rejected.take() {
         return Err(err("rejected", why));
     }
     let d = job.done.take().ok_or_else(|| err("no_result", ""))?;
-    step("ai", "ok", &if job.used.is_empty() { "ohne KI".to_string() } else { job.used.join(" + ") });
-    step("check", "ok", "");
-    Ok((d, job.spent.usd, lib))
+    let ctx = aichange::Context { order: job.order, sheet_pages: job.sheet_pages, texts: job.texts, model, english: job.english, usd: job.meter.usd(), seconds: 0, wishes: Vec::new(), undo: Vec::new() };
+    meter.step("ai", "ok", &if meter.used.is_empty() { "ohne KI".to_string() } else { meter.used.join(" + ") });
+    meter.step("check", "ok", "");
+    Ok((d, ctx))
 }
 
 // Status aus den Produktdaten von LCSC, Regeln wie in query_part_status (libedit.rs)
@@ -614,7 +898,7 @@ fn lcsc_status(v: &Value) -> String {
     st.into()
 }
 
-fn first_line(e: &str) -> String {
+pub(crate) fn first_line(e: &str) -> String {
     e.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(300).collect()
 }
 
@@ -753,7 +1037,7 @@ fn slim(v: &Value) -> Value {
     }
 }
 
-fn tool(name: &str, description: &str, schema: Value) -> ToolUnion {
+pub(crate) fn tool(name: &str, description: &str, schema: Value) -> ToolUnion {
     Tool::new(name, ToolInputSchema::from_raw(schema)).description(description).into()
 }
 
@@ -795,12 +1079,12 @@ fn simple_tools(t: &Simple) -> Vec<ToolUnion> {
     ]
 }
 
-fn tools(slot: u8) -> Vec<ToolUnion> {
+// lesende Werkzeuge, auch für nachträgliche Änderungen
+pub(crate) fn read_tools() -> Vec<ToolUnion> {
     let s = |d: &str| json!({ "type": "string", "description": d });
-    let list = |d: &str| json!({ "type": "array", "items": { "type": "string" }, "description": d });
     let obj = |p: Value, r: &[&str]| json!({ "type": "object", "properties": p, "required": r });
     let full = json!({ "type": "boolean", "description": "true = vollständiger S-Ausdruck, nur zum Zeichnen nötig" });
-    let mut t = vec![
+    vec![
         search_tool(),
         tool("read_library", "Zeigt alle Symbole einer Library-Bibliothek (Name, Wert, MPN, Gehäuse, Footprint, LCSC) und ihre Footprints, 3D-Modelle und Datenblätter.", obj(json!({ "library": s("Name der Bibliothek, z. B. Transistor"), "filter": s("Nur Symbole, die alle diese Wörter enthalten; leer = alle") }), &["library"])),
         tool("read_symbol", "Liest ein Symbol der Library: Felder, Umriss und Pins.", obj(json!({ "library": s("Bibliothek"), "symbol": s("Symbolname"), "full": full }), &["library", "symbol"])),
@@ -809,11 +1093,20 @@ fn tools(slot: u8) -> Vec<ToolUnion> {
         tool("read_kicad_symbol", "Liest ein mitgeliefertes KiCad-Symbol. Bei abgeleiteten Symbolen kommt das Basissymbol mit Grafik und Pins.", obj(json!({ "library": s("z. B. Regulator_Switching"), "symbol": s("Symbolname"), "full": full }), &["library", "symbol"])),
         tool("read_kicad_footprint", "Liest einen mitgelieferten KiCad-Footprint.", obj(json!({ "library": s("z. B. Package_TO_SOT_SMD"), "footprint": s("Name ohne Endung"), "full": full }), &["library", "footprint"])),
         tool("read_datasheet_pages", "Liest weitere Seiten eines Datenblatts, höchstens 8 auf einmal.", obj(json!({ "which": { "type": "string", "enum": ["new", "existing"], "description": "new = Datenblatt der neuen LCSC-Nummer, existing = Datenblatt des vorhandenen Bauteils (nur bei weiterer Quelle)" }, "from": { "type": "integer" }, "to": { "type": "integer" } }), &["which", "from", "to"])),
+    ]
+}
+
+fn tools(slot: u8) -> Vec<ToolUnion> {
+    let s = |d: &str| json!({ "type": "string", "description": d });
+    let list = |d: &str| json!({ "type": "array", "items": { "type": "string" }, "description": d });
+    let obj = |p: Value, r: &[&str]| json!({ "type": "object", "properties": p, "required": r });
+    let mut t = read_tools();
+    t.extend([
         tool("download_datasheet", "Lädt das Datenblatt der neuen LCSC-Nummer von einer anderen Adresse, z. B. vom Hersteller, und ersetzt damit das bisherige. Nur nötig, wenn LCSC kein oder ein falsches PDF geliefert hat.", obj(json!({ "url": s("https-Adresse, die direkt auf die PDF-Datei zeigt") }), &["url"])),
         tool("reject", "Beendet den Auftrag ohne Ergebnis, etwa wenn Gehäuse oder Pinbelegung nicht passen.", obj(json!({ "reason": s("Grund, für den Nutzer verständlich") }), &["reason"])),
         WebSearchTool20260318::new().max_uses(6).into(),
         WebFetchTool20260318::new().max_uses(4).max_content_tokens(30_000).into(),
-    ];
+    ]);
     if slot == 1 {
         let field = json!({ "type": "array", "description": "Alle Felder außer denen, die das Programm einträgt oder schon gefüllt hat, in der Reihenfolge der Vorlage: Reference, Value, Description, MPN, Manufacturer, Package, Kenndaten der Bibliothek, Operating Temperature, Height, ki_keywords, ki_fp_filters.", "items": obj(json!({ "name": s("Feldname"), "value": s("Wert") }), &["name", "value"]) });
         t.push(tool("start_drawing", "Vor einem eigenen Footprint oder Schaltzeichen aufrufen, wenn weder Library noch KiCad etwas Passendes haben. Das Programm sucht dann online weiter, fragt den Nutzer und liefert die Anleitung zum Zeichnen. Eine Übergabe ist nötig, weil danach neu begonnen werden kann.", obj(json!({ "what": { "type": "array", "items": { "type": "string", "enum": ["symbol", "footprint"] } }, "findings": s("Was schon feststeht: Bibliothek, Symbolname, Vorlagensymbol, gewählter Footprint oder Grund, warum keiner passt, ermittelte Feldwerte mit Seitenzahl") }), &["what", "findings"])));
@@ -879,9 +1172,67 @@ fn tools(slot: u8) -> Vec<ToolUnion> {
     t
 }
 
-impl Job<'_> {
+// Lesewerkzeuge für Library, KiCad und Datenblatt; None: ein anderes Werkzeug
+pub(crate) fn look(meter: &Meter, lib: &Path, texts: &[String], c: &ToolUseBlock) -> Option<Result<String, String>> {
+    let v = &c.input;
+    let g = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
+    let full = v["full"].as_bool() == Some(true);
+    let short = |t: String, f: fn(&str) -> String| if full { aifind::dense(&t) } else { f(&t) };
+    Some(match c.name.as_str() {
+        "read_library" => {
+            meter.log(format!("Liest Bibliothek {}", g("library")));
+            aipart::read_library(lib, &g("library"), &g("filter"))
+        }
+        "read_symbol" => {
+            meter.log(format!("Liest Symbol {}", g("symbol")));
+            aipart::read_symbol(lib, &g("library"), &g("symbol")).map(|t| short(t, aifind::short_symbol))
+        }
+        "read_footprint" => {
+            meter.log(format!("Liest Footprint {}", g("footprint")));
+            aipart::read_footprint(lib, &g("library"), &g("footprint")).map(|t| short(t, aifind::short_footprint))
+        }
+        "search_kicad" => {
+            meter.log(format!("Sucht in KiCad: {}", g("query")));
+            aipart::search_kicad(&g("kind"), &g("query"))
+        }
+        "read_kicad_symbol" => {
+            meter.log(format!("Liest KiCad-Symbol {}", g("symbol")));
+            aipart::read_kicad_symbol(&g("library"), &g("symbol")).map(|t| short(t, aifind::short_symbol))
+        }
+        "read_kicad_footprint" => {
+            meter.log(format!("Liest KiCad-Footprint {}", g("footprint")));
+            let (l, n) = (g("library"), g("footprint"));
+            aipart::read_kicad_footprint(&l, &n).or_else(|e| aisource::kicad_get(&l, &n).map_err(|_| e).and_then(|_| aipart::read_kicad_footprint(&l, &n))).map(|t| short(t, aifind::short_footprint))
+        }
+        "search_datasheet" => {
+            meter.log(format!("Sucht im Datenblatt: {}", g("query")));
+            Ok(aifind::search_text(texts, &g("query")))
+        }
+        _ => return None,
+    })
+}
+
+// Seiten eines Datenblatts als PDF
+pub(crate) fn read_pages(meter: &Meter, c: &ToolUseBlock, path: &Path, n: usize) -> ToolResultBlockParam {
+    let v = &c.input;
+    let (a, b) = (v["from"].as_u64().unwrap_or(1).max(1) as usize, v["to"].as_u64().unwrap_or(1).max(1) as usize);
+    if n == 0 || a > n || b < a {
+        return c.error_result(format!("Das Datenblatt hat {} Seiten.", n));
+    }
+    let b = b.min(n).min(a + PDF_MORE - 1);
+    meter.log(format!("Liest Datenblatt, Seite {} bis {}", a, b));
+    match part_of_pdf(path, a, b) {
+        Ok((data, last)) => {
+            let items: Vec<ToolResultBlockParamContentItem> = vec![TextBlockParam::new(format!("Seite {} bis {} von {}", a, last, n)).into(), pdf_block(&data, "Datenblatt").into()];
+            c.result(items)
+        }
+        Err(e) => c.error_result(e),
+    }
+}
+
+impl Job<'_, '_> {
     fn log(&self, text: impl Into<String>) {
-        (self.emit)("ai-progress", json!({ "id": self.id, "step": "ai", "state": "log", "text": text.into(), "usd": self.spent.usd }));
+        self.meter.log(text);
     }
 
     // Datenblatt als Dokument: kurze ganz, sonst nur die wichtigen Seiten
@@ -913,7 +1264,7 @@ impl Job<'_> {
     }
 
     // Ablauf: nach Vorlage (oft ganz ohne KI), sonst vollständig; Werkzeuge können den Ablauf wechseln (self.next)
-    fn talk(&mut self, key: &str, lcsc: &Value, mouser: &Value) -> Result<(), AiError> {
+    fn talk(&mut self, key: &str, lcsc: &Value, mouser: &Value) -> Result<&'static Model, AiError> {
         let class = aifind::classify(lcsc);
         let mut found = Found::default();
         if self.order.slot == 1 {
@@ -932,7 +1283,7 @@ impl Job<'_> {
                 match self.prepare(PartSpec::default()) {
                     Ok(d) => {
                         self.done = Some(d);
-                        return Ok(());
+                        return Ok(plan.model);
                     }
                     Err(e) => self.next = Some(Next::Full(e)),
                 }
@@ -941,7 +1292,7 @@ impl Job<'_> {
         if let Some(p) = &self.order.sheet {
             self.texts = aifind::page_texts(p);
         }
-        check_cancel(self.id)?;
+        check_cancel(self.meter.id)?;
         // Nur bei fester Pinbelegung: Pins ab drei Anschlüssen liest das stärkere Modell
         if fixed_model().is_none() && self.simple.as_ref().map(|t| t.pins.is_empty()).unwrap_or(false) {
             plan.model = LIGHT;
@@ -959,7 +1310,7 @@ impl Job<'_> {
                 }
             }
             match self.next.take() {
-                None => return Ok(()),
+                None => return Ok(plan.model),
                 Some(Next::Full(why)) => {
                     self.log("Die Vorlage passt nicht, vollständiger Ablauf");
                     if let Some(t) = self.simple.take() {
@@ -1040,11 +1391,11 @@ impl Job<'_> {
                 Ok(None) => {}
                 Err(e) => self.log(format!("KiCad online nicht erreichbar: {}", e)),
             }
-            check_cancel(self.id)?;
+            check_cancel(self.meter.id)?;
         }
         if self.sources == 1 {
             self.sources = 2;
-            if self.confirm("easyeda", json!({}))? {
+            if self.meter.confirm("easyeda", json!({}))? {
                 self.log("Sucht den Footprint bei EasyEDA/LCSC");
                 let r = aisource::easyeda_get(&self.order.facts.lcsc).and_then(|n| aipart::read_kicad_footprint(aisource::EASYEDA, &n));
                 match r {
@@ -1062,36 +1413,14 @@ impl Job<'_> {
         Ok(None)
     }
 
-    // Antwort des Nutzers auf eine Rückfrage
-    fn wait_answer(&self, event: &str, data: Value) -> Result<String, AiError> {
-        *ANSWER.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        (self.emit)(event, data);
-        loop {
-            check_cancel(self.id)?;
-            let got = ANSWER.lock().unwrap_or_else(|e| e.into_inner()).take();
-            match got {
-                Some((id, a)) if id == self.id => return Ok(a),
-                _ => std::thread::sleep(Duration::from_millis(100)),
-            }
-        }
-    }
-
-    // kind: easyeda (Footprint von dort übernehmen), draw (Symbol oder Footprint zeichnen), cost (Schätzung über der Schwelle)
-    fn confirm(&self, kind: &str, mut data: Value) -> Result<bool, AiError> {
-        data["id"] = json!(self.id);
-        data["kind"] = json!(kind);
-        data["spent"] = json!(self.spent.usd);
-        Ok(self.wait_answer("ai-confirm", data)? == "yes")
-    }
-
     // Zeichnen freigeben lassen; usd: geschätzte Kosten des ganzen Bauteils. Nein beendet den Auftrag.
     fn allow_drawing(&mut self, symbol: bool, footprint: bool, usd: f64) -> Result<(), AiError> {
-        if !self.confirm("draw", json!({ "symbol": symbol, "footprint": footprint, "usd": usd }))? {
+        if !self.meter.confirm("draw", json!({ "symbol": symbol, "footprint": footprint, "usd": usd }))? {
             return Err(err("cancelled", ""));
         }
         self.symbol_ok |= symbol;
         self.footprint_ok |= footprint;
-        self.allowed = self.allowed.max(usd * 1.5);
+        self.meter.allowed = self.meter.allowed.max(usd * 1.5);
         Ok(())
     }
 
@@ -1111,26 +1440,17 @@ impl Job<'_> {
         if footprint {
             out += 9000.0;
         }
-        let usd = self.spent.usd + (input * (m.cache_write + (turns - 1.0) * m.cache_read) + turns * 1500.0 * m.cache_write + out * m.output) * m.factor(input) / 1e6;
+        let usd = self.meter.usd() + m.estimate(input, turns, out);
         if symbol && !self.symbol_ok || footprint && !self.footprint_ok {
             return self.allow_drawing(symbol, footprint, usd);
         }
-        if usd > self.allowed {
-            if !self.confirm("cost", json!({ "usd": usd }))? {
-                return Err(err("cancelled", ""));
-            }
-            self.allowed = usd * 1.5;
-        }
-        Ok(())
+        self.meter.check_estimate(usd)
     }
 
     // Bauteil zusammensetzen und prüfen; ergänzt, was das Programm weiß
     fn prepare(&self, s: PartSpec) -> Result<Draft, String> {
         let mut s = self.complete(s);
-        let f = &s.footprint;
-        if f.source == "kicad" && f.library != aisource::EASYEDA && aipart::read_kicad_footprint(&f.library, &f.name).is_err() {
-            aisource::kicad_get(&f.library, &f.name).map_err(|e| format!("footprint: {}:{} gibt es weder im installierten KiCad noch online ({}).", f.library, f.name, e))?;
-        }
+        aipart::fetch_footprint(&s.footprint)?;
         let r = aipart::prepare_part(&self.order, &s);
         match r {
             // ohne installierte 3D-Modelle soll die Übernahme nicht scheitern
@@ -1192,7 +1512,6 @@ impl Job<'_> {
 
     fn chat(&mut self, key: &str, plan: &Plan, lcsc: &Value, mouser: &Value, found: &Found) -> Result<(), AiError> {
         let m = plan.model;
-        let limit = max_cost();
         let client = client(key, self.base_url.as_deref())?;
         let rt = runtime()?;
         let mut blocks: Vec<ContentBlockParam> = Vec::new();
@@ -1240,56 +1559,17 @@ impl Job<'_> {
             .output_config(effort(self.drawing))
             .cache_control(cache());
         let mut drawing = self.drawing;
-        if !self.used.contains(&m.name) {
-            self.used.push(m.name);
-        }
-        (self.emit)("ai-progress", json!({ "id": self.id, "step": "ai", "state": "run", "text": m.name }));
+        self.meter.step("ai", "run", m.name);
 
-        let (mut nudges, mut schema_retries) = (0, 0);
+        let mut nudges = 0;
         for _ in 0..MAX_TURNS {
-            check_cancel(self.id)?;
-            if self.spent.usd >= limit {
-                return Err(err("cost_cap", format!("{:.2}", self.spent.usd)));
-            }
-            if self.spent.usd > self.allowed {
-                // teurer als geschätzt: noch einmal fragen, nächste Frage erst beim Doppelten
-                if !self.confirm("cost", json!({ "usd": 0.0 }))? {
-                    return Err(err("cancelled", ""));
-                }
-                self.allowed = self.spent.usd * 2.0;
-            }
-            let mut reply = rt.block_on(self.send(&client, &params))?;
-            let s = cost_of(m, &reply.usage);
-            add(&mut self.spent, &s);
-            change_usage(&self.now, |u| {
-                add(&mut u.this_month, &s);
-                add(&mut u.total, &s);
-            });
-            if let Some(c) = &reply.container {
-                params = params.container(c.id.clone());
-            }
-            let stop = reply.stop_reason.clone();
-            let calls: Vec<ToolUseBlock> = reply.tool_uses().cloned().collect();
-            match stop {
-                Some(StopReason::SchemaEnforcementFailed) if schema_retries < 2 => {
-                    schema_retries += 1;
-                    continue;
-                }
-                Some(StopReason::Refusal) => {
-                    return Err(err("refusal", reply.text()));
-                }
-                Some(StopReason::MaxTokens) => return Err(err("no_result", "max_tokens")),
-                Some(StopReason::ModelContextWindowExceeded) => return Err(err("too_large", "")),
-                _ => {}
-            }
-            // leere Textblöcke lehnt die API ab; alles andere geht unverändert zurück
-            reply.content.retain(|b| !matches!(b, ContentBlock::Text(t) if t.text.is_empty()));
-            params = params.add_message(reply);
-            match stop {
+            let (p, reply) = self.meter.turn(&rt, &client, m, params)?;
+            params = p;
+            match reply.stop {
                 Some(StopReason::ToolUse) => {
                     let mut results: Vec<ToolResultBlockParam> = Vec::new();
-                    for c in &calls {
-                        check_cancel(self.id)?;
+                    for c in &reply.calls {
+                        check_cancel(self.meter.id)?;
                         results.push(self.call(c, lcsc, plan.class, self.light(m))?);
                     }
                     if self.done.is_some() || self.rejected.is_some() {
@@ -1324,90 +1604,16 @@ impl Job<'_> {
         Err(err("no_result", "max_turns"))
     }
 
-    // eine Antwort holen; Abbrechen wirkt sofort. Reißt der Datenstrom ab, wird die Anfrage wiederholt.
-    async fn send(&self, client: &Client, params: &MessageCreateParams) -> Result<Message, AiError> {
-        let id = self.id;
-        let cancelled = async move {
-            while JOB.load(Ordering::SeqCst) == id {
-                tokio::time::sleep(Duration::from_millis(150)).await;
-            }
-        };
-        tokio::pin!(cancelled);
-        let mut tries = 0;
-        loop {
-            let work = async {
-                let mut stream = client.messages().create_stream(params.clone()).accumulate().await.map_err(call_error)?;
-                while let Some(e) = stream.try_next().await.map_err(stream_error)? {
-                    self.show(&e);
-                }
-                stream.final_message().await.map_err(stream_error)
-            };
-            let r = tokio::select! {
-                r = work => r,
-                _ = &mut cancelled => return Err(err("cancelled", "")),
-            };
-            match r {
-                Err(e) if tries < 2 && matches!(e.code.as_str(), "overloaded" | "timeout") => {
-                    tries += 1;
-                    self.log("Die Claude-API ist ausgelastet, neuer Versuch …");
-                    tokio::select! {
-                        _ = tokio::time::sleep(Duration::from_secs(5 * tries)) => {}
-                        _ = &mut cancelled => return Err(err("cancelled", "")),
-                    }
-                }
-                r => return r,
-            }
-        }
-    }
-
-    // Web-Werkzeuge laufen auf dem Server: im Verlauf anzeigen
-    fn show(&self, e: &anthropic::types::messages::MessageStreamEvent) {
-        use anthropic::types::messages::MessageStreamEvent as E;
-        if let E::ContentBlockStart(s) = e {
-            match s.content_block.kind() {
-                "server_tool_use" => self.log("Sucht im Web …"),
-                "tool_use" => (self.emit)("ai-progress", json!({ "id": self.id, "step": "ai", "state": "busy", "text": "" })),
-                _ => {}
-            }
-        }
-    }
-
     fn call(&mut self, c: &ToolUseBlock, lcsc: &Value, class: Option<Class>, light: bool) -> Result<ToolResultBlockParam, AiError> {
         let v = &c.input;
         let g = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
-        let lib = self.order.lib.clone();
-        let full = v["full"].as_bool() == Some(true);
-        let short = |t: String, f: fn(&str) -> String| if full { aifind::dense(&t) } else { f(&t) };
+        if let Some(r) = look(self.meter, &self.order.lib, &self.texts, c) {
+            return Ok(match r {
+                Ok(t) => c.result(t),
+                Err(e) => c.error_result(e),
+            });
+        }
         let r: Result<String, String> = match c.name.as_str() {
-            "read_library" => {
-                self.log(format!("Liest Bibliothek {}", g("library")));
-                aipart::read_library(&lib, &g("library"), &g("filter"))
-            }
-            "read_symbol" => {
-                self.log(format!("Liest Symbol {}", g("symbol")));
-                aipart::read_symbol(&lib, &g("library"), &g("symbol")).map(|t| short(t, aifind::short_symbol))
-            }
-            "read_footprint" => {
-                self.log(format!("Liest Footprint {}", g("footprint")));
-                aipart::read_footprint(&lib, &g("library"), &g("footprint")).map(|t| short(t, aifind::short_footprint))
-            }
-            "search_kicad" => {
-                self.log(format!("Sucht in KiCad: {}", g("query")));
-                aipart::search_kicad(&g("kind"), &g("query"))
-            }
-            "read_kicad_symbol" => {
-                self.log(format!("Liest KiCad-Symbol {}", g("symbol")));
-                aipart::read_kicad_symbol(&g("library"), &g("symbol")).map(|t| short(t, aifind::short_symbol))
-            }
-            "read_kicad_footprint" => {
-                self.log(format!("Liest KiCad-Footprint {}", g("footprint")));
-                let (l, n) = (g("library"), g("footprint"));
-                aipart::read_kicad_footprint(&l, &n).or_else(|e| aisource::kicad_get(&l, &n).map_err(|_| e).and_then(|_| aipart::read_kicad_footprint(&l, &n))).map(|t| short(t, aifind::short_footprint))
-            }
-            "search_datasheet" => {
-                self.log(format!("Sucht im Datenblatt: {}", g("query")));
-                Ok(aifind::search_text(&self.texts, &g("query")))
-            }
             "read_datasheet_pages" => return Ok(self.pages(c, v)),
             "download_datasheet" => {
                 self.log("Lädt das Datenblatt des Herstellers");
@@ -1440,7 +1646,7 @@ impl Job<'_> {
                     return Ok(c.result(format!("Noch nicht zeichnen, das Programm hat online weitere Footprints gefunden. Passt einer davon, verwende ihn. Sonst start_drawing noch einmal aufrufen.\n{}", t)));
                 }
                 if symbol || footprint {
-                    self.allow_drawing(symbol, footprint, self.spent.usd + if footprint { 0.35 } else { 0.08 })?;
+                    self.allow_drawing(symbol, footprint, self.meter.usd() + if footprint { 0.35 } else { 0.08 })?;
                 }
                 if footprint && !self.drawing {
                     self.log("Zeichnet den Footprint selbst, höhere Denkstufe");
@@ -1467,7 +1673,7 @@ impl Job<'_> {
             "submit_part" if self.order.slot == 1 => {
                 let drawn = matches!(v["graphics"]["source"].as_str(), Some("pins" | "custom"));
                 if drawn && !self.symbol_ok {
-                    self.allow_drawing(true, false, self.spent.usd + 0.03)?;
+                    self.allow_drawing(true, false, self.meter.usd() + 0.03)?;
                 }
                 self.log("Prüft Symbol und Footprint");
                 self.pending = None;
@@ -1580,19 +1786,7 @@ impl Job<'_> {
                 None => return c.error_result("Es ist kein Datenblatt geladen."),
             }
         };
-        let (a, b) = (v["from"].as_u64().unwrap_or(1).max(1) as usize, v["to"].as_u64().unwrap_or(1).max(1) as usize);
-        if n == 0 || a > n || b < a {
-            return c.error_result(format!("Das Datenblatt hat {} Seiten.", n));
-        }
-        let b = b.min(n).min(a + PDF_MORE - 1);
-        self.log(format!("Liest Datenblatt, Seite {} bis {}", a, b));
-        match part_of_pdf(&path, a, b) {
-            Ok((data, last)) => {
-                let items: Vec<ToolResultBlockParamContentItem> = vec![TextBlockParam::new(format!("Seite {} bis {} von {}", a, last, n)).into(), pdf_block(&data, "Datenblatt").into()];
-                c.result(items)
-            }
-            Err(e) => c.error_result(e),
-        }
+        read_pages(self.meter, c, &path, n)
     }
 
     fn fetch_sheet(&mut self, c: &ToolUseBlock, url: &str) -> ToolResultBlockParam {
@@ -1624,7 +1818,7 @@ impl Job<'_> {
 
     fn ask_user(&self, reason: &str, suggestions: &[&str], new_library: &str) -> Result<String, AiError> {
         let all = aipart::libraries(&self.order.lib);
-        let a = self.wait_answer("ai-ask", json!({ "id": self.id, "reason": reason, "suggestions": suggestions, "libraries": all, "new_library": new_library }))?;
+        let a = self.meter.wait_answer("ai-ask", json!({ "id": self.meter.id, "reason": reason, "suggestions": suggestions, "libraries": all, "new_library": new_library }))?;
         self.log(format!("Bibliothek gewählt: {}", a));
         Ok(a)
     }

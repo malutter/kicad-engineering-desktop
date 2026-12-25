@@ -250,8 +250,8 @@ const LibDesk = {
         <div class="pd-grip lh-grip" id="lhGrip"></div>
       </div>
       <div class="card quick">
-        <button class="btn primary" id="lhNew"><span data-icon="plus"></span>Neues Bauteil …</button>
-        <button class="btn" id="lhAi"><span data-icon="ai"></span>Bauteil mit KI anlegen …</button>
+        <button class="btn primary" id="lhAi"><span data-icon="ai"></span>Bauteil mit KI anlegen …</button>
+        <button class="btn" id="lhNew"><span data-icon="plus"></span>Neues Bauteil …</button>
         <button class="btn" id="lhNewLib"><span data-icon="library"></span>Neue Bibliothek …</button>
         <button class="btn" id="lhStatus"><span data-icon="dot"></span>Bauteilstatus abfragen</button>
         <button class="btn" id="lhStock"><span data-icon="archive"></span>Eigenes Lager</button>
@@ -394,8 +394,8 @@ const LibDesk = {
     el.appendChild(h(`<div class="card parts-card lp-card">
       <div class="parts-tools">
         <div class="icon-bar">
-          <button class="btn primary" id="lpNew"><span data-icon="plus"></span>Neues Bauteil</button>
-          <button class="btn" id="lpAi"><span data-icon="ai"></span>Mit KI anlegen</button>
+          <button class="btn primary" id="lpAi"><span data-icon="ai"></span>Mit KI anlegen</button>
+          <button class="btn" id="lpNew"><span data-icon="plus"></span>Neues Bauteil</button>
           <span class="sep"></span>
           <button class="btn icon-btn" id="lpDup" title="Duplizieren (als neues Bauteil kopieren)"><span data-icon="duplicate"></span></button>
           <button class="btn icon-btn" id="lpRen" title="Umbenennen (F2)"><span data-icon="pencil"></span></button>
@@ -404,7 +404,7 @@ const LibDesk = {
           <span class="sep"></span>
           <button class="btn icon-btn" id="lpStatus" title="Bauteilstatus der markierten Bauteile abfragen"><span data-icon="dot"></span></button>
           <button class="btn icon-btn" id="lpDs" title="Datenblatt öffnen"><span data-icon="datasheet"></span></button>
-          <button class="btn icon-btn" id="lpKicad" title="KiCad starten, um Symbolgrafik und Pins im Symbol-Editor zu bearbeiten"><span data-icon="kicad"></span></button>
+          <button class="btn icon-btn" id="lpKicad" title="Symbol in KiCad bearbeiten (Symbol-Editor)"><span data-icon="kicad"></span></button>
           <span class="sep"></span>
           ${this.grids.lp.barHtml()}
         </div>
@@ -430,9 +430,9 @@ const LibDesk = {
     $('#lpMove').onclick = () => this.moveSel();
     $('#lpDel').onclick = () => this.deleteSel();
     $('#lpStatus').onclick = async () => {
-      if (!await partsAvailable()) return; this.status.sel = new Set(this.sel); App.go('libstatus'); this.queryStatus([...this.sel].map(k => this.find(k)).filter(Boolean)); };
+      if (await partsAvailable()) this.jumpToStatus([...this.sel].map(k => this.find(k)).filter(Boolean)); };
     $('#lpDs').onclick = () => this.cur && Parts.openDatasheet(this.cur);
-    $('#lpKicad').onclick = () => this.openKicad(this.cur);
+    $('#lpKicad').onclick = () => this.cur ? this.openEditor('symbol', this.cur) : this.startKicad();
     $('#lpSearch').oninput = e => { this.search = e.target.value.toLowerCase().trim(); this.renderList(); };
     $('#lpLib').onchange = e => { this.libFilter = e.target.value; this.renderList(); };
     $('#lpSt').onchange = e => { this.stFilter = e.target.value; this.renderList(); };
@@ -596,7 +596,7 @@ const LibDesk = {
       { label: n > 1 ? `${n} Bauteile löschen …` : 'Löschen …', icon: 'trash', key: 'Entf', danger: true, action: () => this.deleteSel() },
       '-',
       { header: 'Bauteilstatus' },
-      { label: 'Jetzt abfragen (LCSC / Mouser)', icon: 'refresh', disabled: Tools.querying(), action: () => { this.status.sel = new Set(this.sel); App.go('libstatus'); this.queryStatus(list); } },
+      { label: 'Jetzt abfragen (LCSC / Mouser)', icon: 'refresh', disabled: Tools.querying(), action: () => this.jumpToStatus(list) },
       ...LC_ORDER.map(s => ({ label: 'Setzen: ' + LIFECYCLE[s].label, icon: LIFECYCLE[s].ic, action: () => this.setStatus(list, s) })),
       { label: 'Zurück auf automatisch', icon: 'auto', action: () => this.setStatus(list, '') },
       '-',
@@ -605,6 +605,7 @@ const LibDesk = {
       { label: 'Alle Bauteile einklappen', icon: 'chevRight', disabled: !this.rows.some(x => x._alt.length && this.expanded.has(partKey(x))), action: () => this.collapseAll() },
       ...(p ? [
         '-',
+        ...this.kicadItems(p),
         { label: 'Im Engineering Desktop zeigen', icon: 'chip', disabled: p._np, action: () => this.showInEng(p) },
         { label: 'Symbolbibliothek im Explorer zeigen', icon: 'folder', action: () => showInExplorer(P.join(App.lib, 'symbols', p.library + '.kicad_sym')) },
       ] : []),
@@ -635,7 +636,7 @@ const LibDesk = {
       $$('[data-a]', el).forEach(b => b.onclick = e => {
         const list = [...this.sel].map(k => this.find(k)).filter(Boolean);
         const a = b.dataset.a;
-        if (a === 'status') { this.status.sel = new Set(this.sel); App.go('libstatus'); this.queryStatus(list); }
+        if (a === 'status') this.jumpToStatus(list);
         else if (a === 'set') { const r = b.getBoundingClientRect(); contextMenu(r.left, r.bottom + 4, [...LC_ORDER.map(s => ({ label: LIFECYCLE[s].label, icon: LIFECYCLE[s].ic, action: () => this.setStatus(list, s) })), { label: 'automatisch', icon: 'auto', action: () => this.setStatus(list, '') }]); e.stopPropagation(); }
         else if (a === 'field') this.bulkField(list);
         else if (a === 'move') this.moveSel();
@@ -1182,13 +1183,39 @@ const LibDesk = {
     } catch (e) { msg.warn('Das Feld konnte nicht gesetzt werden:\n' + e); }
   },
 
-  async openKicad(p) {
+  async startKicad() {
     const k = (App.ov && App.ov.kicads) || [];
     if (!k.length) { KiCad.offer(); return; }
-    if (p) await copyText(p.symbol);
-    try { await invoke('start_program', { path: k[0].kicad_exe }); }
-    catch (e) { msg.warn('KiCad konnte nicht gestartet werden:\n' + e); return; }
-    msg.info(p ? `KiCad wird gestartet. Dort „Symbol-Editor“ öffnen und in der Bibliothek „${p.library}“ das Symbol „${p.symbol}“ wählen (der Name ist bereits in der Zwischenablage, Strg+V in das Suchfeld).\n\nNach dem Speichern in KiCad hier mit F5 neu einlesen.` : 'KiCad wird gestartet. Symbole bearbeitet man dort im Symbol-Editor; danach hier mit F5 neu einlesen.');
+    try { await invoke('start_program', { path: k[0].kicad_exe }); status('KiCad wird gestartet …'); }
+    catch (e) { msg.warn('KiCad konnte nicht gestartet werden:\n' + e); }
+  },
+
+  // Einträge fürs Kontextmenü eines Bauteils: Symbol und Footprint in den Editoren von KiCad öffnen
+  kicadItems(p) {
+    const off = !KiCad.ok() || !!this.kicadBusy;
+    return [
+      { label: 'Symbol in KiCad bearbeiten', icon: 'kicad', disabled: off, action: () => this.openEditor('symbol', p) },
+      { label: 'Footprint in KiCad bearbeiten', icon: 'kicad', disabled: off || !/^[^:]+:.+/.test(prop(p, 'Footprint').trim()), action: () => this.openEditor('footprint', p) },
+    ];
+  },
+  // kind: symbol | footprint
+  async openEditor(kind, p) {
+    if (!((App.ov && App.ov.kicads) || []).length) { KiCad.offer(); return; }
+    if (this.kicadBusy || !await this.confirmLeave()) return;
+    const fp = prop(p, 'Footprint').trim(), i = fp.indexOf(':');
+    const [library, name] = kind === 'symbol' ? [p.library, p.symbol] : [fp.slice(0, i), fp.slice(i + 1)];
+    const editor = kind === 'symbol' ? 'Symbol-Editor' : 'Footprint-Editor';
+    this.kicadBusy = true;
+    status(`${editor} von KiCad wird geöffnet …`);
+    $('#statusDot').classList.add('busy');
+    let r, bad;
+    try { r = await invoke('open_kicad_editor', { kind, library, name }); }
+    catch (e) { bad = String(e); }
+    this.kicadBusy = false;
+    if (!this.status.running) $('#statusDot').classList.remove('busy');
+    if (bad) { status(`${editor} nicht geöffnet`); msg.warn(bad); return; }
+    status(`${name} im ${editor} geöffnet, nach dem Speichern in KiCad hier mit F5 neu einlesen`);
+    if (r === 'search') msg.info(`Der ${editor} ist offen. „${library}:${name}“ steht dort im Suchfeld des Bibliotheksbaums, bitte mit der Eingabetaste oder einem Doppelklick öffnen.\n\nNach dem Speichern in KiCad hier mit F5 neu einlesen.`);
   },
 
   // ================================================================== Seite: eigenes Lager
@@ -1271,6 +1298,7 @@ const LibDesk = {
           { label: 'Lagerort und Meldebestand …', icon: 'archive', action: () => this.metaDialog(p) },
           '-',
           { label: 'Bauteil bearbeiten', icon: 'pencil', action: () => this.edit(p) },
+          ...this.kicadItems(p),
           { label: 'Im Engineering Desktop zeigen', icon: 'chip', disabled: p._np, action: () => this.showInEng(p) },
           { label: 'Nicht mehr erfassen', icon: 'x', disabled: Lager.get(p) < 0, action: async () => { await StockMeta.book(p, { abs: -1, note: 'nicht mehr erfasst' }); this.renderStock(); } },
         ]);
@@ -1487,6 +1515,7 @@ const LibDesk = {
           ...LC_ORDER.map(s => ({ label: LIFECYCLE[s].label, icon: LIFECYCLE[s].ic, action: () => this.setStatus(l, s) })),
           { label: 'Zurück auf automatisch', icon: 'auto', action: () => this.setStatus(l, '') },
           '-', { label: 'Bauteil bearbeiten', icon: 'pencil', action: () => this.edit(p) },
+          ...this.kicadItems(p),
           { label: 'Im Engineering Desktop zeigen', icon: 'chip', disabled: p._np, action: () => this.showInEng(p) },
         ]);
       };
@@ -1579,6 +1608,26 @@ const LibDesk = {
     if (!this.status.running || this.status.stop) return;
     this.status.stop = true;
     invoke('cancel_part_status').catch(() => {}).then(this.status.cancel);     // beendet auch das Warten auf das Limit von Mouser
+  },
+
+  // Bauteile im Reiter Bauteilstatus oben in der Tabelle zeigen und abfragen. Suche, Filter und eingeklappte
+  // Bibliotheken würden sie verdecken und werden deshalb zurückgesetzt
+  async jumpToStatus(list) {
+    if (!list.length) return;
+    const st = this.status;
+    st.sel = new Set(list.map(partKey)); st.anchor = partKey(list[0]);
+    st.search = ''; st.filter = '';
+    list.forEach(p => this.grids.st.collapsed.delete(p.library));
+    if (App.page !== 'libstatus') await App.go('libstatus');
+    if (App.page !== 'libstatus') return;
+    list = list.map(p => this.find(partKey(p))).filter(Boolean);     // beim Öffnen des Reiters neu eingelesen
+    $('#stSearch').value = '';
+    this.renderStatus();
+    this.queryStatus(list);
+    const first = this.statusRows.findIndex(p => st.sel.has(partKey(p)));
+    const tr = $(`#stBody tr.item[data-r="${first}"]`);
+    if (tr) scrollRowTop($('#stWrap'), tr);
+    $('#stWrap').focus({ preventScroll: true });
   },
 
   async queryStatus(list) {
@@ -1837,8 +1886,9 @@ const LibDesk = {
         if (!p) return;
         contextMenu(e.clientX, e.clientY, [
           { label: 'Bauteil bearbeiten', icon: 'pencil', bold: true, action: () => this.edit(p) },
+          ...this.kicadItems(p),
           { label: 'Im Engineering Desktop zeigen', icon: 'chip', disabled: p._np, action: () => this.showInEng(p) },
-          { label: 'Status abfragen', icon: 'refresh', disabled: Tools.querying(), action: () => { this.status.sel = new Set([x.key]); this.queryStatus([p]); } },
+          { label: 'Status abfragen', icon: 'refresh', disabled: Tools.querying(), action: () => this.jumpToStatus([p]) },
           { label: 'Datenblatt öffnen', icon: 'datasheet', action: () => Parts.openDatasheet(p) },
         ]);
       };

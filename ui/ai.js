@@ -1,4 +1,4 @@
-// Bauteil mit KI anlegen: Fenster (Eingabe, Fortschritt, Rückfrage, Vorschau, Ergebnis) und der Bereich „KI-Zugriff“ in den Einstellungen.
+// Bauteil mit KI anlegen: Fenster (Eingabe, Auswahl des Bauteils, Fortschritt, Rückfrage, Vorschau, Ergebnis) und der Bereich „KI-Zugriff“ in den Einstellungen.
 // Der Ablauf selbst steckt in src-tauri/src/ai.rs. In die Bibliothek geschrieben wird erst nach „Speichern“ in der Vorschau.
 const AI_KEYS_URL = 'https://platform.claude.com/settings/keys';
 const AI_BILLING_URL = 'https://platform.claude.com/settings/billing';
@@ -19,10 +19,12 @@ const AI_ERRORS = {
   timeout: ['Keine Antwort von Claude', 'Die Verbindung wurde wegen Zeitüberschreitung beendet. Bitte erneut versuchen.', []],
   offline: ['Keine Verbindung zu Claude', 'Bitte die Internetverbindung, Firewall und Proxy prüfen.', []],
   cancelled: ['Abgebrochen', 'Die Neuanlage wurde abgebrochen.', []],
-  md_missing: ['Die MD-Dateien fehlen', 'Der eingestellte Ordner mit den MD-Dateien kann nicht gelesen werden. Bitte den Pfad prüfen oder auf die mitgelieferten Dateien zurücksetzen.', ['settings']],
   bad_number: ['Keine gültige LCSC-Nummer', 'Eine LCSC-Nummer beginnt mit C, danach folgen nur Ziffern, zum Beispiel C25744.', []],
   duplicate: ['Das Bauteil ist schon in der Bibliothek', 'Die LCSC-Nummer oder Herstellernummer gehört schon zu diesem Bauteil:', ['show']],
   slot: ['Das vorhandene Bauteil passt nicht', 'Bei diesem Bauteil lässt sich die Quelle nicht eintragen.', []],
+  not_found: ['Kein passendes Bauteil gefunden', 'Bitte genauer beschreiben, zum Beispiel mit Wert, Bauform und Hersteller, oder die MPN oder LCSC-Nummer eingeben.', []],
+  declined: ['Die KI hat nichts geändert', '', []],
+  draft_gone: ['Der Entwurf ist nicht mehr vorhanden', 'Bitte das Bauteil neu anlegen.', []],
   lcsc_unknown: ['LCSC kennt die Nummer nicht', 'Bitte die Nummer auf der Produktseite von LCSC prüfen.', []],
   lcsc: ['Keine Daten von LCSC', 'Die Abfrage bei LCSC ist fehlgeschlagen. Bitte erneut versuchen.', []],
   rejected: ['Die KI hat das Bauteil abgelehnt', 'Begründung:', []],
@@ -33,9 +35,12 @@ const AI_ERRORS = {
 };
 // Einzelheiten, die nur der Fehlersuche dienen und nicht angezeigt werden
 const AI_QUIET = ['no_key', 'key_read', 'cancelled', 'cost_cap', 'no_result', 'too_large', 'bad_number'];
+// Einzelheiten sind Text für den Nutzer statt einer technischen Meldung
+const AI_OWN = ['duplicate', 'slot', 'rejected', 'not_found', 'declined'];
+const AI_TEXT_MAX = 500, AI_WISH_MAX = 2000;
 
 const AI_STEPS = [
-  ['access', 'KI-Zugriff und MD-Dateien'],
+  ['access', 'KI-Zugriff'],
   ['duplicate', 'Duplikate in der Bibliothek'],
   ['lcsc', 'Daten von LCSC'],
   ['mouser', 'Daten von Mouser'],
@@ -44,15 +49,16 @@ const AI_STEPS = [
   ['check', 'Ergebnis geprüft'],
 ];
 
+const AI_KINDS = { new: 'Neuanlage', source2: '2. Quelle', source3: '3. Quelle', identify: 'Bauteil erkennen', change: 'Änderung', test: 'Verbindung prüfen' };
+
 const AiPart = {
   win: null,       // offenes Fenster
   job: 0,          // Nummer des laufenden Auftrags
-  view: '',        // form | run | ask | error | preview | saving | done
+  view: '',        // form | pick | run | ask | error | preview | saving | done
   form: null,      // letzte Eingaben
 
   usd(v) { const n = Number(v || 0); return '$' + (n > 0 && n < 0.01 ? Math.max(n, 0.0001).toFixed(4) : n.toFixed(2)); },   // Haiku kostet oft unter einem Cent
   error(e) { return e && e.code ? e : { code: 'api', detail: String((e && e.message) || e || '') }; },
-  parseNo(t) { const m = String(t || '').trim().match(/^(?:https?:\/\/\S*?[_/])?(C\d{2,10})(?:\.html\S*)?$/i); return m ? m[1].toUpperCase() : ''; },
   modelName(s) { return s.model === 'auto' ? 'Automatisch' : (s.models.find(x => x.id === s.model) || {}).name || s.model; },
   // Ab der 2. Quelle: belegt, wenn eines der Felder gefüllt ist
   used(p, n) { return altSources(p).some(a => a.n === n); },
@@ -66,15 +72,15 @@ const AiPart = {
     let st;
     try { st = await invoke('ai_status', { now: fmtDate(Date.now()) }); }
     catch (e) { msg.error(String(e)); return; }
-    if (!st.has_key || !st.md_ok) { this.shortError(st.has_key ? 'md_missing' : 'no_key', st.has_key ? st.md_path : ''); return; }
+    if (!st.has_key) { this.shortError('no_key', ''); return; }
     this.status = st;
-    this.form = { lcsc: '', slot: 1, part: p || null };
+    this.form = { text: '', slot: 1, part: p || null };
     const w = h(`<div class="backdrop"><div class="dialog ai-dlg" role="dialog"><div class="ai-head"><span class="ai-ic">${icon('ai')}</span><div><div class="d-title">Bauteil mit KI anlegen</div><div class="ai-sub muted small"></div></div></div><div class="ai-body"></div><div class="d-buttons"></div></div></div>`);
     this.win = w;
     this.onKey = e => {
       if (e.key !== 'Escape' || $('#modalLayer').lastElementChild !== w) return;
       e.preventDefault(); e.stopPropagation();
-      if (this.view === 'form' || this.view === 'error' || this.view === 'done') this.close();
+      if (['form', 'pick', 'error', 'done'].includes(this.view)) this.close();
       else if (this.view === 'preview') this.discard();
     };
     document.addEventListener('keydown', this.onKey, true);
@@ -116,7 +122,8 @@ const AiPart = {
   showForm() {
     const f = this.form;
     const el = h(`<div class="ai-form">
-      <label class="ai-l"><span>LCSC-Nummer:</span><input class="field" id="aiNo" value="${esc(f.lcsc)}" placeholder="z. B. C25744" spellcheck="false" autocomplete="off"></label>
+      <label class="ai-l"><span>Bauteil:</span><input class="field" id="aiNo" value="${esc(f.text)}" maxlength="${AI_TEXT_MAX}" placeholder="LCSC-Nummer, MPN, Link oder Beschreibung" spellcheck="false" autocomplete="off"></label>
+      <div class="ai-l ai-eg muted small"><span></span><div>Zum Beispiel C25744, TPS54302DDCR oder „100 nF 16 V X7R 0402“</div></div>
       <div class="ai-l"><span>Art:</span><div class="seg" id="aiSlot"><button data-n="1">Neuanlage</button><button data-n="2">2. Quelle</button><button data-n="3">3. Quelle</button></div></div>
       <div class="ai-pick" id="aiPick"><label class="ai-l"><span>Vorhandenes Bauteil:</span><input class="field" id="aiFind" placeholder="Name, Wert, MPN oder LCSC-Nummer suchen" spellcheck="false" autocomplete="off"></label><div class="ai-list" id="aiList" role="listbox"></div></div>
       <div class="info-box" id="aiInfo"></div>
@@ -145,7 +152,7 @@ const AiPart = {
       if (f.part && problem(f.part)) f.part = null;
       $$('#aiSlot button', el).forEach(b => b.classList.toggle('on', Number(b.dataset.n) === n));
       $('#aiPick', el).hidden = n === 1;
-      $('#aiInfo', el).innerHTML = paras(n === 1
+      $('#aiInfo', el).innerHTML = paras('Die KI sucht das gemeinte Bauteil heraus, du bestätigst es. Eine LCSC-Nummer oder vollständige MPN findet das Programm auch ohne KI.', n === 1
         ? 'Das Programm prüft auf Duplikate, holt die Daten von LCSC und Mouser und lädt das Datenblatt. Gibt es ein ähnliches Bauteil, übernimmt es dessen Symbol und füllt die Felder selbst. Die KI ergänzt nur, was fehlt. Muss sie zeichnen oder wird es teurer als eingestellt, fragt das Programm vorher.'
         : 'Die KI vergleicht Gehäuse und Pinbelegung beider Datenblätter. Passen sie, kommen nur die Felder der weiteren Quelle zum vorhandenen Symbol dazu.',
       'Gespeichert wird erst, wenn du die Vorschau bestätigst.', `Modell: ${this.modelName(this.status)} · Kostengrenze ${this.usd(this.status.max_cost)} pro Bauteil`);
@@ -153,56 +160,135 @@ const AiPart = {
       if (n !== 1) { rows(); const on = $('.ai-it.on', list); if (on) on.scrollIntoView({ block: 'nearest' }); }
     };
     const start = () => {
-      f.lcsc = this.parseNo(no.value);
-      if (!f.lcsc) { err.textContent = no.value.trim() ? 'Eine LCSC-Nummer beginnt mit C, danach folgen nur Ziffern, zum Beispiel C25744.' : 'Bitte die LCSC-Nummer eintragen.'; no.focus(); return; }
+      f.text = no.value.trim();
+      if (!f.text) { err.textContent = 'Bitte eingeben, welches Bauteil angelegt werden soll.'; no.focus(); return; }
       if (f.slot !== 1 && !f.part) { err.textContent = 'Bitte das vorhandene Bauteil auswählen.'; find.focus(); return; }
       if (Tools.running) { err.textContent = 'Im Reiter Werkzeuge läuft gerade eine Aufgabe. Bitte warten, bis sie fertig ist.'; return; }
-      this.run();
+      this.identify();
     };
     $$('#aiSlot button', el).forEach(b => b.onclick = () => setSlot(Number(b.dataset.n)));
     find.addEventListener('input', rows);
     no.addEventListener('input', () => { err.textContent = ''; });
     [no, find].forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); start(); } }));
-    this.show('form', 'Aus einer LCSC-Nummer entstehen Symbol, Footprint und Felder', el, [{ label: 'Starten', primary: true, fn: start }, { label: 'Abbrechen', fn: () => this.close() }]);
+    this.show('form', 'Symbol, Footprint und Felder nach den Angaben des Herstellers', el, [{ label: 'Bauteil suchen', primary: true, fn: start }, { label: 'Abbrechen', fn: () => this.close() }]);
     setSlot(f.slot);
     no.focus(); no.select();
   },
 
   // ------------------------------------------------------------ Ablauf
-  async run() {
-    const f = this.form;
-    this.steps = {}; this.logs = []; this.spent = 0; this.cancelling = false;
+  // Einen Auftrag im Fenster ausführen. Ergebnis: { r }, { bad } oder null, wenn das Fenster inzwischen zu ist
+  async work(steps, sub, before, call) {
+    this.stepList = steps; this.sub = sub;
+    this.steps = {}; this.logs = []; this.spent = before; this.cancelling = false;
     this.t0 = Date.now();
     this.job = 0;
     this.showRun();
     const w = this.win;
     let r, bad;
-    try {
-      r = await invoke('ai_start', { req: {
-        lib: App.lib, lcsc: f.lcsc, slot: f.slot, library: f.slot === 1 ? '' : f.part.library, symbol: f.slot === 1 ? '' : f.part.symbol,
-        qty: Tools.priceQty(), now: fmtDate(Date.now()), lang: I18N.lang === 'en' ? 'en' : 'de',
-      } });
-    } catch (e) { bad = this.error(e); }
+    try { r = await call(); }
+    catch (e) { bad = this.error(e); }
     clearInterval(this.timer);
-    if (this.win !== w) return;
-    if (bad) { if (bad.code === 'cancelled') { this.showForm(); status('Neuanlage mit KI abgebrochen, nichts gespeichert'); } else this.showError(bad); return; }
-    this.result = r;
+    return this.win === w ? { r, bad } : null;
+  },
+  lang() { return I18N.lang === 'en' ? 'en' : 'de'; },
+
+  // Gemeintes Bauteil zur Eingabe finden; angelegt wird erst nach der Bestätigung
+  async identify() {
+    const f = this.form;
+    this.found = null;
+    const x = await this.work([['ai', 'Bauteil erkennen']], f.text, 0, () => invoke('ai_identify', { req: { lib: App.lib, text: f.text, qty: Tools.priceQty(), now: fmtDate(Date.now()), lang: this.lang() } }));
+    if (!x) return;
+    if (x.bad) { if (x.bad.code === 'cancelled') this.showForm(); else this.showError(x.bad); return; }
+    this.found = x.r;
+    this.showPick();
+  },
+
+  // ------------------------------------------------------------ Bauteil bestätigen
+  showPick() {
+    const r = this.found, f = this.form, list = r.candidates;
+    const one = list.length === 1;
+    const free = list.filter(c => !c.existing);
+    let sel = one && free.length ? list[0] : null;
+    const el = h(`<div class="ai-cands">${r.note ? `<div class="ai-reason" data-no-i18n>${esc(r.note)}</div>` : ''}<div class="ai-cl" role="radiogroup"></div></div>`);
+    const box = $('.ai-cl', el);
+    const mark = () => {
+      $$('.ai-cand', box).forEach((n, i) => { const on = list[i] === sel; n.classList.toggle('on', on); n.setAttribute('aria-checked', String(on)); });
+      const b = $('.d-buttons .btn.primary', this.win);
+      if (b) b.disabled = !sel;
+    };
+    const go = () => { if (sel) { this.pick = sel; this.run(); } };
+    list.forEach(c => {
+      const e = c.existing;
+      const facts = [c.maker, c.package].filter(Boolean).join(' · ');
+      const n = h(`<div class="ai-cand${e ? ' off' : ''}" role="radio" tabindex="${e ? -1 : 0}"><span class="ai-dot"></span><div class="ai-cb">
+        <div class="ai-ct"><b class="selectable" data-no-i18n>${esc(c.mpn || c.lcsc)}</b><span class="muted" data-no-i18n>${esc(facts)}</span></div>
+        <div class="ai-cd" data-no-i18n>${esc(c.description || c.category)}</div>
+        ${c.reason ? `<div class="ai-cw muted small" data-no-i18n>${esc(c.reason)}</div>` : ''}
+        <div class="ai-cm small"><a href="#" data-href="https://www.lcsc.com/product-detail/${esc(c.lcsc)}.html" title="Produktseite bei LCSC öffnen" data-no-i18n>${esc(c.lcsc)}</a>${c.stock == null ? '' : `<span class="muted">${esc(c.stock > 0 ? `${nf0.format(c.stock)} Stück bei LCSC` : 'bei LCSC nicht auf Lager')}</span>`}${c.price ? `<span class="muted" data-no-i18n>${esc(c.price)}</span>` : ''}</div>
+        ${e ? `<div class="ai-ce small"><span>Schon in der Bibliothek:</span> <b data-no-i18n>${esc(e.library + ':' + e.symbol)}</b><button class="btn small">Bauteil zeigen</button></div>` : ''}</div></div>`);
+      if (e) $('.ai-ce button', n).onclick = () => { this.close(); this.showPart(e.library + ':' + e.symbol); };
+      else {
+        n.onclick = ev => { if (ev.target.closest('a')) return; sel = c; mark(); };
+        n.ondblclick = ev => { if (!ev.target.closest('a')) go(); };
+        n.onkeydown = ev => { if (ev.target !== n) return; if (ev.key === ' ') { ev.preventDefault(); sel = c; mark(); } else if (ev.key === 'Enter') { ev.preventDefault(); sel = c; mark(); go(); } };
+      }
+      box.appendChild(n);
+    });
+    const ask = !free.length ? (one ? 'Dieses Bauteil gibt es schon' : 'Diese Bauteile gibt es schon') : one ? (r.sure ? 'Ist dieses Bauteil gemeint?' : 'Die KI ist sich nicht sicher. Ist dieses Bauteil gemeint?') : 'Welches Bauteil ist gemeint?';
+    this.show('pick', ask, el, [
+      { label: 'Zurück zur Eingabe', left: true, fn: () => this.showForm() },
+      { label: f.slot === 1 ? 'Bestätigen und anlegen' : 'Bestätigen und prüfen', primary: true, disabled: !sel, fn: go },
+      { label: 'Abbrechen', fn: () => this.close() },
+    ]);
+    if (r.usd) $('.ai-cands', this.win).appendChild(h(`<div class="muted small ai-c">${esc(`Kosten bisher: etwa ${this.usd(r.usd)}`)}</div>`));
+    mark();
+  },
+
+  async run() {
+    const f = this.form, before = this.found.usd || 0;
+    this.wish = ''; this.wishError = null;
+    const x = await this.work(AI_STEPS, this.runSub(), before, () => invoke('ai_start', { req: {
+      lib: App.lib, lcsc: this.pick.lcsc, slot: f.slot, library: f.slot === 1 ? '' : f.part.library, symbol: f.slot === 1 ? '' : f.part.symbol,
+      qty: Tools.priceQty(), before, now: fmtDate(Date.now()), lang: this.lang(),
+    } }));
+    if (!x) return;
+    if (x.bad) { if (x.bad.code === 'cancelled') { this.showForm(); status('Neuanlage mit KI abgebrochen, nichts gespeichert'); } else this.showError(x.bad); return; }
+    this.result = x.r;
     this.showPreview();
+  },
+  // Entwurf nach dem Wunsch des Nutzers ändern; scheitert es, bleibt der bisherige stehen
+  async change(wish) {
+    this.wish = wish; this.wishError = null;
+    const r = this.result;
+    const x = await this.work([['ai', 'Entwurf ändern']], this.runSub(), r.usd, () => invoke('ai_change', { id: r.id, wish, now: fmtDate(Date.now()) }));
+    if (!x) return;
+    if (x.bad) {
+      r.usd = Math.max(r.usd, this.spent);
+      if (x.bad.code !== 'cancelled') this.wishError = x.bad;
+    } else { this.result = x.r; this.wish = ''; }
+    this.showPreview(!!this.wishError);
+    if (!x.bad) status('Entwurf geändert, noch nicht gespeichert');
+  },
+  async undoChange() {
+    try { this.result = await invoke('ai_undo', { id: this.result.id }); this.wishError = null; }
+    catch (e) { this.wishError = this.error(e); }
+    this.showPreview(!!this.wishError);
   },
   runSub() {
     const f = this.form;
-    return f.slot === 1 ? `${f.lcsc} · Neuanlage` : `${f.lcsc} · ${f.slot}. Quelle für ${f.part.symbol}`;
+    const n = this.pick ? this.pick.lcsc : f.text;
+    return f.slot === 1 ? `${n} · Neuanlage` : `${n} · ${f.slot}. Quelle für ${f.part.symbol}`;
   },
   showRun() {
-    const el = h(`<div class="ai-run"><div class="ai-steps">${AI_STEPS.map(([k, t]) => `<div class="ai-step" data-s="${k}"><span class="ai-st"></span><span class="ai-t">${esc(t)}</span><span class="ai-x muted small"></span></div>`).join('')}</div>
+    const el = h(`<div class="ai-run"><div class="ai-steps">${this.stepList.map(([k, t]) => `<div class="ai-step" data-s="${k}"><span class="ai-st"></span><span class="ai-t">${esc(t)}</span><span class="ai-x muted small"></span></div>`).join('')}</div>
       <div class="ai-log" id="aiLog" hidden></div><div class="ai-meter muted small"><span id="aiTime"></span><span id="aiCost"></span></div></div>`);
-    this.show('run', this.runSub(), el, [{ label: 'Abbrechen', fn: e => {
+    this.show('run', this.sub, el, [{ label: 'Abbrechen', fn: e => {
       this.cancelling = true;
       e.target.disabled = true; e.target.textContent = 'Wird abgebrochen …';
       invoke('ai_cancel');
     } }]);
     if (this.cancelling) $('.d-buttons .btn', this.win).disabled = true;
-    AI_STEPS.forEach(([k]) => this.drawStep(k));
+    this.stepList.forEach(([k]) => this.drawStep(k));
     this.drawLog();
     const tick = () => {
       const s = Math.floor((Date.now() - this.t0) / 1000), t = $('#aiTime', el);
@@ -277,7 +363,7 @@ const AiPart = {
     const stop = { label: 'Abbrechen', fn: () => { this.cancelling = true; invoke('ai_cancel'); this.showRun(); } };
     const page = (title, texts, buttons, extra) => {
       const el = h(`<div class="ai-error"><div class="d-icon warning">${icon('alert')}</div><div class="ai-et"><div class="d-title">${esc(title)}</div>${paras(...texts.filter(Boolean))}${extra || ''}${[cost, spent].filter(Boolean).map(t => `<div class="muted small ai-c">${esc(t)}</div>`).join('')}</div></div>`);
-      this.show('ask', this.runSub(), el, buttons);
+      this.show('ask', this.sub, el, buttons);
     };
     if (a.kind === 'easyeda') {
       page('Footprint von EasyEDA/LCSC übernehmen?', [
@@ -302,8 +388,7 @@ const AiPart = {
   errorBody(e) {
     const [title, text] = AI_ERRORS[e.code] || AI_ERRORS.api;
     const cap = e.code === 'cost_cap' && this.status ? ` (${this.usd(this.status.max_cost)})` : '';
-    const own = ['duplicate', 'slot', 'rejected'].includes(e.code);   // Text für den Nutzer statt technischer Meldung
-    return { title: title + cap, html: paras(text) + (e.detail && !AI_QUIET.includes(e.code) ? `<div class="${own ? 'ai-why' : 'ai-raw mono small'} selectable"${e.code === 'slot' ? '' : ' data-no-i18n'}>${esc(e.detail)}</div>` : '') };
+    return { title: title + cap, html: (text ? paras(text) : '') + (e.detail && !AI_QUIET.includes(e.code) ? `<div class="${AI_OWN.includes(e.code) ? 'ai-why' : 'ai-raw mono small'} selectable"${e.code === 'slot' ? '' : ' data-no-i18n'}>${esc(e.detail)}</div>` : '') };
   },
   acts(code, detail) {
     const k = String(detail || '').replace(/ \([^()]*\)$/, '');
@@ -319,13 +404,14 @@ const AiPart = {
   },
   showError(e) {
     const b = this.errorBody(e);
-    const el = h(`<div class="ai-error"><div class="d-icon ${['duplicate', 'slot', 'rejected'].includes(e.code) ? 'warning' : 'error'}">${icon('alert')}</div><div class="ai-et"><div class="d-title">${esc(b.title)}</div>${b.html}<div class="d-p muted">In der Bibliothek wurde nichts geändert.</div>${this.spent ? `<div class="muted small ai-c">${esc(`Kosten bisher: etwa ${this.usd(this.spent)}`)}</div>` : ''}</div></div>`);
+    const el = h(`<div class="ai-error"><div class="d-icon ${AI_OWN.includes(e.code) ? 'warning' : 'error'}">${icon('alert')}</div><div class="ai-et"><div class="d-title">${esc(b.title)}</div>${b.html}<div class="d-p muted">In der Bibliothek wurde nichts geändert.</div>${this.spent ? `<div class="muted small ai-c">${esc(`Kosten bisher: etwa ${this.usd(this.spent)}`)}</div>` : ''}</div></div>`);
     const acts = this.acts(e.code, e.detail).map(a => Object.assign(a, { left: true }));
-    this.show('error', this.runSub(), el, [...acts.slice(0, 1), { label: 'Zurück zur Eingabe', primary: true, fn: () => this.showForm() }, { label: 'Schließen', fn: () => this.close() }]);
+    this.show('error', this.sub, el, [...acts.slice(0, 1), { label: 'Zurück zur Eingabe', primary: true, fn: () => this.showForm() }, { label: 'Schließen', fn: () => this.close() }]);
   },
 
   // ------------------------------------------------------------ Vorschau
-  showPreview() {
+  // toWish: zum Änderungswunsch rollen (nach einer Meldung dazu)
+  showPreview(toWish) {
     const r = this.result, d = r.draft, f = this.form;
     const neu = d.slot === 1;
     const pins = d.pins || [];
@@ -335,6 +421,7 @@ const AiPart = {
       ${(d.uncertain || []).length ? `<div class="ai-unsure"><div class="ai-h">Unsichere Werte, bitte prüfen</div>${d.uncertain.map(t => line('alert', 'warn', t, true)).join('')}</div>` : ''}
       <div class="ed-pv ai-pv"><div class="ed-pv-c"><div class="ed-pv-l">Symbol</div><div class="pd-img" id="aiSym"><span class="muted small">Symbol wird gezeichnet …</span></div></div>
         <div class="ed-pv-c"><div class="ed-pv-l">Footprint<span class="muted" data-no-i18n>${esc(d.footprint)}</span></div><div class="pd-img" id="aiFp"><span class="muted small">Footprint wird gezeichnet …</span></div></div></div>
+      ${neu ? this.wishHtml(r) : ''}
       <div class="ai-cols"><div><div class="ai-h">${neu ? 'Felder' : 'Neue Felder am vorhandenen Bauteil'}</div>
         <table class="ai-tab"><tbody>${d.fields.map(x => `<tr><td data-no-i18n>${esc(x.name)}</td><td class="selectable" data-no-i18n>${esc(x.value)}</td></tr>`).join('')}</tbody></table></div>
         <div><div class="ai-h">Prüfergebnis</div>${d.checks.map(c => line(c.state === 'ok' ? 'check' : 'alert', c.state, c.text)).join('')}
@@ -342,6 +429,7 @@ const AiPart = {
           ${pins.length ? `<details class="ai-pins"><summary>${esc(`Pinbelegung (${pins.length} Pins)`)}</summary><table class="ai-tab"><thead><tr><th>Pin</th><th>Symbol</th><th>Datenblatt</th></tr></thead><tbody>${pins.map(p => `<tr><td data-no-i18n>${esc(p.number)}</td><td data-no-i18n>${esc(p.symbol)}</td><td data-no-i18n>${esc(p.datasheet)}</td></tr>`).join('')}</tbody></table></details>` : ''}
           ${d.report ? `<div class="ai-h">Bericht der KI</div><div class="ai-rep selectable" data-no-i18n>${esc(d.report)}</div>` : ''}</div></div></div>`);
     this.show('preview', `${this.runSub()} · ${this.costText(r)}`, el, [{ label: 'Speichern', primary: true, fn: () => this.save() }, { label: 'Verwerfen', fn: () => this.discard() }], true);
+    if (neu) this.bindWish(el, toWish);
     const put = (id, svg, none) => {
       const b = $('#' + id, el);
       if (!svg) { b.innerHTML = `<span class="muted small">${esc(none || 'Keine Vorschau')}</span>`; return; }
@@ -355,6 +443,26 @@ const AiPart = {
       Parts.svg('fp', d.footprint, () => invoke('render_footprint', { lib: App.lib, fp: d.footprint })).then(u => put('aiFp', u)).catch(e => put('aiFp', '', 'Keine Vorschau: ' + e));
     }
   },
+  wishHtml(r) {
+    const e = this.wishError, b = e && this.errorBody(e);
+    const done = (r.draft.changes || []);
+    return `<div class="ai-wish"><label class="ai-h" for="aiWish">Symbol oder Footprint ändern</label>
+      <div class="ai-wrow"><textarea class="field" id="aiWish" rows="2" maxlength="${AI_WISH_MAX}" placeholder="Was soll die KI ändern? Zum Beispiel: Symbol 2,54 mm höher">${esc(this.wish || '')}</textarea>
+        <div class="ai-wb"><button class="btn" id="aiWishGo">${icon('ai')}<span>Änderung bestätigen</span></button>${r.can_undo ? `<button class="btn" id="aiWishUndo">${icon('back')}<span>Letzte Änderung zurücknehmen</span></button>` : ''}</div></div>
+      ${b ? `<div class="ai-werr"><b>${esc(b.title)}</b>${b.html}<div class="muted small">Der Entwurf ist unverändert.</div></div>` : ''}
+      ${done.length ? `<div class="ai-wdone">${done.map(c => `<div class="ai-chk ok">${icon('check')}<span><b data-no-i18n>${esc(c.name)}</b>${c.value ? `<br><span class="muted" data-no-i18n>${esc(c.value)}</span>` : ''}</span></div>`).join('')}</div>` : ''}</div>`;
+  },
+  bindWish(el, toWish) {
+    const t = $('#aiWish', el), go = $('#aiWishGo', el), undo = $('#aiWishUndo', el);
+    const sync = () => { this.wish = t.value; go.disabled = !t.value.trim(); };
+    const start = () => { if (t.value.trim() && this.view === 'preview') this.change(t.value.trim()); };
+    t.addEventListener('input', sync);
+    t.addEventListener('keydown', e => { if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); start(); } });
+    go.onclick = start;
+    if (undo) undo.onclick = () => this.undoChange();
+    sync();
+    if (toWish) { $('.ai-wish', el).scrollIntoView({ block: 'nearest' }); t.focus({ preventScroll: true }); }
+  },
   costText(r) { return `Dauer: ${Math.floor(r.seconds / 60)}:${pad2(r.seconds % 60)} · Kosten: etwa ${this.usd(r.usd)}`; },
   async discard() {
     if (!await msg.ask('Den Entwurf verwerfen? Die Kosten der KI sind trotzdem entstanden. In der Bibliothek ändert sich nichts.', { title: 'Entwurf verwerfen', yes: 'Verwerfen', no: 'Zurück zur Vorschau', defaultNo: true, danger: true })) return;
@@ -364,15 +472,18 @@ const AiPart = {
   },
   async save() {
     const r = this.result, d = r.draft;
+    if (d.slot === 1 && (this.wish || '').trim() && !await msg.ask('Der eingegebene Änderungswunsch ist noch nicht umgesetzt. Den Entwurf trotzdem so speichern, wie er jetzt ist?', { title: 'Änderung noch offen', yes: 'So speichern', no: 'Zurück zur Vorschau', defaultNo: true })) return;
     if (Tools.running) { msg.warn('Im Reiter Werkzeuge läuft gerade eine Aufgabe. Bitte warten, bis sie fertig ist.'); return; }
     this.view = 'saving';
     const btns = $$('.d-buttons .btn', this.win);
+    btns.push(...$$('.ai-wb .btn', this.win));
+    const off = btns.map(b => b.disabled);
     btns.forEach(b => { b.disabled = true; });
     let s;
     try { s = await invoke('ai_commit', { id: r.id }); }
     catch (e) {
       this.view = 'preview';
-      btns.forEach(b => { b.disabled = false; });
+      btns.forEach((b, i) => { b.disabled = off[i]; });
       msg.error('Das Bauteil konnte nicht gespeichert werden:\n' + e);
       return;
     }
@@ -421,7 +532,7 @@ const AiPart = {
       ${(d.uncertain || []).length ? `<div class="ai-h">Unsichere Werte, bitte prüfen</div>${d.uncertain.map(t => `<div class="ai-chk warn">${icon('alert')}<span data-no-i18n>${esc(t)}</span></div>`).join('')}` : ''}
       ${hints.map(t => `<div class="info-box">${esc(t)}</div>`).join('')}</div></div>`);
     this.show('done', this.runSub(), el, [
-      { label: 'Weiteres Bauteil', left: true, fn: () => { this.form = { lcsc: '', slot: 1, part: null }; this.showForm(); } },
+      { label: 'Weiteres Bauteil', left: true, fn: () => { this.form = { text: '', slot: 1, part: null }; this.showForm(); } },
       { label: 'Bauteil zeigen', primary: true, fn: () => { this.close(); this.showPart(s.library + ':' + s.symbol); } },
       { label: 'Schließen', fn: () => this.close() },
     ]);
@@ -446,7 +557,7 @@ const AiPart = {
       try { s = await invoke('ai_status', { now: fmtDate(Date.now()) }); }
       catch (e) { box.innerHTML = `<div class="warn-text">${esc(String(e))}</div>`; return; }
       const err = s.usage.last_error && s.usage.last_error.code ? s.usage.last_error : null;
-      const [cls, text] = !s.has_key ? ['warn', 'Kein API-Schlüssel hinterlegt'] : !s.md_ok ? ['warn', 'Die MD-Dateien fehlen']
+      const [cls, text] = !s.has_key ? ['warn', 'Kein API-Schlüssel hinterlegt']
         : err ? ['warn', (AI_ERRORS[err.code] || AI_ERRORS.api)[0]] : s.usage.last_ok ? ['ok', 'Verbunden'] : ['info', 'Noch nicht geprüft'];
       const when = err ? s.usage.last_error_at : s.usage.last_ok;
       const wide = r => { r.classList.add('ai-wr'); return r; };   // ohne Knopf rechts: ganze Breite
@@ -458,10 +569,10 @@ const AiPart = {
         draw();
       });
       test.disabled = !s.has_key;
-      const sel = h(`<select class="field" style="width:220px"><option value="auto">Automatisch (empfohlen)</option>${s.models.map(m => `<option value="${esc(m.id)}"${m.id === s.model ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select>`);
+      const sel = h(`<select class="field ai-model">${s.models.map(m => `<option value="${esc(m.id)}"${m.id === s.model ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}<option value="auto"${s.model === 'auto' ? ' selected' : ''}>Automatisch</option></select>`);
       sel.onchange = async () => { await Settings.set('AiModel', sel.value); status(`Modell für die Neuanlage: ${sel.selectedOptions[0].textContent}`); draw(); };
       const m = s.models.find(x => x.id === s.model);
-      const cap = h(`<input class="field" style="width:90px" value="${esc(String(s.max_cost))}" inputmode="decimal" spellcheck="false" autocomplete="off">`);
+      const cap = h(`<input class="field ai-usd" value="${esc(String(s.max_cost))}" inputmode="decimal" spellcheck="false" autocomplete="off">`);
       cap.addEventListener('keydown', e => { if (e.key === 'Enter') cap.blur(); });
       cap.addEventListener('change', async () => {
         const v = Number(cap.value.trim().replace(',', '.').replace(/^\$\s*/, ''));
@@ -470,7 +581,7 @@ const AiPart = {
         status(`Kostengrenze pro Bauteil: ${this.usd(v)}`);
         draw();
       });
-      const warn = h(`<input class="field" style="width:90px" value="${esc(String(s.warn_cost))}" inputmode="decimal" spellcheck="false" autocomplete="off">`);
+      const warn = h(`<input class="field ai-usd" value="${esc(String(s.warn_cost))}" inputmode="decimal" spellcheck="false" autocomplete="off">`);
       warn.addEventListener('keydown', e => { if (e.key === 'Enter') warn.blur(); });
       warn.addEventListener('change', async () => {
         const v = Number(warn.value.trim().replace(',', '.').replace(/^\$\s*/, ''));
@@ -479,49 +590,33 @@ const AiPart = {
         status(`Nachfragen ab: ${this.usd(v)}`);
         draw();
       });
-      const md = h(`<input class="field ai-md" value="${esc(s.md_path)}" placeholder="mitgelieferte Dateien" spellcheck="false" autocomplete="off">`);
-      const setMd = async p => {
-        if (p === s.md_path) return;
-        try { await invoke('ai_set_md', { path: p }); status(p ? 'Ordner mit MD-Dateien gewählt' : 'Mitgelieferte MD-Dateien werden verwendet'); }
-        catch (e) { await msg.error('Der Ordner kann nicht verwendet werden:\n' + e); }
-        draw();
-      };
-      md.addEventListener('keydown', e => { if (e.key === 'Enter') md.blur(); });
-      md.addEventListener('change', () => setMd(md.value.trim().replace(/^"|"$/g, '')));
-      const pick = btn('folderOpen', 'Auswählen …', async () => { const p = await pickDialog('pick_folder', { title: 'Ordner mit eigenen MD-Dateien wählen', start: s.md_path }); if (p) setMd(p); });
-      const copy = btn('save', 'Kopie speichern …', async () => {
-        const p = await pickDialog('pick_folder', { title: 'Ordner für die Kopie der MD-Dateien wählen', start: s.md_path });
-        if (!p) return;
-        try { const n = await invoke('ai_export_md', { path: p }); toast(`${n} MD-Dateien gespeichert`); }
-        catch (e) { msg.error('Die MD-Dateien konnten nicht gespeichert werden:\n' + e); }
-      }, 'small');
-      copy.title = 'Mitgelieferte MD-Dateien zum Anpassen in einen Ordner schreiben, vorhandene bleiben unverändert';
-      const reset = btn('refresh', 'Zurücksetzen', () => setMd(''), 'small');
-      reset.disabled = !s.md_path;
-      reset.title = 'Wieder die mitgelieferten Dateien verwenden';
-      const view = btn('file', 'Anzeigen', () => this.showMd(), 'small');
       const cnt = (n, one, many) => n === 1 ? `1 ${one}` : `${nf0.format(n)} ${many}`;
       const cost = u => [cnt(u.parts, 'Auftrag', 'Aufträge'), `${nf0.format(u.input + u.output)} Token`, u.searches ? cnt(u.searches, 'Websuche', 'Websuchen') : ''].filter(Boolean).join(' · ');
       const amount = v => h(`<b>${esc('etwa ' + this.usd(v))}</b>`);
       box.innerHTML = '';
+      const group = (...rows) => { const g = h('<div class="ai-grp"></div>'); g.append(...rows); return g; };
       box.append(
-        srow('Status:', [h(`<span class="pill ${cls}">${esc(text)}</span>`), ...(when && s.has_key ? [say(`Stand: ${when}`)] : [])], test),
-        srow('API-Schlüssel:', say(s.has_key ? 'hinterlegt, verschlüsselt auf diesem PC' : 'nicht hinterlegt'), btn('key', 'API-Schlüssel …', () => this.editKey(s.has_key, draw))),
-        wide(srow('Modell:', [sel, say(m ? `$${m.input} / $${m.output} je Million Token Eingabe / Ausgabe${m.long ? `, über ${nf0.format(m.long[0])} Token je Anfrage das ${m.long[1]}-Fache` : ''}` : 'Haiku für fehlende Felder, Opus für selbst gezeichnete Footprints, sonst Sonnet')])),
-        wide(srow('Kostengrenze:', [cap, say('US-Dollar pro Bauteil')])),
-        wide(srow('Nachfragen ab:', [warn, say('US-Dollar geschätzt pro Bauteil, vor dem Start der KI')])),
-        srow('MD-Dateien:', md, pick),
-        wide(srow('', [view, copy, reset, say(s.md_path ? 'Gleichnamige Dateien im Ordner ersetzen die mitgelieferten.' : 'Eine Hauptdatei, je Kategorie eine Datei und Regeln zum Zeichnen.')])),
-        srow('Dieser Monat:', [amount(s.usage.this_month.usd), say(cost(s.usage.this_month))], btn('external', 'Abrechnung öffnen', () => openPath(AI_BILLING_URL))),
-        wide(srow(s.usage.since ? 'Insgesamt:' : 'Verbrauch:', [amount(s.usage.total.usd), say(s.usage.since ? `${cost(s.usage.total)} · seit ${s.usage.since}` : 'noch keine Anfragen')])),
+        group(
+          srow('Status:', [h(`<span class="pill ${cls}">${esc(text)}</span>`), ...(when && s.has_key ? [say(`Stand: ${when}`)] : [])], test),
+          srow('API-Schlüssel:', say(s.has_key ? 'hinterlegt, verschlüsselt auf diesem PC' : 'nicht hinterlegt'), btn('key', 'API-Schlüssel …', () => this.editKey(s.has_key, draw))),
+        ),
+        group(
+          wide(srow('Modell:', [sel, say(m ? `$${m.input} / $${m.output} je Million Token Eingabe / Ausgabe${m.long ? `, über ${nf0.format(m.long[0])} Token je Anfrage das ${m.long[1]}-Fache` : ''}` : 'Haiku für fehlende Felder, Opus für selbst gezeichnete Footprints, sonst Sonnet')])),
+          wide(srow('Kostengrenze:', [cap, say('US-Dollar pro Bauteil')])),
+          wide(srow('Nachfragen ab:', [warn, say('US-Dollar geschätzt pro Bauteil, vor dem Start der KI')])),
+        ),
+        group(
+          srow('Dieser Monat:', [amount(s.usage.this_month.usd), say(cost(s.usage.this_month))], btn('external', 'Abrechnung öffnen', () => openPath(AI_BILLING_URL))),
+          srow(s.usage.since ? 'Insgesamt:' : 'Verbrauch:', [amount(s.usage.total.usd), say(s.usage.since ? `${cost(s.usage.total)} · seit ${s.usage.since}` : 'noch keine Anfragen')], btn('history', 'Kostenhistorie …', () => this.showHistory(s.usage.history || []))),
+        ),
       );
       if (err) {
         const b = this.errorBody(err);
         box.appendChild(wide(srow('Letzter Fehler:', h(`<div class="ai-last">${b.html}</div>`))));
       }
       box.appendChild(h(`<div class="hint-text">${paras('Die Beträge sind aus den Token dieses Programms geschätzt. Das Guthaben selbst zeigt nur die Abrechnung bei Claude, ein API-Schlüssel kann es nicht abfragen.',
-        `Sobald ein Bauteil ${this.usd(s.max_cost)} gekostet hat, bricht der Auftrag ab. Braucht das Programm die KI, gehen die passenden MD-Dateien, Seiten des Datenblatts, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek an Claude.`,
-        s.model === 'auto' ? 'Anfragen an Claude Opus 5.6 bewahrt Anthropic 30 Tage auf.' : /opus-5-6|fable/.test(s.model) ? 'Für dieses Modell bewahrt Anthropic Anfragen 30 Tage auf.' : /haiku/.test(s.model) ? 'Claude Haiku übernimmt damit auch ICs und das Zeichnen. Bitte dort Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.' : '')}</div>`));
+        `Sobald ein Bauteil ${this.usd(s.max_cost)} gekostet hat, bricht der Auftrag ab. Braucht das Programm die KI, gehen deine Eingabe, Seiten des Datenblatts, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek an Claude.`,
+        s.model === 'auto' ? 'Anfragen an Claude Opus 5.6 bewahrt Anthropic 30 Tage auf.' : /opus-5-6/.test(s.model) ? 'Für dieses Modell bewahrt Anthropic Anfragen 30 Tage auf.' : /haiku/.test(s.model) ? 'Claude Haiku übernimmt damit auch ICs und das Zeichnen. Bitte dort Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.' : '')}</div>`));
     };
     await draw();
   },
@@ -543,15 +638,15 @@ const AiPart = {
     status(rm ? 'API-Schlüssel entfernt' : 'API-Schlüssel gespeichert');
     done();
   },
-  async showMd() {
-    try {
-      const files = await invoke('ai_md');
-      const el = h(`<div class="ai-mdfiles"><select class="field" data-no-i18n>${files.map((f, i) => `<option value="${i}">${esc(f[0])}</option>`).join('')}</select><div class="ai-mdview markdown selectable"></div></div>`);
-      const sel = $('select', el), view = $('.ai-mdview', el);
-      sel.onchange = () => { view.innerHTML = Markdown.render(files[sel.value][1]).html; view.scrollTop = 0; };
-      sel.onchange();
-      dialog({ title: 'MD-Dateien für die Neuanlage', extra: el, wide: true, cls: 'ai-mddlg', buttons: [{ label: 'Schließen', value: true, primary: true }] });
-    } catch (e) { msg.error(String(e)); }
+  // Kosten der letzten Anfragen, neueste zuerst
+  showHistory(list) {
+    const state = x => x === 'ok' ? 'fertig' : (AI_ERRORS[x] || AI_ERRORS.api)[0];
+    const sum = list.reduce((a, x) => a + (x.sum.usd || 0), 0);
+    const el = list.length ? h(`<div class="ai-hist"><table class="ai-tab"><thead><tr><th>Zeit</th><th>Vorgang</th><th>Bauteil</th><th>Modell</th><th class="num">Token</th><th class="num">Kosten</th><th>Ergebnis</th></tr></thead>
+      <tbody>${list.map(x => `<tr><td class="nw">${esc(x.at)}</td><td class="nw">${esc(AI_KINDS[x.kind] || x.kind)}</td><td class="selectable" data-no-i18n>${esc(x.part || '–')}</td><td class="nw" data-no-i18n>${esc((x.models || []).map(m => m.replace(/^Claude /, '')).join(', ') || '–')}</td><td class="num">${nf0.format(x.sum.input + x.sum.output)}</td><td class="num">${esc(this.usd(x.sum.usd))}</td><td${x.state === 'ok' ? '' : ' class="warn-text"'}>${esc(state(x.state))}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="5">${esc(list.length === 1 ? 'Summe dieser Abfrage' : `Summe dieser ${list.length} Abfragen`)}</td><td class="num">${esc(this.usd(sum))}</td><td></td></tr></tfoot></table></div>`)
+      : h('<div class="empty">Noch keine Abfragen aufgezeichnet.</div>');
+    dialog({ title: 'Kostenhistorie', text: 'Die letzten 20 Abfragen an die KI, neueste zuerst. Die Beträge sind aus den Token geschätzt.', extra: el, wide: true, cls: 'ai-histdlg', buttons: [{ label: 'Schließen', value: true, primary: true }] });
   },
 };
 function svgUrl(svg) { return svg ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg) : ''; }

@@ -4,8 +4,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod aichange;
 mod aidraw;
 mod aifind;
+mod aiident;
 mod aimd;
 mod aipart;
 mod airules;
@@ -14,6 +16,7 @@ mod env;
 mod extra;
 mod files;
 mod kicad;
+mod kicadedit;
 mod libedit;
 mod library;
 mod runner;
@@ -59,6 +62,7 @@ fn load_scripts(state: &AppState, lib: Option<&Path>) -> Result<(PathBuf, bool),
 
 #[tauri::command]
 fn init(app: AppHandle, state: State<AppState>) -> InitInfo {
+    ai::apply_defaults();
     let lib = env::find_library_root();
     *state.lib.lock().unwrap() = lib.clone();
     let sc = load_scripts(&state, lib.as_deref());
@@ -577,22 +581,6 @@ async fn ai_set_key(key: String) -> Result<(), String> {
     ai::set_key(&key)
 }
 
-#[tauri::command]
-async fn ai_set_md(path: String) -> Result<(), String> {
-    aimd::set_dir(&path)
-}
-
-// alle MD-Dateien: (Name, Text)
-#[tauri::command]
-async fn ai_md() -> Vec<(String, String)> {
-    aimd::all()
-}
-
-#[tauri::command]
-async fn ai_export_md(path: String) -> Result<usize, String> {
-    aimd::export(&path)
-}
-
 // eigener Thread: Die Aufrufe warten auf das Netz und bringen ihre eigene Laufzeitumgebung mit
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())
@@ -617,6 +605,33 @@ async fn ai_start(app: AppHandle, req: ai::Request) -> Result<ai::Outcome, ai::A
     blocking(run).await.map_err(ai_failed)?
 }
 
+// Eingabe des Nutzers -> mögliche Bauteile, auszuwählen vor ai_start
+#[tauri::command]
+async fn ai_identify(app: AppHandle, req: aiident::Query) -> Result<aiident::Found, ai::AiError> {
+    let run = move || {
+        ai::identify(req, None, &|event, data| {
+            let _ = app.emit(event, data);
+        })
+    };
+    blocking(run).await.map_err(ai_failed)?
+}
+
+// Entwurf in der Vorschau nach einem Wunsch ändern
+#[tauri::command]
+async fn ai_change(app: AppHandle, id: u64, wish: String, now: String) -> Result<ai::Outcome, ai::AiError> {
+    let run = move || {
+        ai::change(id, &wish, &now, None, &|event, data| {
+            let _ = app.emit(event, data);
+        })
+    };
+    blocking(run).await.map_err(ai_failed)?
+}
+
+#[tauri::command]
+async fn ai_undo(id: u64) -> Result<ai::Outcome, ai::AiError> {
+    ai::undo(id)
+}
+
 #[tauri::command]
 fn ai_answer(id: u64, text: String) {
     ai::answer(id, &text)
@@ -635,6 +650,12 @@ async fn ai_commit(id: u64) -> Result<aipart::Saved, String> {
 #[tauri::command]
 async fn ai_discard() {
     ai::discard()
+}
+
+// kind: symbol | footprint
+#[tauri::command]
+async fn open_kicad_editor(kind: String, library: String, name: String) -> Result<String, String> {
+    blocking(move || kicadedit::open(&kind, &library, &name)).await?
 }
 
 #[tauri::command]
@@ -1229,12 +1250,13 @@ fn main() {
             lcsc_lookup,
             ai_status,
             ai_set_key,
-            ai_set_md,
-            ai_md,
-            ai_export_md,
             ai_test,
             ai_start,
+            ai_identify,
+            ai_change,
+            ai_undo,
             ai_answer,
+            open_kicad_editor,
             ai_cancel,
             ai_commit,
             ai_discard,

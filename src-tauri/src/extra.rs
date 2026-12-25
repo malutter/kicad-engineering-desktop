@@ -759,6 +759,59 @@ if (-not $r.result) { throw ('LCSC kennt die Nummer ' + $env:KED_CODE + ' nicht.
     env::run_ps_capture(script, &[("KED_CODE", c)])
 }
 
+// ================================================================== Bauteilsuche nach Text
+// Treffer einer Suche; nachgeschlagen wird das Teil danach über seine LCSC-Nummer
+#[derive(Clone, Default)]
+pub struct Part {
+    pub lcsc: String,
+    pub mpn: String,
+    pub maker: String,
+    pub package: String,
+    pub description: String,
+    pub stock: Option<i64>,
+}
+
+fn post_json(url: &str, body: serde_json::Value) -> Result<serde_json::Value, String> {
+    let script = r#"
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$b = [Text.Encoding]::UTF8.GetBytes($env:KED_BODY)
+$r = Invoke-WebRequest -Uri $env:KED_URL -Method Post -Body $b -ContentType 'application/json' -UserAgent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' -UseBasicParsing -TimeoutSec 30
+[Console]::Out.Write([Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()))
+"#;
+    let t = env::run_ps_capture(script, &[("KED_URL", url.to_string()), ("KED_BODY", body.to_string())])?;
+    let v: serde_json::Value = serde_json::from_str(&t).map_err(|_| "Die Antwort der Bauteilsuche ist nicht lesbar.".to_string())?;
+    // Fehler stehen im Inhalt, der HTTP-Status ist trotzdem 200
+    if v["code"].as_i64() != Some(200) {
+        return Err(format!("Die Bauteilsuche meldet: {}", v["msg"].as_str().or(v["message"].as_str()).unwrap_or("unbekannter Fehler")));
+    }
+    Ok(v)
+}
+
+fn part_list(list: &serde_json::Value, keys: [&str; 6]) -> Vec<Part> {
+    let t = |x: &serde_json::Value, k: &str| x[k].as_str().unwrap_or("").trim().to_string();
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .map(|x| Part { lcsc: t(x, keys[0]).to_uppercase(), mpn: t(x, keys[1]), maker: t(x, keys[2]), package: t(x, keys[3]), description: t(x, keys[4]), stock: x[keys[5]].as_i64() })
+        .filter(|p| p.lcsc.len() > 1 && p.lcsc.starts_with('C') && p.lcsc[1..].bytes().all(|b| b.is_ascii_digit()))
+        .collect()
+}
+
+// LCSC: liefert nur bei vollständiger Herstellernummer Treffer
+pub fn lcsc_exact(text: &str) -> Result<Vec<Part>, String> {
+    let v = post_json("https://wmsc.lcsc.com/ftps/wm/search/v3/global", serde_json::json!({ "keyword": text.trim() }))?;
+    Ok(part_list(&v["result"]["exactMatchResult"], ["productCode", "productModel", "brandNameEn", "encapStandard", "productIntroEn", "stockNumber"]))
+}
+
+// JLCPCB: derselbe Katalog mit denselben Nummern, sucht auch nach Werten und Teilen der Herstellernummer
+pub fn parts_search(text: &str) -> Result<Vec<Part>, String> {
+    let v = post_json("https://jlcpcb.com/api/overseas-pcb-order/v1/shoppingCart/smtGood/selectSmtComponentList/v2", serde_json::json!({ "keyword": text.trim(), "currentPage": 1, "pageSize": 20 }))?;
+    Ok(part_list(&v["data"]["componentPageInfo"]["list"], ["componentCode", "componentModelEn", "componentBrandEn", "componentSpecificationEn", "describe", "stockCount"]))
+}
+
 // ================================================================== neues Symbol aus Vorlage
 // Bereiche der Symbole auf oberster Ebene: (Name, Start, Ende inklusive)
 pub(crate) fn top_symbols(t: &str) -> Vec<(String, usize, usize)> {

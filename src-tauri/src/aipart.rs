@@ -41,7 +41,7 @@ fn list_end(t: &str, start: usize) -> Option<usize> {
 }
 
 // genau eine vollständige Liste, davor und danach nur Leerraum
-fn single_list(t: &str) -> Result<&str, String> {
+pub(crate) fn single_list(t: &str) -> Result<&str, String> {
     let t = t.trim();
     match list_end(t, 0) {
         Some(e) if e + 1 == t.len() => Ok(t),
@@ -73,7 +73,7 @@ pub(crate) fn children(t: &str) -> Vec<(&str, &str)> {
     out
 }
 
-fn head(t: &str) -> &str {
+pub(crate) fn head(t: &str) -> &str {
     let r = t.trim_start_matches('(').trim_start();
     r.split(|c: char| c.is_whitespace() || c == '(' || c == ')').next().unwrap_or("")
 }
@@ -102,13 +102,13 @@ pub(crate) fn arg(t: &str) -> String {
 }
 
 // mehrere Listen hintereinander (z. B. nur Pins)
-fn lists(t: &str) -> Result<Vec<String>, String> {
+pub(crate) fn lists(t: &str) -> Result<Vec<String>, String> {
     let wrapped = format!("(x {}\n)", t.trim());
     let w = single_list(&wrapped)?;
     Ok(children(w).into_iter().map(|(_, x)| x.to_string()).collect())
 }
 
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"").replace('\r', "").replace('\n', "\\n")
 }
 
@@ -181,11 +181,11 @@ pub fn safe_name(n: &str, what: &str) -> Result<String, String> {
     Ok(n.to_string())
 }
 
-fn sym_path(lib: &Path, library: &str) -> PathBuf {
+pub(crate) fn sym_path(lib: &Path, library: &str) -> PathBuf {
     lib.join("symbols").join(format!("{}.kicad_sym", library))
 }
 
-fn fp_path(lib: &Path, library: &str, name: &str) -> PathBuf {
+pub(crate) fn fp_path(lib: &Path, library: &str, name: &str) -> PathBuf {
     lib.join("footprints").join(format!("{}.pretty", library)).join(format!("{}.kicad_mod", name))
 }
 
@@ -197,16 +197,16 @@ fn sheet_path(lib: &Path, library: &str, file: &str) -> PathBuf {
     lib.join("datasheets").join(library).join(file)
 }
 
-fn read(p: &Path) -> Result<String, String> {
+pub(crate) fn read(p: &Path) -> Result<String, String> {
     let b = fs::read(p).map_err(|e| format!("{}: {}", p.display(), e))?;
     Ok(String::from_utf8_lossy(&b).to_string())
 }
 
-fn lf(t: &str) -> String {
+pub(crate) fn lf(t: &str) -> String {
     t.replace("\r\n", "\n")
 }
 
-fn write_new(p: &Path, data: &[u8]) -> Result<(), String> {
+pub(crate) fn write_new(p: &Path, data: &[u8]) -> Result<(), String> {
     if let Some(d) = p.parent() {
         fs::create_dir_all(d).map_err(|e| format!("{}: {}", d.display(), e))?;
     }
@@ -715,6 +715,9 @@ pub struct Draft {
     pub block: String,
     #[serde(skip)]
     pub files: Vec<(PathBuf, PathBuf)>, // Zwischenordner -> Library
+    #[serde(skip)]
+    pub stage: PathBuf, // Zwischenordner mit Symbol und Footprint
+    pub changes: Vec<Row>, // Änderungswünsche des Nutzers und was die KI daraus gemacht hat
 }
 
 // Felder, die das Programm selbst einträgt
@@ -735,7 +738,7 @@ const ORDER_HEAD: [&str; 8] = ["Reference", "Value", "Footprint", "Datasheet", "
 const DEFAULT_PROP: &str = "(property \"X\" \"\"\n\t\t\t(at 0 0 0)\n\t\t\t(show_name no)\n\t\t\t(do_not_autoplace no)\n\t\t\t(hide yes)\n\t\t\t(effects\n\t\t\t\t(font\n\t\t\t\t\t(size 1.016 1.016)\n\t\t\t\t)\n\t\t\t)\n\t\t)";
 
 // Feld aus dem Muster eines vorhandenen Feldes: Name und Wert ersetzen, Darstellung behalten
-fn prop_from(pattern: &str, name: &str, value: &str) -> String {
+pub(crate) fn prop_from(pattern: &str, name: &str, value: &str) -> String {
     let after = {
         let n = format!("\"{}\"", esc(&arg(pattern)));
         let i = pattern.find(&n).map(|i| i + n.len()).unwrap_or(0);
@@ -946,11 +949,11 @@ fn build_symbol(o: &Order, s: &PartSpec, program: &[(String, String)]) -> Result
 }
 
 // ================================================================== Footprint und 3D-Modell
-struct Fp {
-    name: String,
-    text: String,
-    origin: String,
-    model: String,
+pub(crate) struct Fp {
+    pub name: String,
+    pub text: String,
+    pub origin: String,
+    pub model: String,
 }
 
 fn model_node(path: &str) -> String {
@@ -976,7 +979,7 @@ fn put_file(o: &Order, files: &mut Vec<(PathBuf, PathBuf)>, dest: PathBuf, data:
     Ok(())
 }
 
-fn build_footprint(o: &Order, s: &PartSpec, files: &mut Vec<(PathBuf, PathBuf)>, checks: &mut Vec<Check>) -> Result<Fp, String> {
+pub(crate) fn build_footprint(o: &Order, s: &PartSpec, files: &mut Vec<(PathBuf, PathBuf)>, checks: &mut Vec<Check>) -> Result<Fp, String> {
     let f = &s.footprint;
     let mut warn = |t: String| checks.push(Check { state: "warn".into(), text: t });
     let mut name = safe_name(f.name.trim().trim_end_matches(".kicad_mod"), "footprint.name")?;
@@ -1161,13 +1164,7 @@ pub fn prepare_part(o: &Order, s: &PartSpec) -> Result<Draft, String> {
         return Err("Der Bibliotheksname darf keine Leerzeichen enthalten.".into());
     }
     let name = s.symbol_name.trim().to_string();
-    if name.is_empty() || name.len() > 120 || name.chars().any(|c| c.is_control() || "\":/\\".contains(c)) {
-        return Err("symbol_name darf kein \" : / \\ enthalten.".into());
-    }
-    let all = library::scan(&o.lib).parts;
-    if let Some(p) = all.iter().find(|p| p.symbol.eq_ignore_ascii_case(&name)) {
-        return Err(format!("Den Symbolnamen „{}“ gibt es schon in {}.", name, p.library));
-    }
+    check_symbol_name(&o.lib, &name)?;
     let mpn = s.fields.iter().find(|f| f.name.trim() == "MPN").map(|f| f.value.trim().to_string()).unwrap_or_default();
     if let Some(h) = find_part(&o.lib, &o.facts.lcsc, &mpn) {
         return Err(format!("Das Bauteil gibt es schon: {}:{} (Feld {}).", h.library, h.symbol, h.field));
@@ -1214,15 +1211,7 @@ pub fn prepare_part(o: &Order, s: &PartSpec) -> Result<Draft, String> {
     let nums: BTreeSet<String> = pins.iter().map(|p| p.0.clone()).collect();
     let pads = pads_of(&fp.text);
     let nc: BTreeSet<String> = s.unconnected_pads.iter().map(|x| x.trim().to_string()).collect();
-    let no_pad: Vec<&String> = nums.difference(&pads).collect();
-    if !no_pad.is_empty() {
-        return Err(format!("Diese Pins haben kein Pad im Footprint {}: {}.", fp.name, list_text(no_pad)));
-    }
-    let no_pin: Vec<String> = pads.difference(&nums).cloned().collect();
-    let open: Vec<&String> = no_pin.iter().filter(|x| !nc.contains(*x)).collect();
-    if !open.is_empty() {
-        return Err(format!("Diese Pads haben keinen Pin im Symbol: {}. Unbelegte Pads (NC) unter unconnected_pads angeben.", list_text(open)));
-    }
+    let no_pin = match_pads(&nums, &pads, &nc, &fp.name)?;
     let read_again: BTreeMap<String, String> = s.datasheet_pins.iter().flat_map(|p| expand_number(p.number.trim()).into_iter().map(move |n| (n, p.name.trim().to_string()))).collect();
     if s.from_template {
         checks.push(Check { state: "ok".into(), text: format!("Symbol von {} übernommen", s.style_symbol) });
@@ -1244,11 +1233,7 @@ pub fn prepare_part(o: &Order, s: &PartSpec) -> Result<Draft, String> {
 
     // Symbol allein in eine Bibliothek im Zwischenordner schreiben und wieder einlesen
     let head = library_head(&o.lib, if new_library { &s.style_library } else { &s.library })?;
-    write_new(&sym_path(&o.stage, &s.library), format!("{}\n\t{}\n)\n", head, b.block).as_bytes())?;
-    let back = library::parse_symbols(&read(&sym_path(&o.stage, &s.library))?, &s.library);
-    if back.len() != 1 || back[0].symbol != name || b.fields.iter().any(|r| back[0].props.get(&r.name) != Some(&r.value)) {
-        return Err("Das Symbol lässt sich nicht fehlerfrei zurücklesen. Bitte Sonderzeichen in den Feldern prüfen.".into());
-    }
+    stage_symbol(&o.stage, &s.library, &head, &name, &b.block, &b.fields)?;
     let (symbol_svg, footprint_svg) = render(o, &s.library, &name, &format!("{}:{}", s.library, fp.name), &mut checks)?;
     if f.model.split_whitespace().collect::<String>().to_uppercase() != mpn.split_whitespace().collect::<String>().to_uppercase() && !f.model.is_empty() {
         checks.push(Check { state: "warn".into(), text: format!("LCSC nennt eine andere Herstellernummer: {}", f.model) });
@@ -1283,10 +1268,55 @@ pub fn prepare_part(o: &Order, s: &PartSpec) -> Result<Draft, String> {
         footprint_svg,
         block: b.block,
         files,
+        stage: o.stage.clone(),
+        changes: Vec::new(),
     })
 }
 
-fn pin_key(n: &str) -> (u32, String) {
+// jeder Pin braucht ein Pad; Pads ohne Pin müssen genannt sein und kommen zurück
+pub(crate) fn match_pads(nums: &BTreeSet<String>, pads: &BTreeSet<String>, nc: &BTreeSet<String>, footprint: &str) -> Result<Vec<String>, String> {
+    let no_pad: Vec<&String> = nums.difference(pads).collect();
+    if !no_pad.is_empty() {
+        return Err(format!("Diese Pins haben kein Pad im Footprint {}: {}.", footprint, list_text(no_pad)));
+    }
+    let no_pin: Vec<String> = pads.difference(nums).cloned().collect();
+    let open: Vec<&String> = no_pin.iter().filter(|x| !nc.contains(*x)).collect();
+    if !open.is_empty() {
+        return Err(format!("Diese Pads haben keinen Pin im Symbol: {}. Unbelegte Pads (NC) unter unconnected_pads angeben.", list_text(open)));
+    }
+    Ok(no_pin)
+}
+
+// Symbol allein in eine Bibliothek im Zwischenordner schreiben und zur Kontrolle wieder einlesen
+pub(crate) fn stage_symbol(stage: &Path, library: &str, head: &str, name: &str, block: &str, fields: &[Row]) -> Result<(), String> {
+    let p = sym_path(stage, library);
+    write_new(&p, format!("{}\n\t{}\n)\n", head, block).as_bytes())?;
+    let back = library::parse_symbols(&read(&p)?, library);
+    if back.len() != 1 || back[0].symbol != name || fields.iter().any(|r| back[0].props.get(&r.name) != Some(&r.value)) {
+        return Err("Das Symbol lässt sich nicht fehlerfrei zurücklesen. Bitte Sonderzeichen in den Feldern prüfen.".into());
+    }
+    Ok(())
+}
+
+// Footprint aus KiCad: fehlt er in der Installation, online laden
+pub(crate) fn fetch_footprint(f: &Source) -> Result<(), String> {
+    if f.source == "kicad" && f.library != aisource::EASYEDA && read_kicad_footprint(&f.library, &f.name).is_err() {
+        aisource::kicad_get(&f.library, &f.name).map_err(|e| format!("footprint: {}:{} gibt es weder im installierten KiCad noch online ({}).", f.library, f.name, e))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn check_symbol_name(lib: &Path, name: &str) -> Result<(), String> {
+    if name.is_empty() || name.len() > 120 || name.chars().any(|c| c.is_control() || "\":/\\".contains(c)) {
+        return Err("symbol_name darf kein \" : / \\ enthalten.".into());
+    }
+    if let Some(p) = library::scan(lib).parts.iter().find(|p| p.symbol.eq_ignore_ascii_case(name)) {
+        return Err(format!("Den Symbolnamen „{}“ gibt es schon in {}.", name, p.library));
+    }
+    Ok(())
+}
+
+pub(crate) fn pin_key(n: &str) -> (u32, String) {
     (n.parse().unwrap_or(u32::MAX), n.to_string())
 }
 
@@ -1294,12 +1324,16 @@ fn pin_key(n: &str) -> (u32, String) {
 fn library_head(lib: &Path, library: &str) -> Result<String, String> {
     let first = libraries(lib);
     let library = if library == TEMPLATE { first.first().map(String::as_str).unwrap_or("") } else { library };
-    let t = lf(&read(&sym_path(lib, library))?);
+    head_of(&sym_path(lib, library))
+}
+
+pub(crate) fn head_of(file: &Path) -> Result<String, String> {
+    let t = lf(&read(file)?);
     let end = extra::top_symbols(&t).first().map(|x| x.1).unwrap_or_else(|| t.rfind(')').unwrap_or(t.len()));
     Ok(t[..end].trim_end().to_string())
 }
 
-fn render(o: &Order, library: &str, symbol: &str, fp: &str, checks: &mut Vec<Check>) -> Result<(String, String), String> {
+pub(crate) fn render(o: &Order, library: &str, symbol: &str, fp: &str, checks: &mut Vec<Check>) -> Result<(String, String), String> {
     if env::find_kicad().iter().all(|k| k.cli_exe.is_none()) {
         checks.push(Check { state: "warn".into(), text: "kicad-cli wurde nicht gefunden. Symbol und Footprint sind nicht mit KiCad geprüft.".into() });
         return Ok((String::new(), String::new()));

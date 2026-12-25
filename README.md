@@ -12,18 +12,21 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.4
+## What's new in 0.3.5
 
-All changes concern [Create part with AI](#create-part-with-ai).
-
-- **Claude Haiku for missing fields:** when a two-terminal part such as a resistor, capacitor or diode is created from a
-  similar library part, *Automatic* now uses Claude Haiku for the missing values. Per token, Haiku costs a twentieth of
-  Claude Sonnet.
-- **Fallback:** Claude Sonnet takes over if the result fails the checks of the program or Haiku returns no result.
-- **ICs and drawing:** parts with three or more pins still use Claude Sonnet, footprints drawn from scratch Claude Opus.
-- **Settings:** Claude Haiku can also be selected as the model for everything.
-- **Cost display:** amounts below one cent are shown with four decimals. The higher Haiku price for requests above
-  100,000 tokens is included.
+- **Create a part from any description:** the first window of [Create part with AI](#create-part-with-ai) now accepts an
+  LCSC number, an MPN, a link or a description such as *100 nF 16 V X7R 0402*. You confirm the part before it is created.
+  If several parts match, you choose one.
+- **Change the draft by text:** a text field in the preview tells the AI what to change in the symbol or footprint, for
+  example the height of the symbol. *Undo last change* returns to the previous draft.
+- **Edit in KiCad:** right-click a part in the Library Desktop to open its symbol or footprint in the KiCad editor.
+- **Part status:** *Query now* under *Manage parts* shows the part near the top of the status table. Search, filter and a
+  collapsed library no longer hide it.
+- **Cost history:** *Settings → AI access → Cost history …* lists the last 20 requests with their cost.
+- **Models and limits:** Claude Haiku is the default, followed by Sonnet and Opus. Claude Fable has been removed. The cost
+  limit is $1 and the program asks from $0.10. The update sets model, limit and question threshold to these values once.
+- **MD files:** the program only uses the included files. Your own folder can no longer be selected.
+- **Buttons:** *Create part with AI* comes first and is red, *New part* follows without color.
 
 ## Getting started
 
@@ -47,7 +50,7 @@ by itself once KiCad is installed. An update is not installed either; the previo
 
 ![Typical workflow](ui/docs/workflow.svg)
 
-1. **Library:** add parts in the Library Desktop (an LCSC number fills in most fields) and book your own stock.
+1. **Library:** add parts in the Library Desktop (with AI or by hand) and book your own stock.
 2. **Prices:** *Check prices & stock* updates price, stock and status from LCSC and Mouser.
 3. **Design:** create a project or a new revision on the overview and open it in KiCad.
 4. **Check:** *Check project* shows a traffic light for ERC, DRC, part numbers, stock and cost.
@@ -186,7 +189,10 @@ Tips:
 | Check library | Find missing footprints, 3D models, datasheets and duplicates. |
 
 - **New part:** pick a library and a template; an LCSC number fills in manufacturer, MPN and datasheet.
-- **Create part with AI:** creates a part from an LCSC number (see [below](#create-part-with-ai)).
+- **Create part with AI:** creates a part from an LCSC number, MPN or description (see [below](#create-part-with-ai)).
+- **Right-click → Edit symbol in KiCad / Edit footprint in KiCad** starts KiCad if necessary and opens the part in the
+  matching editor. If KiCad does not open the part, its name is already in the search field of the editor. Press F5 in the
+  program after saving in KiCad.
 - **Query LCSC / Mouser:** the query buttons are greyed out while *Check prices & stock* is running in the
   Engineering Desktop.
 - **2nd / 3rd source:** up to two alternative parts per symbol. Each source gets the most critical status from LCSC and Mouser; the part
@@ -201,27 +207,33 @@ This needs an API key from Claude with usage credit. Create one in the
 [Claude Console](https://platform.claude.com/settings/keys) and enter it under *Settings → AI access*.
 
 1. Click *Create part with AI …* on the *Library* page or *Create with AI* under *Manage parts*.
-2. Enter the LCSC number and choose *New part*, *2nd source* or *3rd source*. For a further source, also select the
-   existing part. A 3rd source needs a 2nd source first.
-3. The window shows each step, the time and the cost so far. If no library fits, the program asks which one to use or
+2. Enter an LCSC number, MPN, link or description and choose *New part*, *2nd source* or *3rd source*. For a further
+   source, also select the existing part. A 3rd source needs a 2nd source first.
+3. Confirm the part that was found. If the input is not unique, the window lists the parts that match with
+   manufacturer, package, stock and price. Parts already in the library are marked.
+4. The window shows each step, the time and the cost so far. If no library fits, the program asks which one to use or
    what to call a new one. It also asks before the AI draws anything and before a part gets expensive.
-4. Check the preview, above all the uncertain values, then click *Save* or *Discard*.
+5. Check the preview, above all the uncertain values. To change the symbol or footprint, describe the change in the text
+   field and click *Confirm change*. This can be repeated; each change costs a request to the AI.
+6. Click *Save* or *Discard*.
 
 | Item | Rule |
 |---|---|
+| Finding the part | An LCSC number or a complete MPN is looked up directly at LCSC without AI. For everything else, the AI searches the parts catalog of JLCPCB. Every suggestion is checked at LCSC before it is shown. |
 | Symbol | Copied from a part of the same kind in the library, also from another package size. With three or more pins, the pinout is checked against the datasheet. If there is no such part, the full process with the AI runs. |
 | Fields and names | The program fills in what LCSC and Mouser provide. The AI adds missing values from the datasheet. |
 | Footprint | Searched in this order: own library, installed KiCad, KiCad libraries online, EasyEDA/LCSC, drawn by the AI from the datasheet |
 | EasyEDA/LCSC | The program asks for every part. The footprint is converted, compared with the datasheet by the AI and marked in the preview. Source and links ([lceda.cn](https://lceda.cn/), [easyeda.com](https://easyeda.com)) are stored in the footprint. The license note of EasyEDA expressly permits use only within EasyEDA and does not mention KiCad. There is no 3D model from this source. |
-| Rules for the AI | MD files in [ai/](https://github.com/malutter/kicad-engineering-desktop/tree/main/ai). The AI only gets the files it needs. Files with the same name in a folder of your own replace them; *Save a copy …* in the settings writes the included ones to a folder. |
+| Rules for the AI | MD files in [ai/](https://github.com/malutter/kicad-engineering-desktop/tree/main/ai). The AI only gets the files it needs. |
 | Price | Uses the price break from *Settings → Prices and stock* |
 | Checks | Pins against pads, pinout against the datasheet, and whether KiCad can read symbol and footprint |
 | Saving | Only changes the local library, never Git. The symbol file is backed up first; the last 20 backups are kept. |
 | Undo | *Back* removes the symbol or the added fields again. New footprint, 3D model and datasheet files stay. |
 | New library | Run *Tools → Set up KiCad* once so that KiCad finds it |
-| Model | *Automatic* uses Claude Haiku for missing fields of two-terminal parts created from a library part, Claude Opus for footprints drawn from scratch, and Claude Sonnet for everything else. If Haiku fails, Sonnet takes over. A model chosen in the settings is used for everything; with Haiku, check the pinout and footprint of ICs carefully in the preview. |
-| Cost | Paid from the credit of the Claude account. If the estimate is above $0.10 (adjustable), the program asks before the AI starts. ICs often exceed this amount because more datasheet pages are needed. The job stops once a part has reached the cost limit from *Settings → AI access* ($5 by default). |
-| Data sent to Claude | The relevant MD files, pages of the datasheet, data from LCSC and Mouser, and similar parts of the library |
+| Model | Claude Haiku is the default. A selected model is used for everything; with Haiku, check the pinout and footprint of ICs carefully in the preview. *Automatic* uses Haiku for missing fields of two-terminal parts created from a library part, Claude Opus for footprints drawn from scratch, and Claude Sonnet for everything else. If Haiku fails, Sonnet takes over. |
+| Changing the draft | The program checks the changed symbol and footprint, the AI also looks at the image. If the change is not possible, the previous draft stays. Files in the library are not overwritten; a changed copy of an existing footprint gets a new name. |
+| Cost | Paid from the credit of the Claude account. If the estimate is above $0.10 (adjustable), the program asks before the AI starts. ICs often exceed this amount because more datasheet pages are needed. The job stops once a part has reached the cost limit from *Settings → AI access* ($1 by default). |
+| Data sent to Claude | Your input, the relevant MD files, pages of the datasheet, data from LCSC and Mouser, and similar parts of the library |
 
 After an error or *Cancel* nothing is saved. Claude still charges for the tokens used up to that point.
 
@@ -233,7 +245,7 @@ After an error or *Cancel* nothing is saved. Claude still charges for the tokens
 | Appearance | Colors, scaling, sidebar animation (see [Appearance](#appearance)) |
 | Prices and stock | Price break (quantity the prices apply to; a change updates all parts), critical stock level (red below it), both 100 after a new installation; Mouser on/off, Mouser API key |
 | Check prices automatically | Daily or weekly at a set time |
-| AI access | Claude API key (stored encrypted on this PC), model, cost limit per part, amount from which the program asks first, connection check, folder with MD files, usage and estimated cost of this program, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
+| AI access | Claude API key (stored encrypted on this PC), model, cost limit per part, amount from which the program asks first, connection check, usage and estimated cost of this program, cost history of the last 20 requests, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
 | Version | Installed and latest version, check at start, *Check for updates* |
 
 ## Updates
