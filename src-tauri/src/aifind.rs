@@ -2,6 +2,8 @@
 // Das Programm ordnet das Bauteil anhand der LCSC-Kategorie ein, sucht das ähnlichste Symbol und passende
 // Footprints, wählt die wichtigen Seiten des Datenblatts und kürzt Texte, bevor sie an die KI gehen.
 use crate::aipart::{self, arg, children, second_arg};
+use crate::airules::{self, Input};
+use crate::{aimd, aisource};
 use crate::library::{self, Part};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -72,7 +74,7 @@ pub fn classify(lcsc: &Value) -> Option<Class> {
 }
 
 // ================================================================== Daten von LCSC, kurz
-fn params(lcsc: &Value) -> Vec<(String, String)> {
+pub fn params(lcsc: &Value) -> Vec<(String, String)> {
     let one = |v: &Value, a: &str, b: &str| Some(txt(v, a)).filter(|x| !x.is_empty()).unwrap_or_else(|| txt(v, b));
     lcsc["paramVOList"]
         .as_array()
@@ -171,8 +173,23 @@ fn footprint_score(name: &str, package: &str, class: Option<Class>) -> i32 {
     } else if family == "SOT" {
         return 0;
     }
-    for d in want.iter().filter(|w| w.contains('X') && w.starts_with(|c: char| c.is_ascii_digit())) {
-        score += if have.contains(d) { 15 } else { -10 };
+    // Körpermaße: genau gleich zählt mehr; nennt der Name nur andere Maße, passt der Footprint nicht
+    let size = |w: &String| -> Option<(f64, f64)> {
+        let (a, b) = w.trim_end_matches("MM").split_once('X')?;
+        let (a, b) = (a.parse::<f64>().ok()?, b.split('X').next()?.parse::<f64>().ok()?);
+        Some((a.min(b), a.max(b)))
+    };
+    let body: Vec<(f64, f64)> = have.iter().filter_map(size).collect();
+    for (d, (a, b)) in want.iter().filter_map(|w| Some((w, size(w)?))) {
+        if have.contains(d) {
+            score += 15;
+        } else if body.iter().any(|h| (h.0 - a).abs() <= 0.25 && (h.1 - b).abs() <= 0.25) {
+            score += 10;
+        } else if !body.is_empty() {
+            return 0;
+        } else {
+            score -= 10;
+        }
     }
     if name.to_lowercase().contains("handsolder") || name.contains("ThermalVias") {
         score -= 8;
@@ -305,17 +322,22 @@ pub fn short_footprint(t: &str) -> String {
 }
 
 // ================================================================== Vorschläge
-// Vorlage für einen ungepolten Zweipoler: Symbol, Footprint und 3D-Modell werden unverändert übernommen
+// Vorlage: Das Symbol eines vorhandenen Bauteils derselben Art wird übernommen, Felder füllt soweit möglich das Programm
 #[derive(Clone, Debug)]
 pub struct Simple {
     pub library: String,
     pub symbol: String,
+    pub footprint_kicad: bool, // aus KiCad statt aus der Library
+    pub footprint_library: String,
     pub footprint: String,
     pub size: String,
-    pub fields: Vec<(String, String)>, // Felder der Vorlage, die die KI ausfüllt
+    pub pins: Vec<(String, String)>,   // ab drei Anschlüssen: Belegung der Vorlage, die am Datenblatt geprüft wird
+    pub name: Option<String>,          // Symbolname nach dem Schema
+    pub known: Vec<(String, String)>,  // vom Programm gefüllt
+    pub fields: Vec<(String, String)>, // offene Felder mit dem Wert der Vorlage, die füllt die KI
     pub copied: Vec<(String, String)>, // Felder, die das Programm aus der Vorlage übernimmt
     pub names: Vec<String>,            // Symbolnamen derselben Baugröße
-    pub sheets: Vec<String>,           // vorhandene Datenblätter der Bibliothek
+    pub sheet: Option<String>,         // Datenblatt derselben Serie
 }
 
 #[derive(Default)]
@@ -325,11 +347,42 @@ pub struct Found {
     pub symbol: bool,         // Symbol mit gleicher Typreihe gefunden (Library oder KiCad)
     pub simple: Option<Simple>,
     pub makers: Vec<String>,
+    pub known: Vec<(String, String)>, // Felder, die das Programm aus den Daten von LCSC kennt
+    pub library: Option<String>,      // übliche Bibliothek, falls vorhanden
 }
 
-const COPIED: [&str; 3] = ["Reference", "Package", "ki_fp_filters"];
+// Trägt der Footprint den Typ im Namen (Stecker, Taster, Batteriehalter)? Nur bei langer Übereinstimmung
+fn model_score(name: &str, model: &str) -> i32 {
+    let (n, m) = (norm(name), norm(model));
+    let k = (7.max(m.len() * 3 / 5)..=m.len()).rev().find(|k| m.get(..*k).map(|x| n.contains(x)).unwrap_or(false));
+    k.map(|k| 20 + k as i32).unwrap_or(0)
+}
 
-pub fn find(lib: &Path, lcsc: &Value, class: Option<Class>) -> Found {
+fn rank_footprints(list: Vec<(String, String)>, package: &str, model: &str, class: Option<Class>, own: Option<&str>) -> Vec<(i32, String, String)> {
+    let bonus = |l: &str| if own == Some(l) { 3 } else { 0 };
+    let mut v: Vec<(i32, String, String)> = list.into_iter().map(|(l, n)| (footprint_score(&n, package, class).max(model_score(&n, model)), l, n)).filter(|x| x.0 > 0).map(|(s, l, n)| (s + bonus(&l), l, n)).collect();
+    v.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| (&a.1, &a.2).cmp(&(&b.1, &b.2))));
+    v.truncate(8);
+    v
+}
+
+fn list_footprints(what: &str, v: &[(i32, String, String)]) -> String {
+    format!("\nPassende Footprints ({}): {}\n", what, v.iter().map(|x| format!("{}:{}", x.1, x.2)).collect::<Vec<_>>().join(", "))
+}
+
+// KiCad-Bibliotheken online: Liste der Treffer und der beste im Einzelnen; None: nichts Passendes
+pub fn online_footprints(lcsc: &Value, class: Option<Class>) -> Result<Option<String>, String> {
+    let (package, model) = (txt(lcsc, "encapStandard"), txt(lcsc, "productModel"));
+    let installed: BTreeSet<(String, String)> = aipart::kicad_footprints().into_iter().collect();
+    let all = aisource::kicad_list(class, &package, &airules::text_of(lcsc))?.into_iter().filter(|x| !installed.contains(x)).collect();
+    let v = rank_footprints(all, &package, &model, class, None);
+    let Some((_, l, n)) = v.first() else { return Ok(None) };
+    aisource::kicad_get(l, n)?;
+    Ok(Some(format!("{}{}", list_footprints("KiCad online, source „kicad“", &v), short_footprint(&aipart::read_kicad_footprint(l, n)?))))
+}
+
+// own: vom Nutzer gewählte Bibliothek statt der üblichen
+pub fn find(lib: &Path, lcsc: &Value, class: Option<Class>, own: Option<&str>) -> Found {
     let parts: Vec<Part> = library::scan(lib).parts.into_iter().filter(|p| !p.power).collect();
     let (model, maker, package) = (txt(lcsc, "productModel"), txt(lcsc, "brandNameEn"), txt(lcsc, "encapStandard"));
     let mut wanted = format!("{} {} {} {}", txt(lcsc, "catalogName"), txt(lcsc, "productIntroEn"), package, maker);
@@ -338,7 +391,7 @@ pub fn find(lib: &Path, lcsc: &Value, class: Option<Class>) -> Found {
         wanted.push_str(&v);
     }
     let wanted = words(&wanted);
-    let own_lib = class.and_then(|c| aipart::libraries(lib).into_iter().find(|l| l.eq_ignore_ascii_case(c.lib)));
+    let own_lib = own.map(String::from).or_else(|| class.and_then(|c| aipart::libraries(lib).into_iter().find(|l| l.eq_ignore_ascii_case(c.lib))));
 
     // seltene gemeinsame Wörter zählen mehr
     let texts: Vec<BTreeSet<String>> = parts.iter().map(|p| words(&["Description", "ki_keywords", "Package", "Value", "Technology", "Manufacturer"].map(|k| prop(p, k)).join(" "))).collect();
@@ -374,7 +427,14 @@ pub fn find(lib: &Path, lcsc: &Value, class: Option<Class>) -> Found {
     let first = maker.split_whitespace().next().unwrap_or("").to_lowercase();
     makers.retain(|x| !first.is_empty() && x.to_lowercase().contains(&first));
     f.makers = makers.into_iter().collect();
-    f.simple = simple(lib, lcsc, class, own_lib.as_deref(), &package, &parts, &ranked);
+    if let (Some(c), Some(l)) = (class, own_lib.as_deref()) {
+        let maker = f.makers.iter().find(|m| m.eq_ignore_ascii_case(&maker)).or(f.makers.first()).cloned().unwrap_or_else(|| maker.clone());
+        f.simple = simple(lib, lcsc, c, l, &package, &maker, &parts, &ranked);
+        if f.simple.is_none() {
+            f.known = known_fields(lcsc, c, l, &package, &maker, &parts);
+        }
+    }
+    f.library = own_lib.clone();
 
     let mut out = String::new();
     if let Some(l) = &own_lib {
@@ -396,32 +456,21 @@ pub fn find(lib: &Path, lcsc: &Value, class: Option<Class>) -> Found {
     }
 
     // Footprints: Library, dann KiCad
-    let mut own: Vec<(i32, String)> = aipart::own_footprints(lib)
-        .into_iter()
-        .map(|(l, n)| (footprint_score(&n, &package, class) + if own_lib.as_deref() == Some(l.as_str()) { 3 } else { 0 }, format!("{}:{}", l, n)))
-        .filter(|x| x.0 > 3)
-        .collect();
-    let mut kicad: Vec<(i32, String)> = aipart::kicad_footprints().into_iter().map(|(l, n)| (footprint_score(&n, &package, class), format!("{}:{}", l, n))).filter(|x| x.0 > 0).collect();
-    let has_own = !own.is_empty();
-    for (v, what, read) in [(&mut own, "Library", true), (&mut kicad, "KiCad", false)] {
-        v.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        v.truncate(8);
-        if v.is_empty() {
-            continue;
+    let own = rank_footprints(aipart::own_footprints(lib), &package, &model, class, own_lib.as_deref());
+    let kicad = rank_footprints(aipart::kicad_footprints(), &package, &model, class, None);
+    f.footprint = !own.is_empty() || !kicad.is_empty();
+    // ein Footprint im Einzelnen genügt; der aus der Library geht vor
+    let detail = if let Some((_, l, n)) = own.first() { aipart::read_footprint(lib, l, n) } else if let Some((_, l, n)) = kicad.first() { aipart::read_kicad_footprint(l, n) } else { Err(String::new()) };
+    for (v, what) in [(&own, "Library"), (&kicad, "KiCad")] {
+        if !v.is_empty() {
+            out.push_str(&list_footprints(what, v));
         }
-        f.footprint = true;
-        out.push_str(&format!("\nPassende Footprints ({}): {}\n", what, v.iter().map(|x| x.1.as_str()).collect::<Vec<_>>().join(", ")));
-        // ein Footprint im Einzelnen genügt; der aus der Library geht vor
-        if !read && has_own {
-            continue;
-        }
-        let (l, n) = v[0].1.split_once(':').unwrap_or(("", ""));
-        if let Ok(t) = if read { aipart::read_footprint(lib, l, n) } else { aipart::read_kicad_footprint(l, n) } {
-            out.push_str(&short_footprint(&t));
+        if what == if own.is_empty() { "KiCad" } else { "Library" } {
+            out.push_str(&detail.as_deref().map(short_footprint).unwrap_or_default());
         }
     }
     if !f.footprint {
-        out.push_str(&format!("\nZum Gehäuse „{}“ hat das Programm keinen Footprint gefunden.\n", package));
+        out.push_str(&format!("\nZum Gehäuse „{}“ hat das Programm in Library und KiCad keinen Footprint gefunden.\n", package));
     }
 
     // KiCad-Symbole derselben Typreihe; bei R, C und ähnlichen ist die Vorlage der Library besser
@@ -432,48 +481,188 @@ pub fn find(lib: &Path, lcsc: &Value, class: Option<Class>) -> Found {
             out.push_str(&format!("\nKiCad-Symbole ähnlicher Typen:\n{}\n", hits.join("\n")));
         }
     }
+    // Bibliothek neu oder leer: Symbolvorlagen aus der Kategoriedatei
+    if let Some(c) = class.filter(|_| !parts.iter().any(|p| own_lib.as_deref() == Some(p.library.as_str()))) {
+        let t: Vec<String> = aimd::templates(c.lib).into_iter().map(|t| format!("{}: {}", c.lib, t.0)).collect();
+        if !t.is_empty() {
+            f.symbol = true;
+            out.push_str(&format!("\nDie Bibliothek hat noch kein Symbol. Mitgelieferte Vorlagen, mit style_library „{}“ und als style_symbol: {}\n", aipart::TEMPLATE, t.join("; ")));
+        }
+    }
+    if !f.known.is_empty() {
+        out.push_str(&format!("\nVom Programm aus den Daten von LCSC gefüllt (Name | Wert). Nur angeben, wenn das Datenblatt etwas anderes nennt:\n{}\n", f.known.iter().map(|(k, v)| format!("{} | {}", k, v)).collect::<Vec<_>>().join("\n")));
+    }
     f.text = out;
     f
 }
 
-fn simple(lib: &Path, lcsc: &Value, class: Option<Class>, own_lib: Option<&str>, package: &str, parts: &[Part], ranked: &[(f64, usize)]) -> Option<Simple> {
-    let (class, own_lib, size) = (class.filter(|c| c.simple)?, own_lib?, size_code(package)?);
-    let text = format!("{} {} {}", txt(lcsc, "catalogName"), txt(lcsc, "productIntroEn"), txt(lcsc, "productDescEn")).to_lowercase();
-    if ["array", "network", "4-terminal", "four terminal", "kelvin", "feedthrough", "feed through", "x2y"].iter().any(|w| text.contains(w)) {
+// Gehäuse in der Schreibweise der Library: „CASE-B-3528-21(mm)“ -> „3528-B“, „SMD,D10xL12.5mm“ -> „D10x12.5“
+fn package_label(class: Class, package: &str) -> String {
+    let p = package.trim();
+    if class.lib == "ELKO" {
+        if let Some((l, r)) = p.strip_prefix("CASE-").and_then(|r| r.split_once('-')) {
+            return format!("{}-{}", r.split('-').next().unwrap_or(r), l);
+        }
+        if let Some((_, d)) = p.split_once(",D") {
+            return format!("D{}{}", d.replace("xL", "x").trim_end_matches("mm"), if p.starts_with("Through") { " THT" } else { "" });
+        }
+    }
+    let p = if class.lib == "Taktgeber" { p.replacen("SMD", "SMD ", 1).replace("  ", " ") } else { p.to_string() };
+    match p.split_once('(') {
+        Some((a, b)) => format!("{} ({}", a.trim(), b),
+        None => p,
+    }
+}
+
+// Footprintnamen, die zu einem genormten Gehäuse sicher passen
+fn standard_footprint(class: Class, label: &str) -> Box<dyn Fn(&str) -> bool> {
+    if size_code(label).is_some() && !class.prefix.is_empty() && class.lib != "Shunt" {
+        let pre = format!("{}{}_", class.prefix, label);
+        // R_0805_2012Metric, ohne die Varianten zum Handlöten
+        return Box::new(move |n| n.strip_prefix(&pre).and_then(|r| r.strip_suffix("Metric")).map(|r| r.len() == 4 && r.chars().all(|c| c.is_ascii_digit())).unwrap_or(false));
+    }
+    let names: Vec<String> = match class.lib {
+        "Diode" => vec![format!("D_{}", label.split(" (").next().unwrap_or(label))],
+        "ELKO" => match label {
+            "2012-R" | "2012-P" => vec!["CP_EIA-2012-12_Kemet-R".into()],
+            "3216-A" => vec!["CP_EIA-3216-18_Kemet-A".into()],
+            "3528-B" => vec!["CP_EIA-3528-21_Kemet-B".into()],
+            "6032-C" => vec!["CP_EIA-6032-28_Kemet-C".into()],
+            "7343-D" => vec!["CP_EIA-7343-31_Kemet-D".into()],
+            l if l.starts_with('D') && !l.contains(' ') => vec![format!("CP_Elec_{}", &l[1..])],
+            _ => vec![],
+        },
+        "Transistor" if label == "SOT-23" => vec!["SOT-23".into()],
+        _ => vec![],
+    };
+    Box::new(move |n| names.iter().any(|x| x == n))
+}
+
+// Bauteil derselben Serie: gleicher Hersteller, gleiches Gehäuse, gleicher Anfang der Herstellernummer. Bei
+// Kondensatoren hängt die Bauhöhe auch von Wert und Spannung ab.
+fn series_of<'a>(parts: &'a [Part], class: Class, lib: &str, label: &str, maker: &str, model: &str, value: Option<&str>) -> Option<&'a Part> {
+    let m = norm(model);
+    parts
+        .iter()
+        .filter(|p| p.library == lib && prop(p, "Manufacturer") == maker && norm(prop(p, "Package")) == norm(label))
+        .filter(|p| !matches!(class.lib, "Kondensator" | "ELKO") || Some(prop(p, "Value")) == value)
+        .map(|p| (prefix_len(&norm(prop(p, "MPN")), &m), p))
+        .filter(|x| x.0 >= 4)
+        .max_by_key(|x| x.0)
+        .map(|x| x.1)
+}
+
+// Kenndaten nach den Regeln der Kategorie, für alle Felder, die in der Bibliothek vorkommen
+fn known_fields(lcsc: &Value, class: Class, lib: &str, package: &str, maker: &str, parts: &[Part]) -> Vec<(String, String)> {
+    let (ps, model, label) = (params(lcsc), txt(lcsc, "productModel"), package_label(class, package));
+    let mut i = Input { lib: class.lib, params: &ps, text: airules::text_of(lcsc), mpn: &model, maker, package: &label, series: None };
+    let value = i.value();
+    i.series = series_of(parts, class, lib, &label, maker, &model, value.as_deref());
+    let names: BTreeSet<&String> = parts.iter().filter(|p| p.library == lib).flat_map(|p| p.props.keys()).filter(|k| !aipart::is_program_field(k) && !aipart::is_other_source(k)).collect();
+    names.into_iter().filter(|k| !matches!(k.as_str(), "Description" | "ki_keywords")).filter_map(|k| Some((k.clone(), i.field(k)?))).collect()
+}
+
+// Vorlage derselben Art suchen; None: vollständiger Ablauf
+#[allow(clippy::too_many_arguments)]
+fn simple(lib: &Path, lcsc: &Value, class: Class, own_lib: &str, package: &str, maker: &str, parts: &[Part], ranked: &[(f64, usize)]) -> Option<Simple> {
+    let text = airules::text_of(lcsc);
+    let category = txt(lcsc, "catalogName").to_lowercase();
+    if ["array", "network", "4-terminal", "four terminal", "kelvin", "feedthrough", "feed through", "x2y", "through hole resistor", "bidirectional", "dual "].iter().any(|w| text.contains(w)) {
         return None;
     }
-    // 0-Ohm-Brücken haben andere Felder als Widerstände
-    let zero_text = |t: &str| {
-        let t = t.trim().to_lowercase().replace(' ', "");
-        matches!(t.as_str(), "0" | "0r" | "0ω" | "0ohm" | "0ohms" | "0mω")
+    let (ps, model, label) = (params(lcsc), txt(lcsc, "productModel"), package_label(class, package));
+    if model.is_empty() || ps.is_empty() {
+        return None;
+    }
+    let mut i = Input { lib: class.lib, params: &ps, text, mpn: &model, maker, package: &label, series: None };
+    let value = i.value()?;
+    let par = |n: &str| ps.iter().find(|(k, _)| k.eq_ignore_ascii_case(n)).map(|x| x.1.to_lowercase()).unwrap_or_default();
+    let built_in = !par("Built - in Load Capacitance").is_empty();
+    let dims = |t: &str| -> Option<String> { t.split([',', ' ']).find(|w| w.contains('x') && w.starts_with(|c: char| c.is_ascii_digit())).map(|w| w.trim_end_matches("mm").to_string()) };
+
+    let common = |t: &str| -> (bool, bool) { let t = t.to_lowercase(); (t.contains("commoncathode"), t.contains("commonanode")) };
+
+    // Art des Bauteils: nur Vorlagen mit demselben Schaltzeichen
+    let same_kind = |p: &Part| -> bool {
+        let about = format!("{} {}", prop(p, "Description"), prop(p, "ki_keywords")).to_lowercase();
+        match class.lib {
+            // 0-Ohm-Brücken haben andere Felder als Widerstände
+            "Widerstand" => (prop(p, "Value") == "0R") == (value == "0R"),
+            "Sicherung" => p.props.contains_key("Hold Current"),
+            // Einzeldiode, gemeinsame Kathode und gemeinsame Anode haben verschiedene Symbole
+            "Diode" if common(&norm(&p.symbol)) != common(&norm(&par("Diode Configuration"))) => false,
+            "Diode" if common(&norm(&p.symbol)) == (false, false) && ["_x2", "serial", "series"].iter().any(|w| p.symbol.to_lowercase().contains(w)) => false,
+            "Diode" => i.diode().map(|d| about.contains(&d.0.to_lowercase())).unwrap_or(false) && (!i.is_tvs() || par("Polarity") == "unidirectional" && prop(p, "Polarity") == "Unidirectional"),
+            "LED" => size_code(&label).is_some() && prop(p, "Color") != "RGB" && !par("Diode Configuration").contains("common"),
+            "Transistor" => i.channel() == Some(prop(p, "Polarity")),
+            "Taktgeber" => !category.contains("oscillator") && prop(p, "Reference") == "Y" && prop(p, "Load Capacitance").contains("built-in") == built_in,
+            "Taster" => prop(p, "Manufacturer") == maker && prefix_len(&norm(prop(p, "MPN")), &norm(&model)) >= 5 && dims(prop(p, "Package")).is_some() && dims(prop(p, "Package")) == dims(package),
+            l => class.simple || l == "ELKO",
+        }
     };
-    let zero = params(lcsc).iter().any(|(n, v)| n.to_lowercase().contains("resistance") && zero_text(v));
-    let fits = |p: &Part| -> Option<String> {
-        if p.library != own_lib || !has_token(prop(p, "Package"), size) || prop(p, "MPN").is_empty() || (class.prefix == "R_" && zero_text(prop(p, "Value")) != zero) {
-            return None;
-        }
-        let (fl, name) = prop(p, "Footprint").split_once(':')?;
-        if fl != own_lib || !name.contains(size) {
-            return None;
-        }
-        let two = |v: BTreeSet<String>| v.len() == 2 && v.contains("1") && v.contains("2");
+    let same_package = |p: &Part| class.lib == "Taster" || norm(prop(p, "Package")) == norm(&label) || (class.lib == "Transistor" && prop(p, "Package").split(" (").next() == Some(label.as_str()));
+    // DFN und ähnliche Gehäuse heißen gleich, haben aber je Hersteller andere Pads
+    let own_pads = |p: &Part| class.lib != "Transistor" || !label.contains("DFN") && !label.contains("DI3333") || prop(p, "Manufacturer") == maker;
+    let candidates: Vec<&Part> = ranked.iter().map(|x| &parts[x.1]).filter(|p| p.library == own_lib && !prop(p, "MPN").is_empty() && same_kind(p) && own_pads(p)).collect();
+
+    // zuerst eine Vorlage mit demselben Gehäuse samt Footprint, sonst ein genormter Footprint zu einem anderen
+    let pins_of = |p: &Part| -> Option<Vec<(String, String)>> {
         let block = aipart::symbol_block(lib, own_lib, &p.symbol).ok()?;
-        let fp = aipart::read_footprint(lib, own_lib, name).ok()?;
-        let own = sub(&block, "extends").is_none() && two(aipart::pins_of(&block).into_iter().map(|x| x.0).collect()) && two(aipart::pads_of(&fp));
-        own.then(|| name.to_string())
+        sub(&block, "extends").is_none().then(|| aipart::pins_of(&block))
     };
-    let (p, footprint) = ranked.iter().map(|x| &parts[x.1]).find_map(|p| Some((p, fits(p)?)))?;
+    let count = |v: &[(String, String)]| v.iter().map(|x| x.0.as_str()).collect::<BTreeSet<_>>().len();
+    let fits = |pins: &[(String, String)], fp: &str| pins.iter().map(|x| x.0.clone()).collect::<BTreeSet<String>>() == aipart::pads_of(fp);
+    let mut hit = candidates.iter().filter(|p| same_package(p)).find_map(|p| {
+        let (l, n) = prop(p, "Footprint").split_once(':')?;
+        let pins = pins_of(p)?;
+        fits(&pins, &aipart::read_footprint(lib, l, n).ok()?).then(|| (*p, pins, false, l.to_string(), n.to_string()))
+    });
+    if hit.is_none() && !matches!(class.lib, "Transistor" | "Taktgeber" | "Taster") {
+        let ok = standard_footprint(class, &label);
+        let own = aipart::own_footprints(lib);
+        let found = own.iter().find(|(l, n)| l == own_lib && ok(n)).or_else(|| own.iter().find(|x| ok(&x.1))).map(|x| (false, x.clone()));
+        let (kicad, (l, n)) = found.or_else(|| aipart::kicad_footprints().into_iter().find(|x| ok(&x.1)).map(|x| (true, x)))?;
+        let fp = if kicad { aipart::read_kicad_footprint(&l, &n) } else { aipart::read_footprint(lib, &l, &n) }.ok()?;
+        hit = candidates.iter().find_map(|p| {
+            let pins = pins_of(p)?;
+            (count(&pins) == 2 && fits(&pins, &fp)).then(|| (*p, pins, kicad, l.clone(), n.clone()))
+        });
+    }
+    let (p, pins, footprint_kicad, footprint_library, footprint) = hit?;
+    i.series = series_of(parts, class, own_lib, prop(p, "Package"), maker, &model, Some(value.as_str()));
+
+    let same = same_package(p);
+    // beim selben Gehäuse gilt die Schreibweise der Vorlage
+    let shown = if same { prop(p, "Package").to_string() } else { label.clone() };
+    i.package = &shown;
     let block = aipart::symbol_block(lib, own_lib, &p.symbol).ok()?;
-    let (mut fields, mut copied) = (Vec::new(), Vec::new());
+    let (mut known, mut fields, mut copied) = (Vec::new(), Vec::new(), Vec::new());
     for (_, x) in children(&block).into_iter().filter(|(h, _)| *h == "property") {
         let (k, v) = (arg(x), second_arg(x));
         if aipart::is_program_field(&k) || aipart::is_other_source(&k) {
             continue;
         }
-        if COPIED.contains(&k.as_str()) && !v.is_empty() { &mut copied } else { &mut fields }.push((k, v));
+        match k.as_str() {
+            "Reference" => copied.push((k, v)),
+            "Package" => copied.push((k, shown.clone())),
+            // Filter der Vorlage nennt bei anderem Gehäuse den falschen Footprint
+            "ki_fp_filters" if same || class.simple || class.lib == "ELKO" => copied.push((k, v)),
+            "ki_fp_filters" => copied.push((k, format!("{}*", footprint))),
+            _ => match i.field(&k) {
+                Some(n) => known.push((k, n)),
+                None => fields.push((k, v)),
+            },
+        }
     }
-    let names = ranked.iter().map(|x| &parts[x.1]).filter(|q| q.library == own_lib && has_token(prop(q, "Package"), size)).take(8).map(|q| format!("{} ({} {})", q.symbol, prop(q, "Manufacturer"), prop(q, "MPN"))).collect();
-    Some(Simple { library: own_lib.into(), symbol: p.symbol.clone(), footprint, size: size.into(), fields, copied, names, sheets: aipart::sheets(lib, own_lib) })
+    let names = parts.iter().filter(|q| q.library == own_lib && norm(prop(q, "Package")) == norm(&shown)).take(8).map(|q| format!("{} ({} {})", q.symbol, prop(q, "Manufacturer"), prop(q, "MPN"))).collect();
+    // Seriendatenblatt: nur bei Teilen, die sich allein im Wert unterscheiden
+    let sheet = i.series.filter(|q| class.simple && prefix_len(&norm(prop(q, "MPN")), &norm(&model)) >= 6).and_then(|q| prop(q, "Datasheet").strip_prefix(&format!("${{KICAD_LIBRARY}}/datasheets/{}/", own_lib))).filter(|s| aipart::sheets(lib, own_lib).iter().any(|x| x == s)).map(String::from);
+    // vergebener Name: Hersteller anhängen
+    let taken = |n: &str| parts.iter().any(|q| q.symbol.eq_ignore_ascii_case(n));
+    let tail: String = maker.split(' ').next().unwrap_or("").chars().filter(|c| c.is_alphanumeric()).collect();
+    let name = i.name().map(|n| if taken(&n) { format!("{}_{}", n, tail) } else { n }).filter(|n| !taken(n));
+    let pins = if count(&pins) > 2 { pins } else { Vec::new() };
+    Some(Simple { library: own_lib.into(), symbol: p.symbol.clone(), footprint_kicad, footprint_library, footprint, size: shown, pins, name, known, fields, copied, names, sheet })
 }
 
 // ================================================================== Arbeitsanweisung kürzen
@@ -500,11 +689,11 @@ pub fn md_without(md: &str, drop: &[&str]) -> String {
 }
 
 // ================================================================== Datenblatt: wichtige Seiten
-const GROUPS: [(&str, usize, &[&str]); 4] = [
-    ("Pinbelegung", 3, &["pin configuration", "pin description", "pin assignment", "pin function", "pin definition", "pinout", "pin name", "terminal function", "pinning", "引脚", "管脚"]),
-    ("Kenndaten", 3, &["electrical characteristics", "absolute maximum", "maximum ratings", "recommended operating", "electrical specification", "thermal characteristics", "电气", "极限", "特性"]),
-    ("Gehäuse und Lötpad", 4, &["package outline", "package dimension", "package information", "outline dimension", "mechanical data", "mechanical dimension", "land pattern", "recommended footprint", "solder pad", "pad layout", "recommended pad", "footprint", "soldering footprint", "封装", "尺寸", "外形"]),
-    ("Bestellnummern", 1, &["ordering information", "order information", "ordering code", "part numbering", "how to order", "selection guide", "订购"]),
+const GROUPS: [(&str, &[&str]); 4] = [
+    ("Pinbelegung", &["pin configuration", "pin description", "pin assignment", "pin function", "pin definition", "pinout", "pin name", "terminal function", "pinning", "引脚", "管脚"]),
+    ("Kenndaten", &["electrical characteristics", "absolute maximum", "maximum ratings", "recommended operating", "electrical specification", "thermal characteristics", "电气", "极限", "特性"]),
+    ("Gehäuse und Lötpad", &["package outline", "package dimension", "package information", "outline dimension", "mechanical data", "mechanical dimension", "land pattern", "recommended footprint", "solder pad", "pad layout", "recommended pad", "footprint", "soldering footprint", "封装", "尺寸", "外形"]),
+    ("Bestellnummern", &["ordering information", "order information", "ordering code", "part numbering", "how to order", "selection guide", "订购"]),
 ];
 
 // Text je Seite; leer, wenn das PDF keinen lesbaren Text hat
@@ -530,12 +719,15 @@ pub fn page_texts(p: &Path) -> Vec<String> {
 }
 
 // (Seiten ab 1, Hinweis auf die übrigen Seiten)
-pub fn pick_pages(texts: &[String], pages: usize, package: &str, model: &str) -> (Vec<usize>, String) {
+// max: Seiten je Gruppe in der Reihenfolge von GROUPS
+pub fn pick_pages(texts: &[String], pages: usize, package: &str, model: &str, max: [usize; 4]) -> (Vec<usize>, String) {
     let mut chosen: BTreeSet<usize> = BTreeSet::from([1]);
     if texts.len() != pages {
         // kein lesbarer Text: vorn stehen Pinbelegung und Kenndaten, hinten das Gehäuse
-        chosen.extend(1..=8.min(pages));
-        chosen.extend(pages.saturating_sub(3).max(1)..=pages);
+        chosen.extend(1..=(max[0] + 2 * max[1]).clamp(3, 8).min(pages));
+        if max[2] > 0 {
+            chosen.extend(pages.saturating_sub(max[2] - 1).max(1)..=pages);
+        }
         return (chosen.into_iter().collect(), String::new());
     }
     let low: Vec<String> = texts.iter().map(|t| t.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")).collect();
@@ -543,7 +735,7 @@ pub fn pick_pages(texts: &[String], pages: usize, package: &str, model: &str) ->
     // Inhaltsverzeichnisse nennen alle Stichwörter
     let toc = |t: &str| t.matches(". . . .").count() + t.matches(".....").count() >= 5;
     let mut later: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-    for (name, max, keys) in GROUPS {
+    for ((name, keys), max) in GROUPS.into_iter().zip(max) {
         let mut s: Vec<(usize, usize)> = low
             .iter()
             .enumerate()

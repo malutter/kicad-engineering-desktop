@@ -1,6 +1,8 @@
 // Bauteil mit KI anlegen, Teil 2: Bauteil aus den Angaben der KI zusammensetzen, prüfen, in einem
 // Zwischenordner ablegen (Vorschau) und nach der Bestätigung in die Library übernehmen.
 // Die KI schreibt nie selbst in die Library. Alles läuft über die Prüfungen in dieser Datei.
+use crate::aidraw::{self, PinSpec};
+use crate::{aimd, aisource};
 use crate::env;
 use crate::extra;
 use crate::libedit;
@@ -237,7 +239,13 @@ fn known_library(lib: &Path, name: &str) -> Result<String, String> {
     }
 }
 
+pub const TEMPLATE: &str = "Vorlage";
+
 pub(crate) fn symbol_block(lib: &Path, library: &str, symbol: &str) -> Result<String, String> {
+    // Symbolvorlage aus einer Kategoriedatei, wenn die Library noch nichts Ähnliches hat
+    if library == TEMPLATE {
+        return aimd::template(symbol).ok_or_else(|| format!("Die Vorlage „{}“ gibt es nicht.", symbol));
+    }
     let library = known_library(lib, library)?;
     let t = lf(&read(&sym_path(lib, &library))?);
     extra::top_symbols(&t)
@@ -245,6 +253,10 @@ pub(crate) fn symbol_block(lib: &Path, library: &str, symbol: &str) -> Result<St
         .find(|x| x.0 == symbol)
         .map(|(_, s, e)| t[s..=e].to_string())
         .ok_or_else(|| format!("Das Symbol „{}“ gibt es in {} nicht.", symbol, library))
+}
+
+pub(crate) fn property(block: &str, name: &str) -> Option<String> {
+    children(block).into_iter().find(|(h, x)| *h == "property" && arg(x) == name).map(|(_, x)| second_arg(x))
 }
 
 // ================================================================== Lesen für die KI
@@ -430,7 +442,14 @@ pub fn read_kicad_symbol(library: &str, symbol: &str) -> Result<String, String> 
 
 pub fn read_kicad_footprint(library: &str, name: &str) -> Result<String, String> {
     let (l, n) = (safe_name(library, "Bibliothek")?, safe_name(name, "Footprint")?);
-    read(&fp_path_kicad(&kicad_share()?, &l, &n)).map(|t| lf(&t)).map_err(|_| format!("Den KiCad-Footprint {}:{} gibt es nicht.", l, n))
+    // aus dem Netz geladene Footprints (aisource.rs) stehen neben den installierten zur Verfügung
+    let installed = kicad_share().and_then(|s| read(&fp_path_kicad(&s, &l, &n)));
+    installed.or_else(|_| read(&fp_path_kicad(&aisource::dir(), &l, &n))).map(|t| lf(&t)).map_err(|_| format!("Den KiCad-Footprint {}:{} gibt es nicht.", l, n))
+}
+
+// nicht installiert, sondern aus dem Netz geladen?
+fn is_online(library: &str, name: &str) -> bool {
+    !kicad_share().map(|s| fp_path_kicad(&s, library, name).is_file()).unwrap_or(false)
 }
 
 fn fp_path_kicad(share: &Path, library: &str, name: &str) -> PathBuf {
@@ -539,7 +558,19 @@ fn worse<'a>(a: &'a str, b: &'a str) -> bool {
     r(b) > r(a)
 }
 
+// ähnlich genug für denselben Hersteller: „YAGEO“ und „Yageo Group“
+fn same_maker(a: &str, b: &str) -> bool {
+    let w = |s: &str| s.split(|c: char| !c.is_alphanumeric()).find(|x| !x.is_empty()).unwrap_or("").to_lowercase();
+    !w(a).is_empty() && w(a) == w(b)
+}
+
 impl Facts {
+    // Treffer bei Mouser ist sicher dasselbe Teil: Herstellernummer und Hersteller stimmen überein
+    pub fn mouser_same(&self) -> bool {
+        let n = |s: &str| s.chars().filter(|c| !c.is_whitespace() && *c != '-').collect::<String>().to_uppercase();
+        !self.mouser_number.is_empty() && !self.model.is_empty() && n(&self.model) == n(&self.mouser_model) && same_maker(&self.maker, &self.mouser_maker)
+    }
+
     fn lifecycle(&self, mouser: bool) -> (String, String) {
         let l = if self.lcsc_status.is_empty() { "Mass Production" } else { &self.lcsc_status };
         if mouser && worse(l, &self.mouser_status) {
@@ -570,9 +601,10 @@ pub struct Position {
 #[derive(Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct Graphics {
-    pub source: String,  // style | library | kicad | custom
+    pub source: String,  // style | library | kicad | pins | custom
     pub library: String,
     pub symbol: String,
+    pub pins: Vec<PinSpec>, // bei pins: Das Programm zeichnet Rechteck und Pins
     pub graphic_items: String,
     pub pin_items: String,
 }
@@ -614,7 +646,7 @@ pub struct PartSpec {
     pub uncertain: Vec<String>,
     pub report: String,
     #[serde(skip)]
-    pub from_template: bool, // ungepolter Zweipoler, ohne KI aus der Vorlage übernommen
+    pub from_template: bool, // Symbol unverändert von einem vorhandenen Bauteil derselben Art
 }
 
 #[derive(Deserialize, Default, Clone)]
@@ -687,7 +719,8 @@ pub struct Draft {
 
 // Felder, die das Programm selbst einträgt
 pub(crate) fn is_program_field(k: &str) -> bool {
-    matches!(k, "Footprint" | "Datasheet" | "Datasheet URL" | "LCSC" | "Mouser" | "Lifecycle" | "Lifecycle Source" | "Part Status")
+    matches!(k, "Footprint" | "Datasheet" | "Datasheet URL" | "LCSC" | "Mouser" | "Part Status")
+        || k.starts_with("Lifecycle")
         || k.starts_with("Price")
         || k.starts_with("Stock")
 }
@@ -751,7 +784,17 @@ fn build_symbol(o: &Order, s: &PartSpec, program: &[(String, String)]) -> Result
             .collect()
     };
     let flags = |block: &str| -> Vec<String> { children(block).into_iter().filter(|(h, _)| matches!(*h, "pin_numbers" | "pin_names")).map(|(_, x)| x.to_string()).collect() };
+    let mut positions = s.positions.clone();
     let (subs, pin_flags, origin) = match g.source.as_str() {
+        "pins" => {
+            // Schriftgröße der Referenz bestimmt den Abstand über dem Rechteck
+            let size = sc.iter().filter(|(h, x)| *h == "property" && arg(x) == "Reference").find_map(|(_, x)| x.split("(size ").nth(1)?.split([' ', ')']).next()?.parse::<f64>().ok()).unwrap_or(1.27);
+            let d = aidraw::symbol(&g.pins, s.library == "Microcontroller", size)?;
+            positions.retain(|p| !d.positions.iter().any(|x| x.field == p.field.trim()));
+            positions.extend(d.positions);
+            let subs = vec![format!("(symbol \"{0}_0_1\"\n\t\t\t{1}\n\t\t)", esc(name), d.graphics), format!("(symbol \"{0}_1_1\"\n\t\t\t{1}\n\t\t)", esc(name), d.pins.trim_end())];
+            (subs, Vec::new(), "vom Programm aus der Pinliste gezeichnet".to_string())
+        }
         "" | "style" => (from_block(&style), flags(&style), format!("Library, von {}:{}", style_lib, s.style_symbol)),
         "library" => {
             let b = symbol_block(&o.lib, &g.library, g.symbol.trim())?;
@@ -777,7 +820,7 @@ fn build_symbol(o: &Order, s: &PartSpec, program: &[(String, String)]) -> Result
             let subs = vec![format!("(symbol \"{0}_0_1\"{1}\n\t\t)", esc(name), gi), format!("(symbol \"{0}_1_1\"{1}\n\t\t)", esc(name), pi)];
             (subs, flags(&style), "nach Datenblatt erstellt".to_string())
         }
-        x => return Err(format!("graphics.source „{}“ ist unbekannt (style, library, kicad oder custom).", x)),
+        x => return Err(format!("graphics.source „{}“ ist unbekannt (style, library, kicad, pins oder custom).", x)),
     };
     if subs.is_empty() {
         return Err("Die gewählte Grafik enthält keine Untersymbole.".into());
@@ -882,13 +925,13 @@ fn build_symbol(o: &Order, s: &PartSpec, program: &[(String, String)]) -> Result
         let v = val(k);
         let pat = style_props.iter().find(|x| &x.0 == k).map(|x| x.2.as_str()).unwrap_or(&hidden);
         let mut p = prop_from(pat, k, &v);
-        if let Some(pos) = s.positions.iter().find(|x| x.field.trim() == k) {
+        if let Some(pos) = positions.iter().find(|x| x.field.trim() == k) {
             p = set_position(&p, pos);
         }
         out.push_str(&format!("\n\t\t{}", p));
         rows.push(Row { name: k.clone(), value: v });
     }
-    if let Some(p) = s.positions.iter().find(|p| !order.iter().any(|k| k == p.field.trim())) {
+    if let Some(p) = positions.iter().find(|p| !order.iter().any(|k| k == p.field.trim())) {
         return Err(format!("positions: Das Feld „{}“ gibt es nicht.", p.field));
     }
     for x in subs {
@@ -943,7 +986,15 @@ fn build_footprint(o: &Order, s: &PartSpec, files: &mut Vec<(PathBuf, PathBuf)>,
             let l = if f.library.trim().is_empty() { s.library.clone() } else { safe_name(&f.library, "footprint.library")? };
             (from_own(&l)?, if l == s.library { "Library".to_string() } else { format!("Library, aus {}", l) })
         }
-        "kicad" => (read_kicad_footprint(&f.library, &name)?, format!("KiCad, aus {}", f.library)),
+        "kicad" => {
+            let t = read_kicad_footprint(&f.library, &name)?;
+            if f.library == aisource::EASYEDA {
+                warn("Der Footprint stammt von EasyEDA/LCSC und ist nicht garantiert richtig. Bitte mit dem Datenblatt vergleichen.".into());
+                (t, "EasyEDA/LCSC, umgewandelt".to_string())
+            } else {
+                (t, format!("{}, aus {}", if is_online(&f.library, &name) { "KiCad online" } else { "KiCad" }, f.library))
+            }
+        }
         "custom" => {
             let t = lf(single_list(&f.content).map_err(|e| format!("footprint.content: {}", e))?);
             if head(&t) != "footprint" {
@@ -997,8 +1048,8 @@ fn build_footprint(o: &Order, s: &PartSpec, files: &mut Vec<(PathBuf, PathBuf)>,
         let rel = rel.replace('\\', "/");
         let (d, file) = rel.split_once('/').ok_or("model.name: bitte als „Ordner.3dshapes/Datei.step“ angeben.")?;
         let (d, file) = (safe_name(d, "model.name")?, safe_name(file, "model.name")?);
-        let p = kicad_share()?.join("3dmodels").join(&d).join(&file);
-        fs::read(&p).map(|b| (file.clone(), b)).map_err(|_| format!("model: Das KiCad-Modell {}/{} ist nicht installiert.", d, file))
+        let at = |base: PathBuf| fs::read(base.join("3dmodels").join(&d).join(&file)).ok();
+        kicad_share().ok().and_then(at).or_else(|| at(aisource::dir())).ok_or(()).map(|b| (file.clone(), b)).map_err(|_| format!("model: Das KiCad-Modell {}/{} ist nicht installiert.", d, file))
     };
     let place = |file: &str, data: Vec<u8>, files: &mut Vec<(PathBuf, PathBuf)>| -> Result<String, String> {
         put_file(o, files, model_path(&o.lib, &s.library, file), data, "model")?;
@@ -1174,10 +1225,16 @@ pub fn prepare_part(o: &Order, s: &PartSpec) -> Result<Draft, String> {
     }
     let read_again: BTreeMap<String, String> = s.datasheet_pins.iter().flat_map(|p| expand_number(p.number.trim()).into_iter().map(move |n| (n, p.name.trim().to_string()))).collect();
     if s.from_template {
-        checks.push(Check { state: "ok".into(), text: format!("Symbol, Footprint und 3D-Modell von {} übernommen (gleiche Baugröße, zwei gleichwertige Anschlüsse)", s.style_symbol) });
+        checks.push(Check { state: "ok".into(), text: format!("Symbol von {} übernommen", s.style_symbol) });
+        // Transistoren: Anschlüsse der Vorlage gegen das Datenblatt
+        let wrong: Vec<String> = pins.iter().filter(|p| matches!(p.1.as_str(), "G" | "S" | "D")).filter(|p| read_again.get(&p.0).map(|d| !d.to_uppercase().starts_with(p.1.as_str())).unwrap_or(false)).map(|p| format!("{} ({}, laut Datenblatt {})", p.0, p.1, read_again[&p.0])).collect();
+        if !wrong.is_empty() {
+            return Err(format!("Die Pinbelegung der Vorlage passt nicht zum Datenblatt: Pin {}. Bitte template_mismatch aufrufen.", wrong.join(", ")));
+        }
     }
+    let two = s.from_template && nums.len() <= 2;
     let lost: Vec<&String> = nums.iter().filter(|n| !read_again.contains_key(*n)).collect();
-    if !lost.is_empty() && !s.from_template {
+    if !lost.is_empty() && !two {
         return Err(format!("datasheet_pins: Es fehlen die Pins {}. Bitte die Pinbelegung noch einmal vollständig aus dem Datenblatt ablesen.", list_text(lost)));
     }
     checks.push(Check { state: "ok".into(), text: format!("{} Pins im Symbol passen zu {} Pads im Footprint", nums.len(), pads.len()) });
@@ -1203,8 +1260,8 @@ pub fn prepare_part(o: &Order, s: &PartSpec) -> Result<Draft, String> {
     let mut rows: Vec<PinRow> = pins.iter().map(|(n, x)| PinRow { number: n.clone(), symbol: if x == "~" { String::new() } else { x.clone() }, datasheet: read_again.get(n).cloned().unwrap_or_default() }).collect();
     rows.sort_by(|a, b| pin_key(&a.number).cmp(&pin_key(&b.number)));
     rows.dedup_by(|a, b| a.number == b.number);
-    if s.from_template {
-        rows.clear(); // zwei gleichwertige Anschlüsse, keine Belegung zu vergleichen
+    if two {
+        rows.clear(); // zwei Anschlüsse wie bei der Vorlage, keine Belegung zu vergleichen
     }
     Ok(Draft {
         slot: 1,
@@ -1235,6 +1292,8 @@ fn pin_key(n: &str) -> (u32, String) {
 
 // Kopf einer Symboldatei bis vor das erste Symbol
 fn library_head(lib: &Path, library: &str) -> Result<String, String> {
+    let first = libraries(lib);
+    let library = if library == TEMPLATE { first.first().map(String::as_str).unwrap_or("") } else { library };
     let t = lf(&read(&sym_path(lib, library))?);
     let end = extra::top_symbols(&t).first().map(|x| x.1).unwrap_or_else(|| t.rfind(')').unwrap_or(t.len()));
     Ok(t[..end].trim_end().to_string())

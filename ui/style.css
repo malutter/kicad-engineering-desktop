@@ -1288,4 +1288,5 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 #aiCard .hint-text .d-p + .d-p { margin-top: 4px; }
 .dialog.ai-mddlg { width: min(980px, calc(100vw - 40px)); }
 .dialog.ai-mddlg .d-extra { padding: 4px 22px; }
-.ai-mdview.markdown { max-height: calc(100vh - 230px); padding: 14px 20px; border: 1px solid var(--border); border-radius: 8px; }
+.ai-mdfiles { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.ai-mdview.markdown { align-self: stretch; overflow: auto; max-height: calc(100vh - 280px); padding: 14px 20px; border: 1px solid var(--border); border-radius: 8px; }

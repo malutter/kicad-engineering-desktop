@@ -12,15 +12,21 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.2
+## What's new in 0.3.3
 
-- **Part status:** the German status texts from Mouser (*End-of-Life-Produkt*, *abgekündigt*) are recognized. Before,
-  these parts were shown as *Mass Production*. The most critical status from LCSC and Mouser applies.
-- **Check prices & stock:** LCSC is queried six parts at a time. Mouser needs fewer calls for the same parts.
-- **Mouser number:** a part that Mouser does not find by its MPN is looked up by the Mouser number entered in the symbol.
-  Different hyphens in the MPN (`EEHZC1V271P` / `EEH-ZC1V271P`) no longer matter.
-- **Collapse all parts:** new entry in the right-click menu of *Parts* and *Manage parts*.
-- **Update window:** the chip around the arrow keeps its color.
+All changes concern [Create part with AI](#create-part-with-ai).
+
+- **Less AI:** the program copies the symbol of a similar part and fills in the fields from LCSC and Mouser itself. The
+  AI only adds missing values. If nothing is missing, the part is created without AI and without cost.
+- **More part types:** this now also works for other package sizes and for diodes, LEDs, MOSFETs, crystals and tactile
+  switches.
+- **Footprints online:** if neither the library nor the installed KiCad has a footprint, the program searches the KiCad
+  libraries online. After a question for each part, it also searches EasyEDA/LCSC.
+- **Question before drawing:** the program shows the estimated cost before the AI creates a symbol or footprint, and
+  before any part estimated above $0.10. The amount can be changed in the settings.
+- **New symbols for ICs** are drawn by the program from the pin list. The AI checks a picture of everything drawn from
+  scratch before the preview opens.
+- **MD files:** one main file, one file per category and separate drawing rules replace the single MD file.
 
 ## Getting started
 
@@ -201,21 +207,24 @@ This needs an API key from Claude with usage credit. Create one in the
 2. Enter the LCSC number and choose *New part*, *2nd source* or *3rd source*. For a further source, also select the
    existing part. A 3rd source needs a 2nd source first.
 3. The window shows each step, the time and the cost so far. If no library fits, the program asks which one to use or
-   what to call a new one.
+   what to call a new one. It also asks before the AI draws anything and before a part gets expensive.
 4. Check the preview, above all the uncertain values, then click *Save* or *Discard*.
 
 | Item | Rule |
 |---|---|
-| Fields and names | Follow the MD file. The included one is [ai/Bauteil-anlegen-mit-KI.md](https://github.com/malutter/kicad-engineering-desktop/blob/main/ai/Bauteil-anlegen-mit-KI.md); another local file can replace it. |
+| Symbol | Copied from a part of the same kind in the library, also from another package size. With three or more pins, the pinout is checked against the datasheet. If there is no such part, the full process with the AI runs. |
+| Fields and names | The program fills in what LCSC and Mouser provide. The AI adds missing values from the datasheet. |
+| Footprint | Searched in this order: own library, installed KiCad, KiCad libraries online, EasyEDA/LCSC, drawn by the AI from the datasheet |
+| EasyEDA/LCSC | The program asks for every part. The footprint is converted, compared with the datasheet by the AI and marked in the preview. Source and links ([lceda.cn](https://lceda.cn/), [easyeda.com](https://easyeda.com)) are stored in the footprint. The license note of EasyEDA expressly permits use only within EasyEDA and does not mention KiCad. There is no 3D model from this source. |
+| Rules for the AI | MD files in [ai/](https://github.com/malutter/kicad-engineering-desktop/tree/main/ai). The AI only gets the files it needs. Files with the same name in a folder of your own replace them; *Save a copy …* in the settings writes the included ones to a folder. |
 | Price | Uses the price break from *Settings → Prices and stock* |
 | Checks | Pins against pads, pinout against the datasheet, and whether KiCad can read symbol and footprint |
 | Saving | Only changes the local library, never Git. The symbol file is backed up first; the last 20 backups are kept. |
 | Undo | *Back* removes the symbol or the added fields again. New footprint, 3D model and datasheet files stay. |
 | New library | Run *Tools → Set up KiCad* once so that KiCad finds it |
-| Simple parts | Resistors, capacitors and similar two-terminal parts take symbol, footprint and 3D model from a part of the same kind and size in the library. If there is none, or it does not fit, the full process runs. |
-| Model | *Automatic* uses Claude Sonnet, and Claude Opus for ICs and for symbols or footprints drawn from scratch. A model chosen in the settings is used for everything. |
-| Cost | Paid from the credit of the Claude account. The job stops once a part has reached the cost limit from *Settings → AI access* ($5 by default). |
-| Data sent to Claude | The relevant sections of the MD file, pages of the datasheet, data from LCSC and Mouser, and similar parts of the library |
+| Model | *Automatic* uses Claude Sonnet, and Claude Opus for footprints drawn from scratch. A model chosen in the settings is used for everything. |
+| Cost | Paid from the credit of the Claude account. If the estimate is above $0.10 (adjustable), the program asks before the AI starts. ICs often exceed this amount because more datasheet pages are needed. The job stops once a part has reached the cost limit from *Settings → AI access* ($5 by default). |
+| Data sent to Claude | The relevant MD files, pages of the datasheet, data from LCSC and Mouser, and similar parts of the library |
 
 After an error or *Cancel* nothing is saved. Claude still charges for the tokens used up to that point.
 
@@ -227,7 +236,7 @@ After an error or *Cancel* nothing is saved. Claude still charges for the tokens
 | Appearance | Colors, scaling, sidebar animation (see [Appearance](#appearance)) |
 | Prices and stock | Price break (quantity the prices apply to; a change updates all parts), critical stock level (red below it), both 100 after a new installation; Mouser on/off, Mouser API key |
 | Check prices automatically | Daily or weekly at a set time |
-| AI access | Claude API key (stored encrypted on this PC), model, cost limit per part, connection check, MD file, usage and estimated cost of this program, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
+| AI access | Claude API key (stored encrypted on this PC), model, cost limit per part, amount from which the program asks first, connection check, folder with MD files, usage and estimated cost of this program, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
 | Version | Installed and latest version, check at start, *Check for updates* |
 
 ## Updates
@@ -269,7 +278,7 @@ The update keeps library, settings, own stock and reports.
 
 ```
 kicad-engineering-desktop/
-├── ai/          MD file for creating parts with AI (embedded into the .exe)
+├── ai/          MD files for creating parts with AI (embedded into the .exe)
 ├── build/       build.cmd, build_gnu.sh (Linux cross-build), version.ps1
 ├── scripts/     PowerShell tools (embedded into the .exe)
 ├── setup/       installer and build_setup.cmd

@@ -19,7 +19,7 @@ const AI_ERRORS = {
   timeout: ['Keine Antwort von Claude', 'Die Verbindung wurde wegen Zeitüberschreitung beendet. Bitte erneut versuchen.', []],
   offline: ['Keine Verbindung zu Claude', 'Bitte die Internetverbindung, Firewall und Proxy prüfen.', []],
   cancelled: ['Abgebrochen', 'Die Neuanlage wurde abgebrochen.', []],
-  md_missing: ['Die MD-Datei fehlt', 'Die eingestellte MD-Datei kann nicht gelesen werden. Bitte den Pfad prüfen oder auf die mitgelieferte Datei zurücksetzen.', ['settings']],
+  md_missing: ['Die MD-Dateien fehlen', 'Der eingestellte Ordner mit den MD-Dateien kann nicht gelesen werden. Bitte den Pfad prüfen oder auf die mitgelieferten Dateien zurücksetzen.', ['settings']],
   bad_number: ['Keine gültige LCSC-Nummer', 'Eine LCSC-Nummer beginnt mit C, danach folgen nur Ziffern, zum Beispiel C25744.', []],
   duplicate: ['Das Bauteil ist schon in der Bibliothek', 'Die LCSC-Nummer oder Herstellernummer gehört schon zu diesem Bauteil:', ['show']],
   slot: ['Das vorhandene Bauteil passt nicht', 'Bei diesem Bauteil lässt sich die Quelle nicht eintragen.', []],
@@ -35,12 +35,12 @@ const AI_ERRORS = {
 const AI_QUIET = ['no_key', 'key_read', 'cancelled', 'cost_cap', 'no_result', 'too_large', 'bad_number'];
 
 const AI_STEPS = [
-  ['access', 'KI-Zugriff und MD-Datei'],
+  ['access', 'KI-Zugriff und MD-Dateien'],
   ['duplicate', 'Duplikate in der Bibliothek'],
   ['lcsc', 'Daten von LCSC'],
   ['mouser', 'Daten von Mouser'],
   ['datasheet', 'Datenblatt'],
-  ['ai', 'KI bestimmt Bibliothek, Felder, Symbol und Footprint'],
+  ['ai', 'Vorlage, Footprint und fehlende Felder'],
   ['check', 'Ergebnis geprüft'],
 ];
 
@@ -146,7 +146,7 @@ const AiPart = {
       $$('#aiSlot button', el).forEach(b => b.classList.toggle('on', Number(b.dataset.n) === n));
       $('#aiPick', el).hidden = n === 1;
       $('#aiInfo', el).innerHTML = paras(n === 1
-        ? 'Das Programm prüft auf Duplikate, holt die Daten von LCSC und Mouser und lädt das Datenblatt. Die KI legt daraus nach der MD-Datei Bibliothek, Namen, Felder, Symbol und Footprint fest.'
+        ? 'Das Programm prüft auf Duplikate, holt die Daten von LCSC und Mouser und lädt das Datenblatt. Gibt es ein ähnliches Bauteil, übernimmt es dessen Symbol und füllt die Felder selbst. Die KI ergänzt nur, was fehlt. Muss sie zeichnen oder wird es teurer als eingestellt, fragt das Programm vorher.'
         : 'Die KI vergleicht Gehäuse und Pinbelegung beider Datenblätter. Passen sie, kommen nur die Felder der weiteren Quelle zum vorhandenen Symbol dazu.',
       'Gespeichert wird erst, wenn du die Vorschau bestätigst.', `Modell: ${this.modelName(this.status)} · Kostengrenze ${this.usd(this.status.max_cost)} pro Bauteil`);
       err.textContent = '';
@@ -265,6 +265,37 @@ const AiPart = {
       } },
       { label: 'Abbrechen', fn: () => { this.cancelling = true; invoke('ai_cancel'); this.showRun(); } },
     ]);
+  },
+
+  // ------------------------------------------------------------ Rückfrage: Zeichnen, Kosten, Footprint von EasyEDA/LCSC
+  onConfirm(a) {
+    if (!this.win || !a || a.id !== this.job || this.cancelling) return;
+    clearInterval(this.timer);
+    const cost = a.usd ? `Geschätzte Kosten für dieses Bauteil: etwa ${this.usd(a.usd)}` : '';
+    const spent = a.spent >= 0.005 ? `Kosten bisher: etwa ${this.usd(a.spent)}` : '';
+    const answer = v => { invoke('ai_answer', { id: a.id, text: v }); this.showRun(); };
+    const stop = { label: 'Abbrechen', fn: () => { this.cancelling = true; invoke('ai_cancel'); this.showRun(); } };
+    const page = (title, texts, buttons, extra) => {
+      const el = h(`<div class="ai-error"><div class="d-icon warning">${icon('alert')}</div><div class="ai-et"><div class="d-title">${esc(title)}</div>${paras(...texts.filter(Boolean))}${extra || ''}${[cost, spent].filter(Boolean).map(t => `<div class="muted small ai-c">${esc(t)}</div>`).join('')}</div></div>`);
+      this.show('ask', this.runSub(), el, buttons);
+    };
+    if (a.kind === 'easyeda') {
+      page('Footprint von EasyEDA/LCSC übernehmen?', [
+        'Weder die Bibliothek noch KiCad haben einen passenden Footprint. Das Programm kann nachsehen, ob es bei EasyEDA/LCSC einen zu dieser LCSC-Nummer gibt.',
+        'Quelle und Links stehen danach im Footprint. EasyEDA erlaubt die Nutzung ausdrücklich nur in EasyEDA selbst, zur Nutzung in KiCad gibt es keine Aussage. Ohne EasyEDA zeichnet die KI den Footprint, davor kommt noch ein Hinweis mit den Kosten.',
+      ], [{ label: 'Bei EasyEDA/LCSC suchen', primary: true, fn: () => answer('yes') }, { label: 'Ohne EasyEDA weiter', fn: () => answer('no') }, stop],
+      '<div class="d-p"><a href="#" data-href="https://easyeda.com">easyeda.com</a> · <a href="#" data-href="https://lceda.cn/">lceda.cn</a></div>');
+    } else if (a.kind === 'draw') {
+      const what = a.symbol && a.footprint ? 'Symbol und Footprint gibt es noch nicht' : a.symbol ? 'Das Symbol gibt es noch nicht' : 'Den Footprint gibt es noch nicht';
+      page(what, [
+        a.symbol ? 'In der Bibliothek ist kein passendes Symbol. Die KI liest die Pins aus dem Datenblatt, das Programm zeichnet daraus das Symbol.' : '',
+        a.footprint ? 'Weder in der Bibliothek noch in KiCad oder online wurde ein passender Footprint übernommen. Die KI zeichnet ihn nach dem Datenblatt.' : '',
+        'Vor dem Speichern siehst du wie immer die Vorschau.',
+      ], [{ label: 'Von der KI erstellen lassen', primary: true, fn: () => answer('yes') }, stop]);
+    } else {
+      page(a.usd ? 'Das Bauteil wird teurer als eingestellt' : 'Das Bauteil ist schon teurer als eingestellt', [`In den Einstellungen steht: ab ${this.usd(this.status.warn_cost)} nachfragen.`],
+        [{ label: 'Trotzdem weiter', primary: true, fn: () => answer('yes') }, stop]);
+    }
   },
 
   // ------------------------------------------------------------ Fehler
@@ -415,7 +446,7 @@ const AiPart = {
       try { s = await invoke('ai_status', { now: fmtDate(Date.now()) }); }
       catch (e) { box.innerHTML = `<div class="warn-text">${esc(String(e))}</div>`; return; }
       const err = s.usage.last_error && s.usage.last_error.code ? s.usage.last_error : null;
-      const [cls, text] = !s.has_key ? ['warn', 'Kein API-Schlüssel hinterlegt'] : !s.md_ok ? ['warn', 'Die MD-Datei fehlt']
+      const [cls, text] = !s.has_key ? ['warn', 'Kein API-Schlüssel hinterlegt'] : !s.md_ok ? ['warn', 'Die MD-Dateien fehlen']
         : err ? ['warn', (AI_ERRORS[err.code] || AI_ERRORS.api)[0]] : s.usage.last_ok ? ['ok', 'Verbunden'] : ['info', 'Noch nicht geprüft'];
       const when = err ? s.usage.last_error_at : s.usage.last_ok;
       const wide = r => { r.classList.add('ai-wr'); return r; };   // ohne Knopf rechts: ganze Breite
@@ -439,19 +470,35 @@ const AiPart = {
         status(`Kostengrenze pro Bauteil: ${this.usd(v)}`);
         draw();
       });
-      const md = h(`<input class="field ai-md" value="${esc(s.md_path)}" placeholder="mitgelieferte Datei" spellcheck="false" autocomplete="off">`);
+      const warn = h(`<input class="field" style="width:90px" value="${esc(String(s.warn_cost))}" inputmode="decimal" spellcheck="false" autocomplete="off">`);
+      warn.addEventListener('keydown', e => { if (e.key === 'Enter') warn.blur(); });
+      warn.addEventListener('change', async () => {
+        const v = Number(warn.value.trim().replace(',', '.').replace(/^\$\s*/, ''));
+        if (!warn.value.trim() || !(v >= 0 && v <= 100)) { warn.value = String(s.warn_cost); msg.warn('Bitte einen Betrag zwischen 0 und 100 US-Dollar eintragen.'); return; }
+        await Settings.set('AiWarnCost', String(v));
+        status(`Nachfragen ab: ${this.usd(v)}`);
+        draw();
+      });
+      const md = h(`<input class="field ai-md" value="${esc(s.md_path)}" placeholder="mitgelieferte Dateien" spellcheck="false" autocomplete="off">`);
       const setMd = async p => {
         if (p === s.md_path) return;
-        try { await invoke('ai_set_md', { path: p }); status(p ? 'MD-Datei gewählt' : 'Mitgelieferte MD-Datei wird verwendet'); }
-        catch (e) { await msg.error('Die MD-Datei kann nicht verwendet werden:\n' + e); }
+        try { await invoke('ai_set_md', { path: p }); status(p ? 'Ordner mit MD-Dateien gewählt' : 'Mitgelieferte MD-Dateien werden verwendet'); }
+        catch (e) { await msg.error('Der Ordner kann nicht verwendet werden:\n' + e); }
         draw();
       };
       md.addEventListener('keydown', e => { if (e.key === 'Enter') md.blur(); });
       md.addEventListener('change', () => setMd(md.value.trim().replace(/^"|"$/g, '')));
-      const pick = btn('folderOpen', 'Auswählen …', async () => { const p = await pickDialog('pick_file', { title: 'MD-Datei für die Neuanlage wählen', filter: 'Markdown-Dateien', exts: ['md', 'txt'], start: s.md_path.replace(/[\\/][^\\/]*$/, '') }); if (p) setMd(p); });
+      const pick = btn('folderOpen', 'Auswählen …', async () => { const p = await pickDialog('pick_folder', { title: 'Ordner mit eigenen MD-Dateien wählen', start: s.md_path }); if (p) setMd(p); });
+      const copy = btn('save', 'Kopie speichern …', async () => {
+        const p = await pickDialog('pick_folder', { title: 'Ordner für die Kopie der MD-Dateien wählen', start: s.md_path });
+        if (!p) return;
+        try { const n = await invoke('ai_export_md', { path: p }); toast(`${n} MD-Dateien gespeichert`); }
+        catch (e) { msg.error('Die MD-Dateien konnten nicht gespeichert werden:\n' + e); }
+      }, 'small');
+      copy.title = 'Mitgelieferte MD-Dateien zum Anpassen in einen Ordner schreiben, vorhandene bleiben unverändert';
       const reset = btn('refresh', 'Zurücksetzen', () => setMd(''), 'small');
       reset.disabled = !s.md_path;
-      reset.title = 'Wieder die mitgelieferte Datei verwenden';
+      reset.title = 'Wieder die mitgelieferten Dateien verwenden';
       const view = btn('file', 'Anzeigen', () => this.showMd(), 'small');
       const cnt = (n, one, many) => n === 1 ? `1 ${one}` : `${nf0.format(n)} ${many}`;
       const cost = u => [cnt(u.parts, 'Auftrag', 'Aufträge'), `${nf0.format(u.input + u.output)} Token`, u.searches ? cnt(u.searches, 'Websuche', 'Websuchen') : ''].filter(Boolean).join(' · ');
@@ -460,10 +507,11 @@ const AiPart = {
       box.append(
         srow('Status:', [h(`<span class="pill ${cls}">${esc(text)}</span>`), ...(when && s.has_key ? [say(`Stand: ${when}`)] : [])], test),
         srow('API-Schlüssel:', say(s.has_key ? 'hinterlegt, verschlüsselt auf diesem PC' : 'nicht hinterlegt'), btn('key', 'API-Schlüssel …', () => this.editKey(s.has_key, draw))),
-        wide(srow('Modell:', [sel, say(m ? `$${m.input} / $${m.output} je Million Token Eingabe / Ausgabe` : 'Sonnet, für ICs und selbst gezeichnete Teile Opus')])),
+        wide(srow('Modell:', [sel, say(m ? `$${m.input} / $${m.output} je Million Token Eingabe / Ausgabe` : 'Sonnet, für selbst gezeichnete Footprints Opus')])),
         wide(srow('Kostengrenze:', [cap, say('US-Dollar pro Bauteil')])),
-        srow('MD-Datei:', md, pick),
-        wide(srow('', [view, reset, say(s.md_path ? 'Eigene Datei ersetzt die mitgelieferte.' : 'Regeln für Bibliotheken, Namen und Felder. Die mitgelieferte Datei ist vorausgewählt.')])),
+        wide(srow('Nachfragen ab:', [warn, say('US-Dollar geschätzt pro Bauteil, vor dem Start der KI')])),
+        srow('MD-Dateien:', md, pick),
+        wide(srow('', [view, copy, reset, say(s.md_path ? 'Gleichnamige Dateien im Ordner ersetzen die mitgelieferten.' : 'Eine Hauptdatei, je Kategorie eine Datei und Regeln zum Zeichnen.')])),
         srow('Dieser Monat:', [amount(s.usage.this_month.usd), say(cost(s.usage.this_month))], btn('external', 'Abrechnung öffnen', () => openPath(AI_BILLING_URL))),
         wide(srow(s.usage.since ? 'Insgesamt:' : 'Verbrauch:', [amount(s.usage.total.usd), say(s.usage.since ? `${cost(s.usage.total)} · seit ${s.usage.since}` : 'noch keine Anfragen')])),
       );
@@ -472,7 +520,7 @@ const AiPart = {
         box.appendChild(wide(srow('Letzter Fehler:', h(`<div class="ai-last">${b.html}</div>`))));
       }
       box.appendChild(h(`<div class="hint-text">${paras('Die Beträge sind aus den Token dieses Programms geschätzt. Das Guthaben selbst zeigt nur die Abrechnung bei Claude, ein API-Schlüssel kann es nicht abfragen.',
-        `Sobald ein Bauteil ${this.usd(s.max_cost)} gekostet hat, bricht der Auftrag ab. An Claude gehen dabei die MD-Datei, das Datenblatt, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek.`,
+        `Sobald ein Bauteil ${this.usd(s.max_cost)} gekostet hat, bricht der Auftrag ab. Braucht das Programm die KI, gehen die passenden MD-Dateien, Seiten des Datenblatts, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek an Claude.`,
         s.model === 'auto' ? 'Anfragen an Claude Opus 5.6 bewahrt Anthropic 30 Tage auf.' : /opus-5-6|fable/.test(s.model) ? 'Für dieses Modell bewahrt Anthropic Anfragen 30 Tage auf.' : '')}</div>`));
     };
     await draw();
@@ -497,10 +545,12 @@ const AiPart = {
   },
   async showMd() {
     try {
-      const t = await invoke('ai_md');
-      const el = h('<div class="ai-mdview markdown selectable"></div>');
-      el.innerHTML = Markdown.render(t).html;
-      dialog({ title: 'MD-Datei für die Neuanlage', extra: el, wide: true, cls: 'ai-mddlg', buttons: [{ label: 'Schließen', value: true, primary: true }] });
+      const files = await invoke('ai_md');
+      const el = h(`<div class="ai-mdfiles"><select class="field" data-no-i18n>${files.map((f, i) => `<option value="${i}">${esc(f[0])}</option>`).join('')}</select><div class="ai-mdview markdown selectable"></div></div>`);
+      const sel = $('select', el), view = $('.ai-mdview', el);
+      sel.onchange = () => { view.innerHTML = Markdown.render(files[sel.value][1]).html; view.scrollTop = 0; };
+      sel.onchange();
+      dialog({ title: 'MD-Dateien für die Neuanlage', extra: el, wide: true, cls: 'ai-mddlg', buttons: [{ label: 'Schließen', value: true, primary: true }] });
     } catch (e) { msg.error(String(e)); }
   },
 };
@@ -508,3 +558,4 @@ function svgUrl(svg) { return svg ? 'data:image/svg+xml;charset=utf-8,' + encode
 
 listen('ai-progress', e => AiPart.onProgress(e.payload));
 listen('ai-ask', e => AiPart.onAsk(e.payload));
+listen('ai-confirm', e => AiPart.onConfirm(e.payload));

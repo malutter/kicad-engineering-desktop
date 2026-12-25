@@ -4,8 +4,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod aidraw;
 mod aifind;
+mod aimd;
 mod aipart;
+mod airules;
+mod aisource;
 mod env;
 mod extra;
 mod files;
@@ -575,12 +579,18 @@ async fn ai_set_key(key: String) -> Result<(), String> {
 
 #[tauri::command]
 async fn ai_set_md(path: String) -> Result<(), String> {
-    ai::set_md(&path)
+    aimd::set_dir(&path)
+}
+
+// alle MD-Dateien: (Name, Text)
+#[tauri::command]
+async fn ai_md() -> Vec<(String, String)> {
+    aimd::all()
 }
 
 #[tauri::command]
-async fn ai_md() -> Result<String, String> {
-    ai::load_md()
+async fn ai_export_md(path: String) -> Result<usize, String> {
+    aimd::export(&path)
 }
 
 // eigener Thread: Die Aufrufe warten auf das Netz und bringen ihre eigene Laufzeitumgebung mit
@@ -1221,6 +1231,7 @@ fn main() {
             ai_set_key,
             ai_set_md,
             ai_md,
+            ai_export_md,
             ai_test,
             ai_start,
             ai_answer,
