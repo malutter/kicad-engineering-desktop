@@ -628,8 +628,20 @@ async fn ai_change(app: AppHandle, id: u64, wish: String, now: String) -> Result
 }
 
 #[tauri::command]
-async fn ai_undo(id: u64) -> Result<ai::Outcome, ai::AiError> {
-    ai::undo(id)
+async fn ai_select(id: u64, version: usize) -> Result<ai::Outcome, ai::AiError> {
+    ai::select(id, version)
+}
+
+// vorhandenes Bauteil zum Ändern mit der KI öffnen
+#[tauri::command]
+async fn ai_open(lib: String, library: String, symbol: String, lang: String) -> Result<ai::Outcome, ai::AiError> {
+    blocking(move || ai::open(&lib, &library, &symbol, lang == "en")).await.map_err(ai_failed)?
+}
+
+// gespeicherte Änderung zurücknehmen oder wiederholen
+#[tauri::command]
+async fn swap_part(lib: String, swap: aipart::Swap) -> Result<(), String> {
+    aipart::swap(std::path::Path::new(&lib), &swap)
 }
 
 #[tauri::command]
@@ -1254,7 +1266,9 @@ fn main() {
             ai_start,
             ai_identify,
             ai_change,
-            ai_undo,
+            ai_select,
+            ai_open,
+            swap_part,
             ai_answer,
             open_kicad_editor,
             ai_cancel,

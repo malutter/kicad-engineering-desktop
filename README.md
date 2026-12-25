@@ -12,21 +12,19 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.5
+## What's new in 0.3.6
 
-- **Create a part from any description:** the first window of [Create part with AI](#create-part-with-ai) now accepts an
-  LCSC number, an MPN, a link or a description such as *100 nF 16 V X7R 0402*. You confirm the part before it is created.
-  If several parts match, you choose one.
-- **Change the draft by text:** a text field in the preview tells the AI what to change in the symbol or footprint, for
-  example the height of the symbol. *Undo last change* returns to the previous draft.
-- **Edit in KiCad:** right-click a part in the Library Desktop to open its symbol or footprint in the KiCad editor.
-- **Part status:** *Query now* under *Manage parts* shows the part near the top of the status table. Search, filter and a
-  collapsed library no longer hide it.
-- **Cost history:** *Settings → AI access → Cost history …* lists the last 20 requests with their cost.
-- **Models and limits:** Claude Haiku is the default, followed by Sonnet and Opus. Claude Fable has been removed. The cost
-  limit is $1 and the program asks from $0.10. The update sets model, limit and question threshold to these values once.
-- **MD files:** the program only uses the included files. Your own folder can no longer be selected.
-- **Buttons:** *Create part with AI* comes first and is red, *New part* follows without color.
+- **Change existing parts with AI:** *Change with AI* under *Manage parts*, or a right-click on any part, opens its symbol
+  and footprint for [changes by text](#change-an-existing-part-with-ai).
+- **Versions of a change:** every change stays in a list below the text field. The selected version is shown in the
+  preview, and *Save* stores that version. *Confirm change* is red as soon as there is text in the field.
+- **Model for drawing:** when the program asks whether the AI may create a symbol or footprint, you can choose the model
+  for this part and see the estimated cost.
+- **Links in the preview:** the product pages at LCSC and Mouser and the datasheet open from the preview.
+- **LCSC prices:** price and stock are filled in when the part is created. Before, the price was missing until the next
+  *Check prices & stock*.
+- **Special characters:** Ω, ± and similar characters from LCSC are displayed correctly.
+- **Settings:** all sections use the layout of *AI access*, with groups, dividing lines and evenly spaced rows.
 
 ## Getting started
 
@@ -190,6 +188,7 @@ Tips:
 
 - **New part:** pick a library and a template; an LCSC number fills in manufacturer, MPN and datasheet.
 - **Create part with AI:** creates a part from an LCSC number, MPN or description (see [below](#create-part-with-ai)).
+- **Change with AI:** changes the symbol and footprint of an existing part (see [below](#change-an-existing-part-with-ai)).
 - **Right-click → Edit symbol in KiCad / Edit footprint in KiCad** starts KiCad if necessary and opens the part in the
   matching editor. If KiCad does not open the part, its name is already in the search field of the editor. Press F5 in the
   program after saving in KiCad.
@@ -212,10 +211,13 @@ This needs an API key from Claude with usage credit. Create one in the
 3. Confirm the part that was found. If the input is not unique, the window lists the parts that match with
    manufacturer, package, stock and price. Parts already in the library are marked.
 4. The window shows each step, the time and the cost so far. If no library fits, the program asks which one to use or
-   what to call a new one. It also asks before the AI draws anything and before a part gets expensive.
-5. Check the preview, above all the uncertain values. To change the symbol or footprint, describe the change in the text
-   field and click *Confirm change*. This can be repeated; each change costs a request to the AI.
-6. Click *Save* or *Discard*.
+   what to call a new one. It also asks before a part gets expensive and before the AI draws anything. In that window you
+   can choose the model for this part.
+5. Check the preview, above all the uncertain values. The product pages and the datasheet open from the top right.
+6. To change the symbol or footprint, describe the change in the text field and click *Confirm change*. All versions stay
+   in a list below the field. Click one to see it in the preview; the next change starts from it. Each change costs a
+   request to the AI.
+7. Click *Save* to store the selected version, or *Discard*.
 
 | Item | Rule |
 |---|---|
@@ -225,17 +227,31 @@ This needs an API key from Claude with usage credit. Create one in the
 | Footprint | Searched in this order: own library, installed KiCad, KiCad libraries online, EasyEDA/LCSC, drawn by the AI from the datasheet |
 | EasyEDA/LCSC | The program asks for every part. The footprint is converted, compared with the datasheet by the AI and marked in the preview. Source and links ([lceda.cn](https://lceda.cn/), [easyeda.com](https://easyeda.com)) are stored in the footprint. The license note of EasyEDA expressly permits use only within EasyEDA and does not mention KiCad. There is no 3D model from this source. |
 | Rules for the AI | MD files in [ai/](https://github.com/malutter/kicad-engineering-desktop/tree/main/ai). The AI only gets the files it needs. |
-| Price | Uses the price break from *Settings → Prices and stock* |
+| Price and stock | Entered from LCSC and Mouser when the part is created, for the price break from *Settings → Prices and stock*. LCSC prices are in euros. |
 | Checks | Pins against pads, pinout against the datasheet, and whether KiCad can read symbol and footprint |
 | Saving | Only changes the local library, never Git. The symbol file is backed up first; the last 20 backups are kept. |
 | Undo | *Back* removes the symbol or the added fields again. New footprint, 3D model and datasheet files stay. |
 | New library | Run *Tools → Set up KiCad* once so that KiCad finds it |
-| Model | Claude Haiku is the default. A selected model is used for everything; with Haiku, check the pinout and footprint of ICs carefully in the preview. *Automatic* uses Haiku for missing fields of two-terminal parts created from a library part, Claude Opus for footprints drawn from scratch, and Claude Sonnet for everything else. If Haiku fails, Sonnet takes over. |
+| Model | Claude Haiku is the default. A selected model is used for everything; with Haiku, check the pinout and footprint of ICs carefully in the preview. *Automatic* uses Haiku for missing fields of two-terminal parts created from a library part, Claude Opus for footprints drawn from scratch, and Claude Sonnet for everything else. If Haiku fails, Sonnet takes over. A model chosen before drawing applies to that part only. |
 | Changing the draft | The program checks the changed symbol and footprint, the AI also looks at the image. If the change is not possible, the previous draft stays. Files in the library are not overwritten; a changed copy of an existing footprint gets a new name. |
 | Cost | Paid from the credit of the Claude account. If the estimate is above $0.10 (adjustable), the program asks before the AI starts. ICs often exceed this amount because more datasheet pages are needed. The job stops once a part has reached the cost limit from *Settings → AI access* ($1 by default). |
 | Data sent to Claude | Your input, the relevant MD files, pages of the datasheet, data from LCSC and Mouser, and similar parts of the library |
 
 After an error or *Cancel* nothing is saved. Claude still charges for the tokens used up to that point.
+
+#### Change an existing part with AI
+
+Click *Change with AI* under *Manage parts*, or right-click a part and choose *Change symbol and footprint with AI …*. The
+window is the same preview as for a new part. Opening it costs nothing; each change is a request to the AI.
+
+| Item | Rule |
+|---|---|
+| Name | The symbol keeps its name because projects refer to it. |
+| Footprint | Changed in place if only this part uses it. If other parts use it or it belongs to another library, the change is saved as a copy under a new name. |
+| Saving | The symbol file and a footprint changed in place are backed up first. If the part was changed elsewhere in the meantime, nothing is written. |
+| Undo | *Back* and *Forward* switch between the old and the new state. A footprint copy stays. |
+| Projects | Projects that already use the part keep their version until you update symbols and footprints from the library in KiCad. |
+| Derived symbols | Symbols derived from another symbol cannot be changed here. |
 
 ## Settings
 

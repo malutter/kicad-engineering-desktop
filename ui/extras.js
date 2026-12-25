@@ -406,11 +406,10 @@ const SettingsPage = {
       el.appendChild(c);
       return c;
     };
-    const row = (label, ...ctl) => { const r = h(`<div class="form-row"><label>${esc(label)}</label><div class="ctl"></div></div>`); r.lastElementChild.append(...ctl); return r; };
     const btn = (ic, t, fn, cls) => { const b = h(`<button class="btn${cls ? ' ' + cls : ''}">${icon(ic)}<span>${esc(t)}</span></button>`); b.onclick = fn; return b; };
     const chk = (t, val, fn) => { const c = h(`<label class="check"><input type="checkbox" ${val ? 'checked' : ''}><span>${esc(t)}</span></label>`); c.querySelector('input').onchange = e => fn(e.target.checked); return c; };
     // Pfade: Umbruch nur nach einem „\“, damit ganze Ordnernamen in die nächste Zeile rutschen
-    const txt = v => h(`<span class="selectable mono small path-wrap">${esc(v || '–').replace(/\\/g, '\\<wbr>')}</span>`);
+    const txt = v => h(`<span class="selectable mono small path-wrap" data-no-i18n>${esc(v || '–').replace(/\\/g, '\\<wbr>')}</span>`);
     // gleichmäßige Zeile: Beschriftung | Inhalt | Knopf rechts (gleich breit)
     const srow = (label, main, right) => {
       const r = h(`<div class="srow"><label>${esc(label)}</label><div class="s-main"></div><div class="s-right"></div></div>`);
@@ -419,24 +418,30 @@ const SettingsPage = {
       return r;
     };
 
+    const wide = r => { r.classList.add('s-wide'); return r; };   // ohne Knopf rechts: ganze Breite
+    const say = t => h(`<span class="muted small">${esc(t)}</span>`);
+    // Zeilen, die zusammengehören; zwischen den Gruppen steht eine Trennlinie
+    const group = (...rows) => { const g = h('<div class="set-grp"></div>'); g.append(...rows); return g; };
+
     // Ordner
-    const folderCard = sec('Ordner', 'Bibliothek und Projekte', [
+    sec('Ordner', 'Bibliothek und Projekte', [group(
       srow('Bibliothek:', txt(App.lib), btn('library', 'Wechseln …', () => App.changeLibRoot())),
       srow('Projekte:', txt(App.projectsRoot), btn('folder', 'Wechseln …', () => App.changeProjRoot())),
-    ]);
-    folderCard.classList.add('folders');
+    )]);
 
     // Darstellung
     const th = h(`<div class="seg theme-seg">${[['Light', 'Hell'], ['Auto', 'Automatisch'], ['Dark', 'Dunkel']].map(([k, t]) => `<button data-k="${k}" class="${App.themeMode === k ? 'on' : ''}">${t}</button>`).join('')}</div>`);
     $$('button', th).forEach(b => b.onclick = () => App.setTheme(b.dataset.k));
-    const appCard = sec('Darstellung', '', [row('Farben:', th), h('<div class="hint-text">„Automatisch“ übernimmt die Windows-Einstellung (Einstellungen → Personalisierung → Farben → Hell/Dunkel) und wechselt mit ihr.</div>'),
-      row('Skalierung:', Zoom.control()), row('Animation:', SideAnim.control()), row('Weichzeichnung:', SideAnim.blurControl())]);
-    appCard.classList.add('appear');
+    sec('Darstellung', 'Farben, Größe, Animation', [
+      group(wide(srow('Farben:', th)), wide(srow('Skalierung:', Zoom.control()))),
+      group(wide(srow('Animation:', SideAnim.control())), wide(srow('Weichzeichnung:', SideAnim.blurControl()))),
+      h('<div class="hint-text">„Automatisch“ übernimmt die Windows-Einstellung (Einstellungen → Personalisierung → Farben → Hell/Dunkel) und wechselt mit ihr.</div>'),
+    ]);
 
     // Preise und Lager
-    // Kritischer Lagerbestand: erst mit „Übernehmen“ gültig (Knopf rechts, direkt über „Mouser-API-Key …“,
+    // Kritischer Lagerbestand: erst mit „Übernehmen“ gültig (Knopf rechts,
     // ausgegraut, solange kein neuer Wert eingetragen ist)
-    const lm = h(`<input class="field" type="number" min="0" step="1" value="${Tools.v.lagerMin}">`);
+    const lm = h(`<input class="field s-in" type="number" min="0" step="1" value="${Tools.v.lagerMin}">`);
     const lmVal = () => { const n = parseInt(lm.value, 10); return isNaN(n) || n < 0 ? null : n; };
     const lmBtn = btn('check', 'Übernehmen', () => applyLagerMin(), 'primary');
     const lmUpd = () => { const n = lmVal(); lmBtn.disabled = n == null || n === Tools.v.lagerMin; };
@@ -453,17 +458,18 @@ const SettingsPage = {
     lm.addEventListener('keydown', e => { if (e.key === 'Enter' && !lmBtn.disabled) applyLagerMin(); });
     lmUpd();
     // Preisstaffel: Stückzahl, für die „Preise & Lager prüfen“ die Preise einträgt (ebenfalls erst mit „Übernehmen“)
-    const pq = h(`<input class="field" type="number" min="1" step="1" value="${Tools.pendingQty || Tools.priceQty()}">`);
+    const pq = h(`<input class="field s-in" type="number" min="1" step="1" value="${Tools.pendingQty || Tools.priceQty()}">`);
     const pqVal = () => { const n = parseInt(pq.value, 10); return isNaN(n) || n < 1 ? null : n; };
     const pqBtn = btn('check', 'Übernehmen', () => applyPq(), 'primary');
-    const pqHint = h('<div class="hint-text"></div>');
+    const pqTxt = say('');
+    const pqHint = wide(srow('', pqTxt));
     const pqUpd = () => {
       const n = pqVal();
       pq.disabled = !!Tools.running;       // eine neue Staffel startet die Prüfung aller Bauteile
       pq.title = Tools.running ? 'Gesperrt, solange ein Werkzeug läuft' : '';
       pqBtn.disabled = n == null || n === Tools.priceQty() || !!Tools.running;
       pqHint.hidden = !Tools.pendingQty && !Tools.mengeChanged();
-      pqHint.textContent = Tools.pendingQty ? `Alle Bauteile werden gerade für ${nf0.format(Tools.pendingQty)} Stück aktualisiert.` : `In der Bibliothek stehen noch Preise für ${nf0.format(Parts.lastMenge)} Stück. Bei der nächsten Prüfung aller Bauteile werden sie für ${nf0.format(Tools.priceQty())} Stück neu eingetragen.`;
+      pqTxt.textContent = Tools.pendingQty ? `Alle Bauteile werden gerade für ${nf0.format(Tools.pendingQty)} Stück aktualisiert.` : `In der Bibliothek stehen noch Preise für ${nf0.format(Parts.lastMenge)} Stück. Bei der nächsten Prüfung aller Bauteile werden sie für ${nf0.format(Tools.priceQty())} Stück neu eingetragen.`;
     };
     const applyPq = async () => {
       const n = pqVal();
@@ -479,20 +485,20 @@ const SettingsPage = {
     pq.addEventListener('keydown', e => { if (e.key === 'Enter' && !pqBtn.disabled) applyPq(); });
     pqUpd();
     const keyBtn = btn('key', 'Mouser-API-Key …', () => Tools.editMouserKey());
-    const mouserRow = srow('Mouser:', chk('Mouser-Datensätze bei „Preise & Lager prüfen“ abfragen', Tools.v.mouser, v => { Tools.v.mouser = v; Settings.set('UseMouser', v ? '1' : '0'); App.useMouser = v; }), keyBtn);
-    mouserRow.classList.add('mouser-row');
     sec('Preise und Lager', 'Preisstaffel, Grenzwerte, Lieferanten', [
-      srow('Preisstaffel:', [pq, h('<span class="muted">Stück</span>')], pqBtn),
-      pqHint,
-      srow('Kritischer Lagerbestand:', [lm, h('<span class="muted">Stück</span>')], lmBtn),
-      mouserRow,
+      group(
+        srow('Preisstaffel:', [pq, say('Stück')], pqBtn),
+        pqHint,
+        srow('Kritischer Lagerbestand:', [lm, say('Stück')], lmBtn),
+      ),
+      group(srow('Mouser:', chk('Mouser-Datensätze bei „Preise & Lager prüfen“ abfragen', Tools.v.mouser, v => { Tools.v.mouser = v; Settings.set('UseMouser', v ? '1' : '0'); App.useMouser = v; }), keyBtn)),
     ]);
 
     // automatische Preisprüfung (im Programm)
     const cfg = await AutoPrices.config();
-    const day = h(`<select class="field" style="width:150px">${AutoPrices.DAYS.map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select>`);
+    const day = h(`<select class="field">${AutoPrices.DAYS.map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select>`);
     day.value = cfg.day;
-    const time = h(`<input class="field" type="time" style="width:120px" value="${esc(cfg.time)}">`);
+    const time = h(`<input class="field" type="time" value="${esc(cfg.time)}">`);
     let daily = cfg.daily;
     const freq = h(`<div class="seg"><button data-k="daily">täglich</button><button data-k="weekly">wöchentlich</button></div>`);
     const setFreq = d => {
@@ -505,18 +511,15 @@ const SettingsPage = {
     setFreq(daily);
     const next = cfg.on ? AutoPrices.nextDue(cfg) : null;
     const state = h(`<span class="pill ${cfg.on ? 'ok' : ''}">${cfg.on ? 'eingeschaltet' : 'aus'}</span>`);
-    const nextTxt = h(`<span class="muted small">${next ? 'nächste Prüfung: ' + esc(AutoPrices.fmt(next)) : ''}</span>`);
-    // blau ist immer nur der Knopf, der gerade etwas bewirkt: „Einschalten“ bei ausgeschalteter Prüfung,
-    // „Zeit übernehmen“ nur bei einer anderen als der gespeicherten Zeit, „Ausschalten“ bei eingeschalteter Prüfung
-    const onBtn = btn('check', cfg.on ? 'Zeit übernehmen' : 'Einschalten', () => apply(true));
-    const offBtn = btn('x', 'Ausschalten', () => apply(false));
+    // farbig ist immer nur der Knopf, der gerade etwas bewirkt: „Einschalten“ bei ausgeschalteter und „Ausschalten“ bei
+    // eingeschalteter Prüfung, „Zeit übernehmen“ nur bei einer anderen als der gespeicherten Zeit
+    const onOff = cfg.on ? btn('x', 'Ausschalten', () => apply(false), 'primary') : btn('check', 'Einschalten', () => apply(true), 'primary');
+    const timeBtn = btn('check', 'Zeit übernehmen', () => apply(true));
     const changed = () => daily !== !!cfg.daily || (time.value || '07:30') !== cfg.time || (!daily && day.value !== cfg.day);
     const updBtns = () => {
-      const act = !cfg.on || changed();
-      onBtn.classList.toggle('primary', act);
-      onBtn.disabled = !act;
-      offBtn.classList.toggle('primary', !!cfg.on);
-      offBtn.disabled = !cfg.on;
+      const act = cfg.on && changed();
+      timeBtn.classList.toggle('primary', act);
+      timeBtn.disabled = !act;
     };
     day.addEventListener('change', updBtns);
     time.addEventListener('input', updBtns);
@@ -528,35 +531,29 @@ const SettingsPage = {
       this.build();
     };
     sec('Preise automatisch prüfen', 'im Programm, wie „Werkzeuge → Preise & Lager prüfen“', [
-      row('Status:', state, nextTxt),
-      row('Häufigkeit:', freq),
-      row('Wann:', day, time),
-      row('', onBtn, offBtn),
+      group(srow('Status:', next ? [state, say('nächste Prüfung: ' + AutoPrices.fmt(next))] : state, onOff)),
+      group(wide(srow('Häufigkeit:', freq)), srow('Wann:', [day, time], timeBtn)),
       h('<div class="hint-text">Ist das Programm zur geplanten Zeit geöffnet, startet die Prüfung von selbst im Reiter Werkzeuge. War es geschlossen, fragt es beim nächsten Start, ob die Preise jetzt aktualisiert werden sollen. Wird das Fenster während der Prüfung geschlossen, wird sie verworfen – in der Bibliothek ändert sich dann nichts.</div>'),
     ]);
 
-    // Zugang zur Claude-API für „Bauteil mit KI anlegen“ (ui/ai.js)
-    await AiPart.settings({ sec, srow, btn });
+    // Zugang zur Claude-API (ui/ai.js)
+    await AiPart.settings({ sec, srow, wide, say, group, btn });
 
     // Version und Updates
     const auto = (await Settings.get('TauriUpdateCheck')) === '1';
     const upd = h('<div class="upd-state"><span class="muted small">wird geprüft …</span></div>');
-    const updBtn = h('<div class="upd-btn"></div>');
+    const updBtn = h('<div class="upd-btn"></div>');       // „Update installieren …“, wenn eine neuere Version da ist
     // „Nach Updates suchen“: beide Sprachen übereinander, die jeweils andere unsichtbar -> gleiche Breite in DE und EN
     const checkBtn = h(`<button class="btn btn-fit">${icon('refresh')}<span class="lbl-both" data-no-i18n><span lang="de">Nach Updates suchen</span><span lang="en">Check for updates</span></span></button>`);
     checkBtn.onclick = () => this.fillUpdate(upd, updBtn, true);
-    // Reihenfolge: Diese Version, Auf GitHub, Updates; darunter ohne Beschriftung die Knöpfe
-    // („Update installieren …“ erscheint rechts neben „Nach Updates suchen“, wenn eine neuere Version da ist)
-    let verRow, btnRow;
-    const verCard = sec('Version', 'Updates', [
-      verRow = srow('Diese Version:', h(`<span class="pill info">${esc(App.version)}</span>`)),
-      srow('Auf GitHub:', upd),
-      srow('Updates:', chk('beim Start auf GitHub nach einer neueren Version suchen', auto, v => Settings.set('TauriUpdateCheck', v ? '1' : '0'))),
-      btnRow = srow('', [checkBtn, updBtn]),
-      h('<div class="hint-text upd-hint">Ist eine neuere Version da und wird sie hier nicht gleich installiert, erscheint nach dem Verlassen der Einstellungen unten links „Update bereit“. Das Programm wird dann aktualisiert und neu gestartet; Bibliothek, Einstellungen und Lager bleiben erhalten.</div>'),
+    sec('Version', 'Updates', [
+      group(
+        srow('Diese Version:', h(`<span class="pill info">${esc(App.version)}</span>`), updBtn),
+        srow('Auf GitHub:', upd, checkBtn),
+      ),
+      group(wide(srow('Updates:', chk('beim Start auf GitHub nach einer neueren Version suchen', auto, v => Settings.set('TauriUpdateCheck', v ? '1' : '0'))))),
+      h('<div class="hint-text">Ist eine neuere Version da und wird sie hier nicht gleich installiert, erscheint nach dem Verlassen der Einstellungen unten links „Update bereit“. Das Programm wird dann aktualisiert und neu gestartet; Bibliothek, Einstellungen und Lager bleiben erhalten.</div>'),
     ]);
-    verCard.classList.add('folders');
-    btnRow.classList.add('upd-row');
     this.fillUpdate(upd, updBtn, false);
   },
 

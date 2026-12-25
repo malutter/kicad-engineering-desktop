@@ -653,7 +653,7 @@ const LibDesk = {
     const fp0 = prop(p, 'Footprint').trim();
     el.innerHTML = `<div class="ed-scroll" id="edScroll"><div class="ed-head">
         <div class="ed-title"><div class="pd-t">${esc(p.symbol)}</div><div class="muted small">${esc(p.library)}${Usage.map ? '' : ''}</div><div class="muted small" id="edUse"></div>
-          <div class="row ed-head-btns"><button class="btn small" data-act="ren">${icon('pencil')}Umbenennen</button><button class="btn small" data-act="dup">${icon('duplicate')}Duplizieren</button><button class="btn small" data-act="move">${icon('library')}Verschieben</button><button class="btn small danger" data-act="del">${icon('trash')}Löschen</button></div></div>
+          <div class="row ed-head-btns"><button class="btn small" data-act="ren">${icon('pencil')}Umbenennen</button><button class="btn small" data-act="dup">${icon('duplicate')}Duplizieren</button><button class="btn small" data-act="move">${icon('library')}Verschieben</button><button class="btn small" data-act="ai" title="Symbol und Footprint mit KI ändern">${icon('ai')}Mit KI ändern</button><button class="btn small danger" data-act="del">${icon('trash')}Löschen</button></div></div>
       </div>
       <div class="ed-pv" id="edPv"${this.pvH ? ` style="height:${this.pvH}px"` : ''}>
         <div class="ed-pv-c"><div class="ed-pv-l">Symbol</div><div class="pd-img" id="edPrev"><span class="muted small">Symbol wird gezeichnet …</span></div></div>
@@ -759,6 +759,7 @@ const LibDesk = {
     const put = (k, v) => { const i = $(`input[data-k="${CSS.escape(k)}"]`, el); if (i && v) { i.value = v; } };
     if (a === 'ren') return this.rename(p);
     if (a === 'dup') return this.duplicate(p);
+    if (a === 'ai') return AiPart.openChange(p);
     if (a === 'move') return this.moveSel([p]);
     if (a === 'del') return this.deleteSel([p]);
     if (a === 'ds') {
@@ -1190,12 +1191,13 @@ const LibDesk = {
     catch (e) { msg.warn('KiCad konnte nicht gestartet werden:\n' + e); }
   },
 
-  // Einträge fürs Kontextmenü eines Bauteils: Symbol und Footprint in den Editoren von KiCad öffnen
+  // Einträge fürs Kontextmenü eines Bauteils: Symbol und Footprint in den Editoren von KiCad öffnen oder mit der KI ändern
   kicadItems(p) {
     const off = !KiCad.ok() || !!this.kicadBusy;
     return [
       { label: 'Symbol in KiCad bearbeiten', icon: 'kicad', disabled: off, action: () => this.openEditor('symbol', p) },
       { label: 'Footprint in KiCad bearbeiten', icon: 'kicad', disabled: off || !/^[^:]+:.+/.test(prop(p, 'Footprint').trim()), action: () => this.openEditor('footprint', p) },
+      { label: 'Symbol und Footprint mit KI ändern …', icon: 'ai', action: () => AiPart.openChange(p) },
     ];
   },
   // kind: symbol | footprint

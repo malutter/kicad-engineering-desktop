@@ -717,6 +717,12 @@ pub struct Draft {
     pub files: Vec<(PathBuf, PathBuf)>, // Zwischenordner -> Library
     #[serde(skip)]
     pub stage: PathBuf, // Zwischenordner mit Symbol und Footprint
+    pub existing: bool, // vorhandenes Bauteil der Library, das geändert wird
+    pub fp_library: String, // Bibliothek des Footprints, leer: die des Symbols
+    #[serde(skip)]
+    pub original: String, // Symbolblock beim Öffnen (nur vorhandenes Bauteil)
+    #[serde(skip)]
+    pub overwrite: Option<(PathBuf, String)>, // Footprint, der nur zu diesem Bauteil gehört, mit seinem Inhalt beim Öffnen
     pub changes: Vec<Row>, // Änderungswünsche des Nutzers und was die KI daraus gemacht hat
 }
 
@@ -1269,7 +1275,7 @@ pub fn prepare_part(o: &Order, s: &PartSpec) -> Result<Draft, String> {
         block: b.block,
         files,
         stage: o.stage.clone(),
-        changes: Vec::new(),
+        ..Default::default()
     })
 }
 
@@ -1339,7 +1345,7 @@ pub(crate) fn render(o: &Order, library: &str, symbol: &str, fp: &str, checks: &
         return Ok((String::new(), String::new()));
     }
     let a = extra::render_symbol(&o.stage, library, symbol).map_err(|e| format!("KiCad kann das Symbol nicht lesen: {}", e))?;
-    let b = extra::render_footprint(&o.stage, fp).map_err(|e| format!("KiCad kann den Footprint nicht lesen: {}", e))?;
+    let b = if fp.is_empty() { String::new() } else { extra::render_footprint(&o.stage, fp).map_err(|e| format!("KiCad kann den Footprint nicht lesen: {}", e))? };
     checks.push(Check { state: "ok".into(), text: "KiCad liest Symbol und Footprint ohne Fehler".into() });
     Ok((a, b))
 }
@@ -1415,6 +1421,123 @@ pub struct Saved {
     pub files: Vec<String>,  // neu angelegte Dateien, relativ zur Library
     pub backup: String,
     pub kicad_running: bool,
+    pub change: Option<Swap>, // nur bei Änderung eines vorhandenen Bauteils (für „Rückgängig“)
+}
+
+// Austausch von Symbol und Footprint eines vorhandenen Bauteils, in beide Richtungen verwendbar
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Swap {
+    pub library: String,
+    pub symbol: String,
+    pub from: String, // Symbolblock vorher
+    pub to: String,
+    pub footprint: Option<FpSwap>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct FpSwap {
+    pub library: String,
+    pub name: String,
+    pub from: String,
+    pub to: String,
+}
+
+// Symbol und Footprint austauschen, aber nur, wenn sie noch dem erwarteten Stand entsprechen
+pub fn swap(lib: &Path, s: &Swap) -> Result<(), String> {
+    let file = sym_path(lib, &known_library(lib, &s.library)?);
+    let before = fs::read_to_string(&file).map_err(|e| format!("{}: {}", file.display(), e))?;
+    let (_, a, z) = extra::top_symbols(&before).into_iter().find(|x| x.0 == s.symbol).ok_or_else(|| format!("Das Symbol „{}“ gibt es in {} nicht mehr.", s.symbol, s.library))?;
+    let changed = |what: &str| format!("{} wurde inzwischen an anderer Stelle geändert. In der Library bleibt alles, wie es ist.", what);
+    if lf(&before[a..=z]) != lf(&s.from) {
+        return Err(changed(&format!("Das Symbol „{}“", s.symbol)));
+    }
+    let new = lf(&s.to);
+    if extra::top_symbols(&format!("(x\n{}\n)", new)).first().map(|x| x.0.as_str()) != Some(s.symbol.as_str()) {
+        return Err("Ungültiger Symbolblock.".into());
+    }
+    let fp = match &s.footprint {
+        Some(f) => {
+            let p = fp_path(lib, &safe_name(&f.library, "Bibliothek")?, &safe_name(&f.name, "Footprint")?);
+            let now = fs::read(&p).map_err(|e| format!("{}: {}", p.display(), e))?;
+            if lf(&String::from_utf8_lossy(&now)) != lf(&f.from) {
+                return Err(changed(&format!("Der Footprint „{}“", f.name)));
+            }
+            Some((p, now, f.to.as_str()))
+        }
+        None => None,
+    };
+    let eol = |old: &str, t: &str| if old.contains("\r\n") { lf(t).replace('\n', "\r\n") } else { lf(t) };
+    let r = (|| -> Result<(), String> {
+        if let Some((p, now, to)) = &fp {
+            libedit::write_atomic(p, &eol(&String::from_utf8_lossy(now), to))?;
+        }
+        libedit::write_atomic(&file, &format!("{}{}{}", &before[..a], eol(&before, &new), &before[z + 1..]))?;
+        // Kontrolle: alle anderen Symbole unverändert, das geänderte steht wie erwartet da
+        let after = fs::read_to_string(&file).map_err(|e| e.to_string())?;
+        let split = |t: &str| -> (Vec<String>, Vec<String>) {
+            let (own, others): (Vec<_>, Vec<_>) = extra::top_symbols(t).into_iter().partition(|x| x.0 == s.symbol);
+            let text = |v: Vec<(String, usize, usize)>| v.into_iter().map(|(_, a, b)| lf(&t[a..=b])).collect();
+            (text(own), text(others))
+        };
+        let (own, others) = split(&after);
+        if own != [new.clone()] || others != split(&before).1 {
+            return Err("Die Kontrolle nach dem Schreiben ist fehlgeschlagen.".into());
+        }
+        Ok(())
+    })();
+    if r.is_err() {
+        let _ = fs::write(&file, &before);
+        if let Some((p, now, _)) = &fp {
+            let _ = fs::write(p, now);
+        }
+    }
+    r
+}
+
+// Änderung an einem vorhandenen Bauteil speichern
+pub fn commit_change(lib: &Path, d: &Draft, backup_dir: &Path) -> Result<Saved, String> {
+    let old = d.overwrite.as_ref();
+    let mut s = Swap { library: d.library.clone(), symbol: d.symbol.clone(), from: d.original.clone(), to: d.block.clone(), footprint: None };
+    let mut new_files = Vec::new();
+    for (from, to) in &d.files {
+        let data = fs::read(from).map_err(|e| format!("{}: {}", from.display(), e))?;
+        match old.filter(|o| &o.0 == to) {
+            Some(o) => s.footprint = Some(FpSwap { library: d.library.clone(), name: d.footprint.clone(), from: o.1.clone(), to: String::from_utf8_lossy(&data).to_string() }),
+            None if to.is_file() => return Err(format!("Die Datei {} gibt es inzwischen.", to.display())),
+            None => new_files.push((to, data)),
+        }
+    }
+    if s.from == s.to && s.footprint.is_none() {
+        return Err("Es gibt noch keine Änderung zum Speichern.".into());
+    }
+    let saved = backup(&sym_path(lib, &d.library), backup_dir)?;
+    if let Some(f) = &s.footprint {
+        write_new(&saved.with_file_name(format!("{}.{}.kicad_mod", saved.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(), f.name)), f.from.as_bytes())?;
+    }
+    let mut made: Vec<&PathBuf> = Vec::new();
+    let r = new_files
+        .iter()
+        .try_for_each(|(to, data)| {
+            made.push(to);
+            write_new(to, data)
+        })
+        .and_then(|_| swap(lib, &s));
+    if let Err(e) = r {
+        for f in &made {
+            let _ = fs::remove_file(f);
+        }
+        return Err(e);
+    }
+    let rel = |p: &Path| p.strip_prefix(lib).unwrap_or(p).to_string_lossy().replace('\\', "/");
+    Ok(Saved {
+        library: d.library.clone(),
+        symbol: d.symbol.clone(),
+        block: String::new(),
+        files: made.iter().map(|p| rel(p)).collect(),
+        backup: saved.to_string_lossy().to_string(),
+        kicad_running: !env::running_kicad().is_empty(),
+        change: Some(s),
+    })
 }
 
 // Sicherung der Symboldatei; die letzten 20 bleiben erhalten
@@ -1501,6 +1624,7 @@ pub fn commit(lib: &Path, d: &Draft, backup_dir: &Path) -> Result<Saved, String>
         files: made.iter().map(|p| p.strip_prefix(lib).unwrap_or(p).to_string_lossy().replace('\\', "/")).collect(),
         backup: saved_copy.map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
         kicad_running: !env::running_kicad().is_empty(),
+        change: None,
     })
 }
 

@@ -245,7 +245,10 @@ try {
         try {
             $url = "https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=" + $Code
             # Cookie "currencyCode=EUR": LCSC rechnet die Preise selbst in Euro um (wie die Waehrungsauswahl auf der Webseite)
-            $r = Invoke-RestMethod -Uri $url -UserAgent $UA -TimeoutSec 30 -Headers @{ Cookie = "currencyCode=EUR" }
+            # (in der Sitzung statt in -Headers: Windows PowerShell 5.1 schickt das Cookie sonst nicht mit)
+            $ses = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+            $ses.Cookies.Add((New-Object Net.Cookie("currencyCode", "EUR", "/", "wmsc.lcsc.com")))
+            $r = Invoke-RestMethod -Uri $url -UserAgent $UA -TimeoutSec 30 -WebSession $ses
             if ($r.result -and $r.result.productPriceList) { return $r.result }
         } catch {}
         $tmp = [IO.Path]::GetTempFileName()

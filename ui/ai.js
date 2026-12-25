@@ -1,4 +1,4 @@
-// Bauteil mit KI anlegen: Fenster (Eingabe, Auswahl des Bauteils, Fortschritt, Rückfrage, Vorschau, Ergebnis) und der Bereich „KI-Zugriff“ in den Einstellungen.
+// Bauteil mit KI anlegen oder ändern: Fenster (Eingabe, Auswahl des Bauteils, Fortschritt, Rückfrage, Vorschau, Ergebnis) und der Bereich „KI-Zugriff“ in den Einstellungen.
 // Der Ablauf selbst steckt in src-tauri/src/ai.rs. In die Bibliothek geschrieben wird erst nach „Speichern“ in der Vorschau.
 const AI_KEYS_URL = 'https://platform.claude.com/settings/keys';
 const AI_BILLING_URL = 'https://platform.claude.com/settings/billing';
@@ -24,7 +24,7 @@ const AI_ERRORS = {
   slot: ['Das vorhandene Bauteil passt nicht', 'Bei diesem Bauteil lässt sich die Quelle nicht eintragen.', []],
   not_found: ['Kein passendes Bauteil gefunden', 'Bitte genauer beschreiben, zum Beispiel mit Wert, Bauform und Hersteller, oder die MPN oder LCSC-Nummer eingeben.', []],
   declined: ['Die KI hat nichts geändert', '', []],
-  draft_gone: ['Der Entwurf ist nicht mehr vorhanden', 'Bitte das Bauteil neu anlegen.', []],
+  draft_gone: ['Der Entwurf ist nicht mehr vorhanden', 'Bitte das Fenster schließen und neu beginnen.', []],
   lcsc_unknown: ['LCSC kennt die Nummer nicht', 'Bitte die Nummer auf der Produktseite von LCSC prüfen.', []],
   lcsc: ['Keine Daten von LCSC', 'Die Abfrage bei LCSC ist fehlgeschlagen. Bitte erneut versuchen.', []],
   rejected: ['Die KI hat das Bauteil abgelehnt', 'Begründung:', []],
@@ -56,6 +56,7 @@ const AiPart = {
   job: 0,          // Nummer des laufenden Auftrags
   view: '',        // form | pick | run | ask | error | preview | saving | done
   form: null,      // letzte Eingaben
+  edit: null,      // vorhandenes Bauteil, dessen Symbol und Footprint geändert werden
 
   usd(v) { const n = Number(v || 0); return '$' + (n > 0 && n < 0.01 ? Math.max(n, 0.0001).toFixed(4) : n.toFixed(2)); },   // Haiku kostet oft unter einem Cent
   error(e) { return e && e.code ? e : { code: 'api', detail: String((e && e.message) || e || '') }; },
@@ -65,33 +66,57 @@ const AiPart = {
 
   // ------------------------------------------------------------ Fenster
   async open(p) {
-    if (this.win) return;
-    if (!App.lib) { msg.warn('Es ist noch kein Bibliotheksordner eingestellt.'); return; }
-    if (!await LibDesk.confirmLeave()) return;
+    if (!await this.ready()) return;
+    this.form = { text: '', slot: 1, part: p || null };
+    this.frame('Bauteil mit KI anlegen');
+    this.showForm();
+  },
+  // Symbol und Footprint eines vorhandenen Bauteils ändern: dieselbe Vorschau wie bei der Neuanlage
+  async openChange(p) {
+    if (!await this.ready()) return;
+    this.edit = p;
+    this.wish = ''; this.wishError = null;
+    this.frame('Symbol und Footprint mit KI ändern');
+    const w = this.win;
+    this.show('load', this.runSub(), h('<div class="ai-load"><span class="spin"></span><span>Bauteil wird geladen …</span></div>'), [{ label: 'Abbrechen', fn: () => this.close() }]);
+    let r, bad;
+    try { r = await invoke('ai_open', { lib: App.lib, library: p.library, symbol: p.symbol, lang: this.lang() }); }
+    catch (e) { bad = this.error(e); }
+    if (this.win !== w) { if (!this.win) invoke('ai_discard'); return; }
+    if (bad) { this.close(); msg.warn('Das Bauteil lässt sich hier nicht ändern:\n' + bad.detail); return; }
+    this.result = r;
+    this.showPreview(true);
+  },
+  // Voraussetzungen für beide Fenster
+  async ready() {
+    if (this.win) return false;
+    if (!App.lib) { msg.warn('Es ist noch kein Bibliotheksordner eingestellt.'); return false; }
+    if (!await LibDesk.confirmLeave()) return false;
     if (LibDesk.cur) LibDesk.select(LibDesk.cur, true);
     let st;
     try { st = await invoke('ai_status', { now: fmtDate(Date.now()) }); }
-    catch (e) { msg.error(String(e)); return; }
-    if (!st.has_key) { this.shortError('no_key', ''); return; }
+    catch (e) { msg.error(String(e)); return false; }
+    if (!st.has_key) { this.shortError('no_key', ''); return false; }
     this.status = st;
-    this.form = { text: '', slot: 1, part: p || null };
-    const w = h(`<div class="backdrop"><div class="dialog ai-dlg" role="dialog"><div class="ai-head"><span class="ai-ic">${icon('ai')}</span><div><div class="d-title">Bauteil mit KI anlegen</div><div class="ai-sub muted small"></div></div></div><div class="ai-body"></div><div class="d-buttons"></div></div></div>`);
+    return !this.win;
+  },
+  frame(title) {
+    const w = h(`<div class="backdrop"><div class="dialog ai-dlg" role="dialog"><div class="ai-head"><span class="ai-ic">${icon('ai')}</span><div><div class="d-title">${esc(title)}</div><div class="ai-sub muted small"></div></div></div><div class="ai-body"></div><div class="d-buttons"></div></div></div>`);
     this.win = w;
     this.onKey = e => {
       if (e.key !== 'Escape' || $('#modalLayer').lastElementChild !== w) return;
       e.preventDefault(); e.stopPropagation();
-      if (['form', 'pick', 'error', 'done'].includes(this.view)) this.close();
+      if (['form', 'pick', 'load', 'error', 'done'].includes(this.view)) this.close();
       else if (this.view === 'preview') this.discard();
     };
     document.addEventListener('keydown', this.onKey, true);
     $('#modalLayer').appendChild(w);
-    this.showForm();
   },
   close() {
     clearInterval(this.timer);
     document.removeEventListener('keydown', this.onKey, true);
     if (this.win) this.win.remove();
-    this.win = null; this.view = ''; this.job = 0; this.result = null;
+    this.win = null; this.view = ''; this.job = 0; this.result = null; this.edit = null;
   },
   // Inhalt wechseln; buttons: [{label, fn, primary, danger, left, disabled}]
   show(view, sub, body, buttons, wide) {
@@ -269,12 +294,20 @@ const AiPart = {
     this.showPreview(!!this.wishError);
     if (!x.bad) status('Entwurf geändert, noch nicht gespeichert');
   },
-  async undoChange() {
-    try { this.result = await invoke('ai_undo', { id: this.result.id }); this.wishError = null; }
+  // Stand n anzeigen; gespeichert wird immer der angezeigte
+  async select(n) {
+    if (this.view !== 'preview' || n === this.result.current) return;
+    const w = this.win, top = $('.ai-body', w).scrollTop;
+    try { this.result = await invoke('ai_select', { id: this.result.id, version: n }); this.wishError = null; }
     catch (e) { this.wishError = this.error(e); }
-    this.showPreview(!!this.wishError);
+    if (this.win !== w || this.view !== 'preview') return;
+    this.showPreview();
+    $('.ai-body', w).scrollTop = top;
+    const on = $('.ai-ver.on', w);
+    if (on) on.focus({ preventScroll: true });
   },
   runSub() {
+    if (this.edit) return `${this.edit.library} · ${this.edit.symbol}`;
     const f = this.form;
     const n = this.pick ? this.pick.lcsc : f.text;
     return f.slot === 1 ? `${n} · Neuanlage` : `${n} · ${f.slot}. Quelle für ${f.part.symbol}`;
@@ -377,7 +410,13 @@ const AiPart = {
         a.symbol ? 'In der Bibliothek ist kein passendes Symbol. Die KI liest die Pins aus dem Datenblatt, das Programm zeichnet daraus das Symbol.' : '',
         a.footprint ? 'Weder in der Bibliothek noch in KiCad oder online wurde ein passender Footprint übernommen. Die KI zeichnet ihn nach dem Datenblatt.' : '',
         'Vor dem Speichern siehst du wie immer die Vorschau.',
-      ], [{ label: 'Von der KI erstellen lassen', primary: true, fn: () => answer('yes') }, stop]);
+      ], [{ label: 'Von der KI erstellen lassen', primary: true, fn: () => answer('yes:' + $('#aiDraw', this.win).value) }, stop],
+      `<label class="ai-l ai-dm"><span>KI-Modell:</span><select class="field" id="aiDraw">${a.models.map(m => `<option value="${esc(m.id)}"${m.id === a.model ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
+      <div class="muted small ai-c">Die Auswahl gilt nur für dieses Bauteil, die Einstellung bleibt unverändert.</div><div class="muted small ai-c" id="aiDrawUsd"></div>`);
+      const sel = $('#aiDraw', this.win);
+      const upd = () => { $('#aiDrawUsd', this.win).textContent = `Geschätzte Kosten für dieses Bauteil: etwa ${this.usd(a.models.find(m => m.id === sel.value).usd)}`; };
+      sel.onchange = upd;
+      upd();
     } else {
       page(a.usd ? 'Das Bauteil wird teurer als eingestellt' : 'Das Bauteil ist schon teurer als eingestellt', [`In den Einstellungen steht: ab ${this.usd(this.status.warn_cost)} nachfragen.`],
         [{ label: 'Trotzdem weiter', primary: true, fn: () => answer('yes') }, stop]);
@@ -412,12 +451,12 @@ const AiPart = {
   // ------------------------------------------------------------ Vorschau
   // toWish: zum Änderungswunsch rollen (nach einer Meldung dazu)
   showPreview(toWish) {
-    const r = this.result, d = r.draft, f = this.form;
-    const neu = d.slot === 1;
+    const r = this.result, d = r.draft;
+    const neu = d.slot === 1;            // Symbol und Footprint lassen sich ändern
     const pins = d.pins || [];
     const line = (ic, cls, t, raw) => `<div class="ai-chk ${cls}">${icon(ic)}<span${raw ? ' data-no-i18n' : ''}>${esc(t)}</span></div>`;
     const el = h(`<div class="ai-prev">
-      <div class="ai-name"><b data-no-i18n>${esc(d.symbol)}</b><span class="muted" data-no-i18n>${esc(d.library)}</span>${d.new_library ? '<span class="pill info">neue Bibliothek</span>' : ''}${neu ? '' : `<span class="pill info">${d.slot}. Quelle</span>`}</div>
+      <div class="ai-name"><b data-no-i18n>${esc(d.symbol)}</b><span class="muted" data-no-i18n>${esc(d.library)}</span>${d.new_library ? '<span class="pill info">neue Bibliothek</span>' : ''}${neu ? '' : `<span class="pill info">${d.slot}. Quelle</span>`}${this.linksHtml(r)}</div>
       ${(d.uncertain || []).length ? `<div class="ai-unsure"><div class="ai-h">Unsichere Werte, bitte prüfen</div>${d.uncertain.map(t => line('alert', 'warn', t, true)).join('')}</div>` : ''}
       <div class="ed-pv ai-pv"><div class="ed-pv-c"><div class="ed-pv-l">Symbol</div><div class="pd-img" id="aiSym"><span class="muted small">Symbol wird gezeichnet …</span></div></div>
         <div class="ed-pv-c"><div class="ed-pv-l">Footprint<span class="muted" data-no-i18n>${esc(d.footprint)}</span></div><div class="pd-img" id="aiFp"><span class="muted small">Footprint wird gezeichnet …</span></div></div></div>
@@ -428,7 +467,11 @@ const AiPart = {
           ${(d.origin || []).length ? `<div class="ai-h">Herkunft</div><table class="ai-tab"><tbody>${d.origin.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.value)}</td></tr>`).join('')}</tbody></table>` : ''}
           ${pins.length ? `<details class="ai-pins"><summary>${esc(`Pinbelegung (${pins.length} Pins)`)}</summary><table class="ai-tab"><thead><tr><th>Pin</th><th>Symbol</th><th>Datenblatt</th></tr></thead><tbody>${pins.map(p => `<tr><td data-no-i18n>${esc(p.number)}</td><td data-no-i18n>${esc(p.symbol)}</td><td data-no-i18n>${esc(p.datasheet)}</td></tr>`).join('')}</tbody></table></details>` : ''}
           ${d.report ? `<div class="ai-h">Bericht der KI</div><div class="ai-rep selectable" data-no-i18n>${esc(d.report)}</div>` : ''}</div></div></div>`);
-    this.show('preview', `${this.runSub()} · ${this.costText(r)}`, el, [{ label: 'Speichern', primary: true, fn: () => this.save() }, { label: 'Verwerfen', fn: () => this.discard() }], true);
+    // vorhandenes Bauteil ohne Änderung: nichts zu speichern und nichts zu verwerfen
+    const same = d.existing && !d.changes.length, idle = d.existing && r.versions.length < 2;
+    this.show('preview', idle && !r.usd ? this.runSub() : `${this.runSub()} · ${this.costText(r)}`, el, [{ label: 'Speichern', primary: true, disabled: same, fn: () => this.save() }, { label: idle ? 'Schließen' : 'Verwerfen', fn: () => this.discard() }], true);
+    const ds = $('#aiSheet', el);
+    ds.onclick = () => openPath(r.sheet);
     if (neu) this.bindWish(el, toWish);
     const put = (id, svg, none) => {
       const b = $('#' + id, el);
@@ -443,28 +486,49 @@ const AiPart = {
       Parts.svg('fp', d.footprint, () => invoke('render_footprint', { lib: App.lib, fp: d.footprint })).then(u => put('aiFp', u)).catch(e => put('aiFp', '', 'Keine Vorschau: ' + e));
     }
   },
+  // Produktseiten und Datenblatt zum Vergleichen
+  linksHtml(r) {
+    const d = r.draft, field = k => ((d.fields || []).find(x => x.name === k + (d.slot > 1 ? ' ' + d.slot : '')) || {}).value || '';
+    const mouser = field('Mouser').trim();
+    const link = (url, t, title) => `<a href="#" data-href="${esc(url)}" title="${esc(title)}"><span data-no-i18n>${esc(t)}</span>${icon('external')}</a>`;
+    return `<span class="ai-links small">${r.lcsc ? link(`https://www.lcsc.com/product-detail/${r.lcsc}.html`, 'LCSC ' + r.lcsc, 'Produktseite bei LCSC öffnen') : ''}${mouser && mouser !== 'N/A' ? link('https://www.mouser.de/ProductDetail/' + encodeURIComponent(mouser), 'Mouser ' + mouser, 'Produktseite bei Mouser öffnen') : ''}<button class="btn small" id="aiSheet"${r.sheet ? '' : ' disabled title="Kein Datenblatt vorhanden"'}>${icon('datasheet')}<span>Datenblatt öffnen</span></button></span>`;
+  },
   wishHtml(r) {
     const e = this.wishError, b = e && this.errorBody(e);
-    const done = (r.draft.changes || []);
+    // Alle Stände zur Auswahl; der markierte ist oben zu sehen und wird gespeichert
+    const row = (v, i) => {
+      const on = i === r.current, base = i && v.from !== i - 1 ? (v.from ? `aufbauend auf Änderung ${v.from}` : 'aufbauend auf dem Ausgangsstand') : '';
+      return `<div class="ai-ver${on ? ' on' : ''}" role="radio" aria-checked="${on}" tabindex="${on ? 0 : -1}" data-n="${i}"><span class="ai-dot"></span><div class="ai-vb">${i ? `<div class="ai-vh"><span>${esc(`Änderung ${i}`)}</span>${base ? `<span class="muted small">${esc(base)}</span>` : ''}</div><b data-no-i18n>${esc(v.wish)}</b>${v.summary ? `<span class="muted" data-no-i18n>${esc(v.summary)}</span>` : ''}` : '<b>Ausgangsstand</b>'}</div></div>`;
+    };
     return `<div class="ai-wish"><label class="ai-h" for="aiWish">Symbol oder Footprint ändern</label>
       <div class="ai-wrow"><textarea class="field" id="aiWish" rows="2" maxlength="${AI_WISH_MAX}" placeholder="Was soll die KI ändern? Zum Beispiel: Symbol 2,54 mm höher">${esc(this.wish || '')}</textarea>
-        <div class="ai-wb"><button class="btn" id="aiWishGo">${icon('ai')}<span>Änderung bestätigen</span></button>${r.can_undo ? `<button class="btn" id="aiWishUndo">${icon('back')}<span>Letzte Änderung zurücknehmen</span></button>` : ''}</div></div>
+        <div class="ai-wb"><button class="btn" id="aiWishGo">${icon('ai')}<span>Änderung bestätigen</span></button></div></div>
       ${b ? `<div class="ai-werr"><b>${esc(b.title)}</b>${b.html}<div class="muted small">Der Entwurf ist unverändert.</div></div>` : ''}
-      ${done.length ? `<div class="ai-wdone">${done.map(c => `<div class="ai-chk ok">${icon('check')}<span><b data-no-i18n>${esc(c.name)}</b>${c.value ? `<br><span class="muted" data-no-i18n>${esc(c.value)}</span>` : ''}</span></div>`).join('')}</div>` : ''}</div>`;
+      ${r.versions.length > 1 ? `<div class="ai-vers"><div class="muted small">Der markierte Stand ist oben zu sehen und wird gespeichert.</div><div class="ai-vl" role="radiogroup">${r.versions.map(row).join('')}</div></div>` : ''}</div>`;
   },
   bindWish(el, toWish) {
-    const t = $('#aiWish', el), go = $('#aiWishGo', el), undo = $('#aiWishUndo', el);
-    const sync = () => { this.wish = t.value; go.disabled = !t.value.trim(); };
+    const t = $('#aiWish', el), go = $('#aiWishGo', el), rows = $$('.ai-ver', el);
+    // hervorgehoben nur, wenn der Knopf etwas bewirkt
+    const sync = () => { this.wish = t.value; go.disabled = !t.value.trim(); go.classList.toggle('primary', !go.disabled); };
     const start = () => { if (t.value.trim() && this.view === 'preview') this.change(t.value.trim()); };
     t.addEventListener('input', sync);
     t.addEventListener('keydown', e => { if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); start(); } });
     go.onclick = start;
-    if (undo) undo.onclick = () => this.undoChange();
+    rows.forEach((n, i) => {
+      n.onclick = () => { if (!String(getSelection())) this.select(i); };
+      n.onkeydown = e => {
+        const to = e.key === ' ' || e.key === 'Enter' ? i : e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : -1;
+        if (!rows[to]) return;
+        e.preventDefault();
+        this.select(to);
+      };
+    });
     sync();
     if (toWish) { $('.ai-wish', el).scrollIntoView({ block: 'nearest' }); t.focus({ preventScroll: true }); }
   },
   costText(r) { return `Dauer: ${Math.floor(r.seconds / 60)}:${pad2(r.seconds % 60)} · Kosten: etwa ${this.usd(r.usd)}`; },
   async discard() {
+    if (this.result.draft.existing && this.result.versions.length < 2 && !(this.wish || '').trim()) { invoke('ai_discard'); this.close(); return; }
     if (!await msg.ask('Den Entwurf verwerfen? Die Kosten der KI sind trotzdem entstanden. In der Bibliothek ändert sich nichts.', { title: 'Entwurf verwerfen', yes: 'Verwerfen', no: 'Zurück zur Vorschau', defaultNo: true, danger: true })) return;
     invoke('ai_discard');
     this.close();
@@ -476,7 +540,7 @@ const AiPart = {
     if (Tools.running) { msg.warn('Im Reiter Werkzeuge läuft gerade eine Aufgabe. Bitte warten, bis sie fertig ist.'); return; }
     this.view = 'saving';
     const btns = $$('.d-buttons .btn', this.win);
-    btns.push(...$$('.ai-wb .btn', this.win));
+    btns.push(...$$('.ai-wb .btn, .ai-wish textarea', this.win));
     const off = btns.map(b => b.disabled);
     btns.forEach(b => { b.disabled = true; });
     let s;
@@ -489,12 +553,23 @@ const AiPart = {
     }
     if (d.new_library && !LibDesk.symLibs().includes(s.library)) LibDesk.extraLibs = [...(LibDesk.extraLibs || []), s.library];
     this.remember(s, d);
-    Object.keys(Parts.svgCache || {}).filter(k => k.includes(s.library + ':' + s.symbol)).forEach(k => delete Parts.svgCache[k]);
-    await LibDesk.afterChange(d.slot === 1 ? `${s.symbol} angelegt` : `${d.slot}. Quelle für ${s.symbol} eingetragen`, s.library + ':' + s.symbol);
+    if (d.existing) Parts.svgCache = {};
+    else Object.keys(Parts.svgCache || {}).filter(k => k.includes(s.library + ':' + s.symbol)).forEach(k => delete Parts.svgCache[k]);
+    await LibDesk.afterChange(d.existing ? `${s.symbol} geändert` : d.slot === 1 ? `${s.symbol} angelegt` : `${d.slot}. Quelle für ${s.symbol} eingetragen`, s.library + ':' + s.symbol);
     this.showDone(s);
   },
   // Eintrag für „Zurück“ und „Vor“ (Footprint, 3D-Modell und Datenblatt bleiben beim Zurücknehmen liegen)
   remember(s, d) {
+    if (s.change) {
+      const c = s.change, turn = x => x && { ...x, from: x.to, to: x.from };
+      const back = { ...turn(c), footprint: turn(c.footprint) };
+      ActionHistory.push({
+        label: `${s.symbol} geändert`, data: true,
+        undo: () => invoke('swap_part', { lib: App.lib, swap: back }),
+        redo: () => invoke('swap_part', { lib: App.lib, swap: c }),
+      });
+      return;
+    }
     if (d.slot === 1) {
       ActionHistory.push({
         label: `${s.symbol} angelegt`, data: true,
@@ -525,14 +600,15 @@ const AiPart = {
     const row = (l, v, raw) => v ? `<tr><td>${esc(l)}</td><td class="selectable"${raw ? ' data-no-i18n' : ''}>${v}</td></tr>` : '';
     const hints = [
       d.new_library ? 'Die Bibliothek ist neu. Bitte einmal „KiCad einrichten“ im Reiter Werkzeuge ausführen, damit KiCad sie kennt.' : '',
-      s.kicad_running ? 'KiCad ist geöffnet. Das Bauteil erscheint dort nach dem Neuladen der Bibliotheken oder einem Neustart von KiCad.' : '',
+      s.kicad_running ? (d.existing ? 'KiCad ist geöffnet. Die Änderung erscheint dort nach dem Neuladen der Bibliotheken oder einem Neustart von KiCad.' : 'KiCad ist geöffnet. Das Bauteil erscheint dort nach dem Neuladen der Bibliotheken oder einem Neustart von KiCad.') : '',
+      d.existing ? 'Projekte, die das Bauteil schon verwenden, behalten ihren Stand. In KiCad lassen sie sich mit „Symbole aus Bibliothek aktualisieren“ und „Footprints aus Bibliothek aktualisieren“ angleichen.' : '',
     ].filter(Boolean);
-    const el = h(`<div class="ai-error"><div class="d-icon success">${icon('check')}</div><div class="ai-et"><div class="d-title">${esc(d.slot === 1 ? `${s.symbol} angelegt` : `${d.slot}. Quelle für ${s.symbol} eingetragen`)}</div>
+    const el = h(`<div class="ai-error"><div class="d-icon success">${icon('check')}</div><div class="ai-et"><div class="d-title">${esc(d.existing ? `${s.symbol} geändert` : d.slot === 1 ? `${s.symbol} angelegt` : `${d.slot}. Quelle für ${s.symbol} eingetragen`)}</div>
       <table class="ai-tab"><tbody>${row('Bibliothek', esc(s.library), true)}${row('Footprint', esc(d.footprint), true)}${row('Neue Dateien', s.files.map(esc).join('<br>'), true)}${row('Sicherung', esc(s.backup), true)}${row('Aufwand', esc(this.costText(r)))}</tbody></table>
       ${(d.uncertain || []).length ? `<div class="ai-h">Unsichere Werte, bitte prüfen</div>${d.uncertain.map(t => `<div class="ai-chk warn">${icon('alert')}<span data-no-i18n>${esc(t)}</span></div>`).join('')}` : ''}
       ${hints.map(t => `<div class="info-box">${esc(t)}</div>`).join('')}</div></div>`);
     this.show('done', this.runSub(), el, [
-      { label: 'Weiteres Bauteil', left: true, fn: () => { this.form = { text: '', slot: 1, part: null }; this.showForm(); } },
+      ...(d.existing ? [] : [{ label: 'Weiteres Bauteil', left: true, fn: () => { this.form = { text: '', slot: 1, part: null }; this.showForm(); } }]),
       { label: 'Bauteil zeigen', primary: true, fn: () => { this.close(); this.showPart(s.library + ':' + s.symbol); } },
       { label: 'Schließen', fn: () => this.close() },
     ]);
@@ -547,11 +623,10 @@ const AiPart = {
   },
 
   // ------------------------------------------------------------ Einstellungen: KI-Zugriff
-  async settings({ sec, srow, btn }) {
-    const box = h('<div class="ai-set"></div>');
-    const card = sec('KI-Zugriff', 'Claude-API für „Bauteil mit KI anlegen“', [box]);
+  async settings({ sec, srow, wide, say, group, btn }) {
+    const card = sec('KI-Zugriff', 'Claude-API für Bauteile mit KI', []);
     card.id = 'aiCard';
-    card.classList.add('folders');
+    const box = $('.set-body', card);
     const draw = async () => {
       let s;
       try { s = await invoke('ai_status', { now: fmtDate(Date.now()) }); }
@@ -560,8 +635,6 @@ const AiPart = {
       const [cls, text] = !s.has_key ? ['warn', 'Kein API-Schlüssel hinterlegt']
         : err ? ['warn', (AI_ERRORS[err.code] || AI_ERRORS.api)[0]] : s.usage.last_ok ? ['ok', 'Verbunden'] : ['info', 'Noch nicht geprüft'];
       const when = err ? s.usage.last_error_at : s.usage.last_ok;
-      const wide = r => { r.classList.add('ai-wr'); return r; };   // ohne Knopf rechts: ganze Breite
-      const say = t => h(`<span class="muted small">${esc(t)}</span>`);
       const test = btn('refresh', 'Verbindung prüfen', async () => {
         test.disabled = true; $('span', test).textContent = 'wird geprüft …';
         try { await invoke('ai_test', { now: fmtDate(Date.now()) }); toast('Die Verbindung zu Claude funktioniert'); }
@@ -569,10 +642,10 @@ const AiPart = {
         draw();
       });
       test.disabled = !s.has_key;
-      const sel = h(`<select class="field ai-model">${s.models.map(m => `<option value="${esc(m.id)}"${m.id === s.model ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}<option value="auto"${s.model === 'auto' ? ' selected' : ''}>Automatisch</option></select>`);
+      const sel = h(`<select class="field s-in">${s.models.map(m => `<option value="${esc(m.id)}"${m.id === s.model ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}<option value="auto"${s.model === 'auto' ? ' selected' : ''}>Automatisch</option></select>`);
       sel.onchange = async () => { await Settings.set('AiModel', sel.value); status(`Modell für die Neuanlage: ${sel.selectedOptions[0].textContent}`); draw(); };
       const m = s.models.find(x => x.id === s.model);
-      const cap = h(`<input class="field ai-usd" value="${esc(String(s.max_cost))}" inputmode="decimal" spellcheck="false" autocomplete="off">`);
+      const cap = h(`<input class="field s-in" value="${esc(String(s.max_cost))}" inputmode="decimal" spellcheck="false" autocomplete="off">`);
       cap.addEventListener('keydown', e => { if (e.key === 'Enter') cap.blur(); });
       cap.addEventListener('change', async () => {
         const v = Number(cap.value.trim().replace(',', '.').replace(/^\$\s*/, ''));
@@ -581,7 +654,7 @@ const AiPart = {
         status(`Kostengrenze pro Bauteil: ${this.usd(v)}`);
         draw();
       });
-      const warn = h(`<input class="field ai-usd" value="${esc(String(s.warn_cost))}" inputmode="decimal" spellcheck="false" autocomplete="off">`);
+      const warn = h(`<input class="field s-in" value="${esc(String(s.warn_cost))}" inputmode="decimal" spellcheck="false" autocomplete="off">`);
       warn.addEventListener('keydown', e => { if (e.key === 'Enter') warn.blur(); });
       warn.addEventListener('change', async () => {
         const v = Number(warn.value.trim().replace(',', '.').replace(/^\$\s*/, ''));
@@ -594,7 +667,6 @@ const AiPart = {
       const cost = u => [cnt(u.parts, 'Auftrag', 'Aufträge'), `${nf0.format(u.input + u.output)} Token`, u.searches ? cnt(u.searches, 'Websuche', 'Websuchen') : ''].filter(Boolean).join(' · ');
       const amount = v => h(`<b>${esc('etwa ' + this.usd(v))}</b>`);
       box.innerHTML = '';
-      const group = (...rows) => { const g = h('<div class="ai-grp"></div>'); g.append(...rows); return g; };
       box.append(
         group(
           srow('Status:', [h(`<span class="pill ${cls}">${esc(text)}</span>`), ...(when && s.has_key ? [say(`Stand: ${when}`)] : [])], test),
@@ -612,17 +684,17 @@ const AiPart = {
       );
       if (err) {
         const b = this.errorBody(err);
-        box.appendChild(wide(srow('Letzter Fehler:', h(`<div class="ai-last">${b.html}</div>`))));
+        box.appendChild(group(wide(srow('Letzter Fehler:', h(`<div class="ai-last">${b.html}</div>`)))));
       }
       box.appendChild(h(`<div class="hint-text">${paras('Die Beträge sind aus den Token dieses Programms geschätzt. Das Guthaben selbst zeigt nur die Abrechnung bei Claude, ein API-Schlüssel kann es nicht abfragen.',
-        `Sobald ein Bauteil ${this.usd(s.max_cost)} gekostet hat, bricht der Auftrag ab. Braucht das Programm die KI, gehen deine Eingabe, Seiten des Datenblatts, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek an Claude.`,
+        `Sobald ein Bauteil ${this.usd(s.max_cost)} gekostet hat, bricht der Auftrag ab. Braucht das Programm die KI, gehen deine Eingabe, Seiten des Datenblatts, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek an Claude, beim Ändern das Bauteil selbst.`,
         s.model === 'auto' ? 'Anfragen an Claude Opus 5.6 bewahrt Anthropic 30 Tage auf.' : /opus-5-6/.test(s.model) ? 'Für dieses Modell bewahrt Anthropic Anfragen 30 Tage auf.' : /haiku/.test(s.model) ? 'Claude Haiku übernimmt damit auch ICs und das Zeichnen. Bitte dort Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.' : '')}</div>`));
     };
     await draw();
   },
   async editKey(has, done) {
     const v = await formDialog({
-      title: 'Claude-API-Schlüssel', text: 'Mit dem Schlüssel legt „Bauteil mit KI anlegen“ neue Bauteile an. Bezahlt wird über das Nutzungsguthaben des Kontos bei Claude.', kind: 'info', ok: 'Speichern',
+      title: 'Claude-API-Schlüssel', text: 'Mit dem Schlüssel legt die KI Bauteile an und ändert sie. Bezahlt wird über das Nutzungsguthaben des Kontos bei Claude.', kind: 'info', ok: 'Speichern',
       fields: [
         { id: 'key', label: has ? 'Neuer API-Schlüssel:' : 'API-Schlüssel:', type: 'password', value: '', placeholder: 'sk-ant-…' },
         { id: 'show', type: 'check', label: 'Schlüssel anzeigen', value: false, onInit: form => { const c = $('[data-id="show"]', form), k = $('[data-id="key"]', form); c.onchange = () => { k.type = c.checked ? 'text' : 'password'; }; } },

@@ -622,8 +622,7 @@ kbd { font: 600 10.5px/1 var(--mono); padding: 3px 5px; border-radius: 4px; bord
 
 /* Einstellungen */
 #page-settings.active { max-width: 900px; }
-.set-card .set-body { padding: 12px 18px 16px; display: flex; flex-direction: column; gap: 10px; }
-.set-card .form-row .ctl { flex-wrap: wrap; }
+.set-card .set-body { padding: 0 18px 16px; display: flex; flex-direction: column; }
 .seg { display: inline-flex; background: var(--surface-3); border-radius: 9px; padding: 3px; }
 .seg button { border: 0; background: transparent; color: var(--muted); padding: 5px 14px; border-radius: 7px; cursor: pointer; font: 500 13px var(--font); }
 .seg button.on { background: var(--surface); color: var(--accent); box-shadow: var(--shadow-sm); }
@@ -673,30 +672,32 @@ kbd { font: 600 10.5px/1 var(--mono); padding: 3px 5px; border-radius: 4px; bord
 .mig-m { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.3fr); gap: 2px 8px; font: 12px/1.45 var(--mono); margin-top: 4px; }
 .mig-m span { overflow-wrap: anywhere; }
 /* Dokumentation: Kontextmenü nur Text kopieren */
-/* Einstellungen: gleichmäßige Zeilen, Knöpfe rechts und gleich breit */
-.srow { display: grid; grid-template-columns: 130px minmax(0, 1fr) 210px; align-items: center; gap: 12px; min-height: 40px; }
+/* Einstellungen: Gruppen mit Trennlinie, innen gleichmäßige Zeilen, Knöpfe rechts und gleich breit */
+.set-grp { display: flex; flex-direction: column; gap: 10px; padding: 16px 0; border-bottom: 1px solid var(--border); }
+.set-grp:last-child { border-bottom: 0; padding-bottom: 0; }
+.srow { display: grid; grid-template-columns: 185px minmax(0, 1fr) 210px; align-items: center; gap: 12px 16px; min-height: 34px; }
+.srow[hidden] { display: none; }
 .srow > label { color: var(--muted); font-weight: 500; }
-.srow .s-main { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
-.srow .s-main .mono { overflow-wrap: anywhere; }
+.srow .s-main { display: flex; align-items: center; gap: 14px; min-width: 0; line-height: 1.5; }
+.srow .s-main > * { flex: none; }
+.srow .s-main > .small, .srow .s-main > .check, .srow .s-main > .zoom-ctl, .srow .s-main > .upd-state { flex: 0 1 auto; min-width: 0; }
 /* Pfade nur an <wbr> (nach „\“) umbrechen; ein einzelner zu langer Ordnername wird notfalls doch getrennt */
 .srow .s-main .mono.path-wrap { overflow-wrap: break-word; word-break: normal; min-width: 0; }
-.set-card.folders .hint-text { padding-left: 142px; margin-top: 0; }
-.srow .s-main input.field { width: 130px; }
+.srow .s-main .s-in { width: 200px; }
 .srow .s-right { display: flex; justify-content: flex-end; }
 .srow .s-right .btn { width: 100%; justify-content: center; }
+/* Zeile ohne Knopf: Inhalt über die ganze Breite */
+.srow.s-wide .s-main { grid-column: 2 / -1; }
+.srow.s-wide .s-right { display: none; }
+.set-card .hint-text { margin: 0; padding: 16px 0 2px 201px; line-height: 1.55; max-width: 980px; }
+.set-card .hint-text .d-p + .d-p { margin-top: 8px; }
 /* Knopf so breit wie die längste Beschriftung aller Sprachen; angezeigt wird nur die aktuelle */
 .btn-fit { flex: none; }
-/* Preise und Lager: Mouser-Zeile etwas näher an die Zeile darüber */
-.srow.mouser-row { margin-top: -4px; }
-/* Version: Knopfzeile und Erklärtext etwas abgesetzt */
-.set-card.folders .srow.upd-row { margin-top: 6px; }
-.set-card.folders .hint-text.upd-hint { margin-top: 4px; }
 .lbl-both { display: inline-grid; }
 .lbl-both > span { grid-area: 1 / 1; text-align: center; }
 html[lang="de"] .lbl-both > span[lang="en"], html:not([lang="de"]) .lbl-both > span[lang="de"] { visibility: hidden; }
-.set-card .set-body:has(> .srow) { gap: 6px; }
 select.field:disabled { opacity: .55; cursor: not-allowed; }
-@media (max-width: 1000px) { .srow { grid-template-columns: 130px minmax(0, 1fr) 180px; } }
+@media (max-width: 1000px) { .srow { grid-template-columns: 185px minmax(0, 1fr) 180px; } }
 .pd-spark.mouser { color: #2f8fd8; }
 /* Formulardialog zweispaltig */
 .form.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 14px; }
@@ -704,13 +705,9 @@ select.field:disabled { opacity: .55; cursor: not-allowed; }
 .form.grid2 > * { min-width: 0; }
 .form.grid2 .field { width: 100%; min-width: 0; max-width: 100%; text-overflow: ellipsis; }
 .form.grid2 > .info-box, .form.grid2 > .check, .form.grid2 > .warn-text { grid-column: 1 / -1; }
-/* Einstellungen: Ordner kompakter */
-.set-card.folders .srow { min-height: 32px; }
-.set-card.folders .set-body { gap: 2px !important; }
 .upd-state { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .upd-btn { width: 100%; display: flex; }
 .upd-btn:empty { display: none; }
-.srow .s-main .upd-btn { width: auto; }
 
 /* Trennlinien zum Ziehen (Ordnerbaum, Detailbereich) */
 .split-h { position: relative; z-index: 6; width: 0; flex: none; }
@@ -740,16 +737,6 @@ select.field:disabled { opacity: .55; cursor: not-allowed; }
 .fr-ctl .field { flex: 1; min-width: 0; user-select: text; }
 .fr-err { color: var(--warn); margin-top: 10px; white-space: pre-wrap; user-select: text; }
 .fr-err:empty { display: none; }
-
-/* Einstellungen: breitere Beschriftungsspalte (z. B. „Kritischer Lagerbestand:“ in einer Zeile) */
-#page-settings .srow { grid-template-columns: 185px minmax(0, 1fr) 210px; }
-#page-settings .form-row { grid-template-columns: 185px minmax(0, 1fr); }
-#page-settings .hint-text { padding-left: 195px; }
-#page-settings .set-card.folders .hint-text { padding-left: 197px; }
-@media (max-width: 1000px) { #page-settings .srow { grid-template-columns: 185px minmax(0, 1fr) 180px; } }
-/* Einstellungen → Darstellung: Zeilen etwas luftiger (Erklärtext bleibt dicht unter „Farben“) */
-#page-settings .set-card.appear .set-body { gap: 14px; }
-#page-settings .set-card.appear .hint-text { margin-top: -7px; }
 
 /* Bauteile: weitere Bezugsquellen (2./3. Quelle) als aufklappbare Unterzeilen */
 .parts-table .sym-cell { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -1300,29 +1287,31 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 .ai-wrow textarea { flex: 1; min-width: 0; min-height: 56px; max-height: 200px; resize: vertical; line-height: 1.45; }
 .ai-wb { flex: none; display: flex; flex-direction: column; gap: 8px; }
 .ai-werr { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding: 9px 12px; border-radius: 8px; background: var(--amber-soft); line-height: 1.5; }
-.ai-wdone { margin-top: 10px; }
+/* Stände des Entwurfs: der markierte ist in der Vorschau zu sehen und wird gespeichert */
+.ai-vers { margin-top: 12px; }
+.ai-vl { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.ai-ver { display: flex; gap: 11px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); cursor: pointer; font-size: 12.5px; line-height: 1.45; }
+.ai-ver:hover { border-color: var(--border-strong); }
+.ai-ver:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ai-ver.on { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.ai-ver.on .ai-dot { border: 5px solid var(--accent); }
+.ai-vb { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.ai-vh { display: flex; gap: 10px; align-items: baseline; color: var(--muted); }
+/* Produktseiten und Datenblatt */
+.ai-links { display: flex; align-items: center; gap: 14px; margin-left: auto; flex-wrap: wrap; }
+.ai-links a { display: inline-flex; align-items: center; gap: 4px; }
+.ai-links a .ico { width: 13px; height: 13px; }
+.ai-load { display: flex; align-items: center; gap: 12px; padding: 18px 0; }
+.ai-dm { grid-template-columns: auto minmax(0, 260px); margin-top: 4px; }
 .ai-pins { margin-top: 14px; }
 .ai-pins summary { cursor: pointer; font-weight: 650; font-size: 12.5px; color: var(--accent-text); }
 .ai-pins .ai-tab td:first-child { width: 15%; }
 .ai-rep { white-space: pre-wrap; font-size: 12.5px; line-height: 1.5; }
 @media (max-width: 860px) { .ai-cols { grid-template-columns: minmax(0, 1fr); gap: 0; } .ai-wrow { flex-direction: column; } .ai-wrow textarea { width: 100%; flex: none; } .ai-wb { flex-direction: row; flex-wrap: wrap; } }
 
-/* Einstellungen → KI-Zugriff: drei Gruppen mit Trennlinie, innen gleichmäßige Zeilen */
-.ai-set { display: flex; flex-direction: column; }
-.ai-grp { display: flex; flex-direction: column; gap: 10px; padding: 16px 0; border-bottom: 1px solid var(--border); }
-.ai-grp:first-child { padding-top: 2px; }
-#aiCard .srow { min-height: 34px; column-gap: 16px; }
-#aiCard .srow .s-main { column-gap: 14px; line-height: 1.5; flex-wrap: nowrap; }
-#aiCard .srow .s-main > * { flex: none; }
-#aiCard .srow .s-main .small { flex: 0 1 auto; min-width: 0; }
-#aiCard .srow .s-main select.ai-model { width: 200px; }
-#aiCard .srow .s-main input.ai-usd { width: 200px; }
-.srow.ai-wr .s-main { grid-column: 2 / -1; }
-.srow.ai-wr .s-right { display: none; }
+/* Einstellungen → KI-Zugriff */
 .ai-last { min-width: 0; line-height: 1.5; }
-#aiCard .ai-grp + .srow { padding-top: 16px; align-items: start; }
-#page-settings #aiCard .hint-text { margin: 16px 0 2px; padding-left: 201px; line-height: 1.55; max-width: 980px; }
-#aiCard .hint-text .d-p + .d-p { margin-top: 8px; }
+.srow .s-main > .ai-last { flex: 1; }
 .dialog.ai-histdlg { width: min(980px, calc(100vw - 40px)); }
 .dialog.ai-histdlg .d-extra { padding: 4px 22px; }
 .ai-hist { max-height: calc(100vh - 300px); overflow: auto; }

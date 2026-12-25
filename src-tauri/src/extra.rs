@@ -741,7 +741,9 @@ fn wait_update_window(child: &mut std::process::Child) {
 fn wait_update_window(_: &mut std::process::Child) {}
 
 // ================================================================== LCSC
-// Produktdaten von LCSC (wie in Check_Prices.ps1), Rückgabe als JSON-Text
+// Produktdaten von LCSC (wie in Check_Prices.ps1), Rückgabe als JSON-Text. LCSC nennt in der Antwort keinen Zeichensatz,
+// deshalb wird sie selbst als UTF-8 gelesen. Das Cookie muss in die Sitzung: Aus -Headers übernimmt Windows PowerShell 5.1
+// es nicht, die Preise kämen dann in US-Dollar.
 pub fn lcsc_lookup(code: &str) -> Result<String, String> {
     let c = code.trim().to_uppercase();
     if !c.starts_with('C') || c.len() < 2 || !c[1..].chars().all(|x| x.is_ascii_digit()) {
@@ -749,14 +751,83 @@ pub fn lcsc_lookup(code: &str) -> Result<String, String> {
     }
     let script = r#"
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
+$s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+$s.Cookies.Add((New-Object Net.Cookie('currencyCode', 'EUR', '/', 'wmsc.lcsc.com')))
 $url = 'https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=' + $env:KED_CODE
-$r = Invoke-RestMethod -Uri $url -UserAgent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' -TimeoutSec 30 -Headers @{ Cookie = 'currencyCode=EUR' }
-if (-not $r.result) { throw ('LCSC kennt die Nummer ' + $env:KED_CODE + ' nicht.') }
-[Console]::Out.Write(($r.result | ConvertTo-Json -Depth 6 -Compress))
+$r = Invoke-WebRequest -Uri $url -WebSession $s -UserAgent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' -UseBasicParsing -TimeoutSec 30
+[Console]::Out.Write([Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()))
 "#;
-    env::run_ps_capture(script, &[("KED_CODE", c)])
+    let t = env::run_ps_capture(script, &[("KED_CODE", c.clone())])?;
+    let mut v = lcsc_result(&t, &c)?;
+    if lcsc_needs_rate(&v) {
+        lcsc_to_eur(&mut v, usd_per_eur());
+    }
+    Ok(v.to_string())
+}
+
+fn lcsc_result(text: &str, code: &str) -> Result<serde_json::Value, String> {
+    let mut v: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|_| "Die Antwort von LCSC ist nicht lesbar.".to_string())?;
+    let r = v["result"].take();
+    if r.as_object().map(|o| o.is_empty()).unwrap_or(true) {
+        return Err(format!("LCSC kennt die Nummer {} nicht.", code));
+    }
+    Ok(r)
+}
+
+fn lcsc_needs_rate(v: &serde_json::Value) -> bool {
+    v["currencyType"].as_str() != Some("EUR") && v["productPriceList"].as_array().map(|a| !a.is_empty()).unwrap_or(false)
+}
+
+// Falls LCSC trotz Cookie US-Dollar liefert: mit dem Kurs der EZB umrechnen, wie in Check_Prices.ps1
+fn lcsc_to_eur(v: &mut serde_json::Value, rate: Option<f64>) {
+    let Some(rate) = rate.filter(|r| *r > 0.0) else { return };
+    for x in v["productPriceList"].as_array_mut().into_iter().flatten() {
+        let Some(usd) = x["usdPrice"].as_f64().or_else(|| x["usdPrice"].as_str().and_then(|s| s.trim().parse().ok())) else { return };
+        x["currencyPrice"] = serde_json::json!(usd / rate);
+    }
+    v["currencyType"] = serde_json::json!("EUR");
+}
+
+// Kurs der EZB: US-Dollar je Euro
+fn usd_per_eur() -> Option<f64> {
+    let script = r#"
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$x = (Invoke-WebRequest -Uri 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml' -UseBasicParsing -TimeoutSec 20).Content
+$m = [regex]::Match($x, "currency=['""]USD['""]\s+rate=['""]([0-9.]+)")
+[Console]::Out.Write($m.Groups[1].Value)
+"#;
+    env::run_ps_capture(script, &[]).ok()?.trim().parse().ok()
+}
+
+#[cfg(test)]
+mod lcsc_tests {
+    use super::*;
+
+    #[test]
+    fn euro_price_and_text() {
+        let t = r#"{"code":200,"result":{"productModel":"0402WGF1000TCE","productIntroEn":"100Ω ±1%","currencyType":"EUR","stockNumber":2730800,"productPriceList":[{"ladder":100,"usdPrice":0.0011,"currencyPrice":0.0010},{"ladder":1000,"usdPrice":0.0008,"currencyPrice":0.0007}]}}"#;
+        let v = lcsc_result(t, "C25076").unwrap();
+        assert!(!lcsc_needs_rate(&v));
+        assert_eq!(v["productIntroEn"], "100Ω ±1%");
+        assert_eq!(crate::aipart::lcsc_price(&v, 1), "0.0010 €");
+        assert_eq!(crate::aipart::lcsc_price(&v, 5000), "0.0007 €");
+        assert!(lcsc_result(r#"{"code":200,"result":null}"#, "C1").unwrap_err().contains("kennt die Nummer"));
+    }
+
+    #[test]
+    fn dollar_is_converted() {
+        let mut v = serde_json::json!({ "currencyType": "USD", "productPriceList": [{ "ladder": 1, "usdPrice": 1.4686, "currencyPrice": 1.4686 }] });
+        assert!(lcsc_needs_rate(&v));
+        lcsc_to_eur(&mut v, None);
+        assert_eq!(crate::aipart::lcsc_price(&v, 1), "", "ohne Kurs kein Dollarbetrag als Euro");
+        lcsc_to_eur(&mut v, Some(1.0695));
+        assert_eq!(crate::aipart::lcsc_price(&v, 1), "1.3732 €");
+    }
 }
 
 // ================================================================== Bauteilsuche nach Text

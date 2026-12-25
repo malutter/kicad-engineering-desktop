@@ -541,7 +541,7 @@ I18N.build({
   '{0} Stück bei LCSC': '{0} pcs at LCSC', 'bei LCSC nicht auf Lager': 'out of stock at LCSC',
   // Entwurf ändern
   'Symbol oder Footprint ändern': 'Change symbol or footprint', 'Was soll die KI ändern? Zum Beispiel: Symbol 2,54 mm höher': 'What should the AI change? For example: make the symbol 2.54 mm taller',
-  'Änderung bestätigen': 'Confirm change', 'Letzte Änderung zurücknehmen': 'Undo last change', 'Entwurf ändern': 'Change draft', 'Entwurf geändert, noch nicht gespeichert': 'Draft changed, not saved yet',
+  'Änderung bestätigen': 'Confirm change', 'Entwurf ändern': 'Change draft', 'Entwurf geändert, noch nicht gespeichert': 'Draft changed, not saved yet',
   'Die KI hat nichts geändert': 'The AI did not change anything', 'Der Entwurf ist unverändert.': 'The draft is unchanged.', 'Der Entwurf ist nicht mehr vorhanden': 'The draft no longer exists', 'Bitte das Bauteil neu anlegen.': 'Please create the part again.',
   'Bitte den Wunsch in höchstens 2000 Zeichen beschreiben.': 'Please describe the change in no more than 2000 characters.',
   'Änderung noch offen': 'Change still open', 'Der eingegebene Änderungswunsch ist noch nicht umgesetzt. Den Entwurf trotzdem so speichern, wie er jetzt ist?': 'The change you entered has not been carried out yet. Save the draft as it is now anyway?', 'So speichern': 'Save as is',
@@ -560,4 +560,33 @@ I18N.build({
   'KiCad wartet auf eine Eingabe. Bitte das offene Fenster in KiCad schließen und erneut versuchen.': 'KiCad is waiting for input. Please close the open window in KiCad and try again.',
   'KiCad ist gestartet, aber der Editor lässt sich nicht öffnen. Bitte den Editor in KiCad von Hand öffnen.': 'KiCad has started, but the editor cannot be opened. Please open the editor in KiCad by hand.',
   'Der Editor von KiCad hat sich nicht geöffnet.': 'The KiCad editor did not open.', 'KiCad wurde nicht gefunden.': 'KiCad was not found.',
+});
+
+// Ergänzungen 0.3.6: Stände der Änderungen, Modellwahl, vorhandene Bauteile ändern
+I18N.build({
+  'Symbol und Footprint mit KI ändern': 'Change symbol and footprint with AI', 'Symbol und Footprint mit KI ändern …': 'Change symbol and footprint with AI …', 'Mit KI ändern': 'Change with AI',
+  'Bauteil wird geladen …': 'Loading part …', 'Das Bauteil lässt sich hier nicht ändern:\n{0}': 'This part cannot be changed here:\n{0}',
+  '„{0}“ ist von einem anderen Symbol abgeleitet. Bitte das Ausgangssymbol ändern oder die Ableitung in KiCad lösen.': '“{0}” is derived from another symbol. Please change the parent symbol or flatten the derivation in KiCad.',
+  'Bitte das Fenster schließen und neu beginnen.': 'Please close the window and start again.',
+  // Stände
+  'Der markierte Stand ist oben zu sehen und wird gespeichert.': 'The selected version is shown above and will be saved.', 'Ausgangsstand': 'Initial version', 'Änderung {0}': 'Change {0}',
+  'aufbauend auf Änderung {0}': 'based on change {0}', 'aufbauend auf dem Ausgangsstand': 'based on the initial version',
+  // Modell beim Zeichnen
+  'KI-Modell:': 'AI model:', 'Die Auswahl gilt nur für dieses Bauteil, die Einstellung bleibt unverändert.': 'The choice applies to this part only; the setting stays unchanged.',
+  // Links
+  'Produktseite bei Mouser öffnen': 'Open the product page at Mouser', 'Kein Datenblatt vorhanden': 'No datasheet available',
+  // Prüfungen und Ergebnis
+  'Weitere Bauteile mit diesem Footprint: {0}. Eine Änderung am Footprint wird deshalb als Kopie unter neuem Namen gespeichert.': 'Other parts using this footprint: {0}. A change to the footprint is therefore saved as a copy under a new name.',
+  'Der Footprint gehört zur Bibliothek {0}. Eine Änderung am Footprint wird deshalb als Kopie in {1} gespeichert.': 'The footprint belongs to the library {0}. A change to the footprint is therefore saved as a copy in {1}.',
+  'Der Footprint {0} liegt nicht in der Library. Ändern lässt sich nur das Symbol, oder die KI trägt einen anderen Footprint ein.': 'The footprint {0} is not in the library. Only the symbol can be changed, or the AI assigns a different footprint.',
+  'Das Bauteil hat keinen Footprint.': 'The part has no footprint.', 'Pins ohne Pad: {0}': 'Pins without a pad: {0}', '{0} (Library)': '{0} (library)', 'Library': 'Library',
+  '{0} geändert': '{0} changed', 'Es gibt noch keine Änderung zum Speichern.': 'There is no change to save yet.',
+  'Das Symbol „{0}“ wurde inzwischen an anderer Stelle geändert. In der Library bleibt alles, wie es ist.': 'The symbol “{0}” has been changed elsewhere in the meantime. The library stays as it is.',
+  'Der Footprint „{0}“ wurde inzwischen an anderer Stelle geändert. In der Library bleibt alles, wie es ist.': 'The footprint “{0}” has been changed elsewhere in the meantime. The library stays as it is.',
+  'KiCad ist geöffnet. Die Änderung erscheint dort nach dem Neuladen der Bibliotheken oder einem Neustart von KiCad.': 'KiCad is open. The change appears there after reloading the libraries or restarting KiCad.',
+  'Projekte, die das Bauteil schon verwenden, behalten ihren Stand. In KiCad lassen sie sich mit „Symbole aus Bibliothek aktualisieren“ und „Footprints aus Bibliothek aktualisieren“ angleichen.': 'Projects that already use the part keep their version. In KiCad, “Update Symbols from Library” and “Update Footprints from Library” bring them up to date.',
+  // Einstellungen
+  'Farben, Größe, Animation': 'Colors, size, animation', 'Claude-API für Bauteile mit KI': 'Claude API for parts with AI',
+  'Mit dem Schlüssel legt die KI Bauteile an und ändert sie. Bezahlt wird über das Nutzungsguthaben des Kontos bei Claude.': 'With this key, the AI creates and changes parts. Payment uses the credit balance of the Claude account.',
+  'Sobald ein Bauteil {0} gekostet hat, bricht der Auftrag ab. Braucht das Programm die KI, gehen deine Eingabe, Seiten des Datenblatts, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek an Claude, beim Ändern das Bauteil selbst.': 'The job stops once a part has cost {0}. If the program needs the AI, your input, datasheet pages, the data from LCSC and Mouser and similar parts of the library are sent to Claude; when changing a part, the part itself.',
 });

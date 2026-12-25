@@ -372,7 +372,16 @@ pub struct Outcome {
     pub draft: Draft,
     pub usd: f64,
     pub seconds: u64,
-    pub can_undo: bool, // es gibt einen früheren Stand des Entwurfs
+    pub versions: Vec<Version>, // alle Stände des Entwurfs, der erste ist der Ausgangsstand
+    pub current: usize,         // angezeigter Stand; er wird gespeichert
+    pub sheet: String,          // Datenblatt: lokale Datei oder Webadresse, leer: keines
+}
+
+#[derive(Serialize)]
+pub struct Version {
+    pub wish: String,         // leer beim Ausgangsstand
+    pub summary: String,
+    pub from: Option<usize>,  // Stand, auf dem diese Änderung aufbaut
 }
 
 pub type Emit<'a> = &'a dyn Fn(&str, Value);
@@ -386,8 +395,15 @@ static DRAFT: Mutex<Option<Open>> = Mutex::new(None);
 #[derive(Clone)]
 struct Open {
     id: u64,
-    draft: Draft,
+    drafts: Vec<(Draft, Option<usize>)>, // alle Stände mit ihrem Vorgänger
+    current: usize,
     ctx: aichange::Context,
+}
+
+impl Open {
+    fn draft(&self) -> &Draft {
+        &self.drafts[self.current].0
+    }
 }
 
 fn open_draft() -> std::sync::MutexGuard<'static, Option<Open>> {
@@ -411,7 +427,8 @@ pub(crate) fn work_dir() -> PathBuf {
 pub fn commit(id: u64) -> Result<aipart::Saved, String> {
     let mut g = open_draft();
     let o = g.as_ref().filter(|x| x.id == id).ok_or("Der Entwurf ist nicht mehr vorhanden. Bitte das Bauteil neu anlegen.")?;
-    let r = aipart::commit(&o.ctx.order.lib, &o.draft, &env::app_data_dir().join("backup"))?;
+    let (lib, d, backup) = (&o.ctx.order.lib, o.draft(), env::app_data_dir().join("backup"));
+    let r = if d.existing { aipart::commit_change(lib, d, &backup)? } else { aipart::commit(lib, d, &backup)? };
     *g = None;
     let _ = fs::remove_dir_all(work_dir());
     Ok(r)
@@ -428,8 +445,9 @@ pub fn change(draft: u64, wish: &str, now: &str, base_url: Option<&str>, emit: E
     let mut o = open_draft().as_ref().filter(|x| x.id == draft).cloned().ok_or_else(|| err("draft_gone", ""))?;
     let id = JOB.fetch_add(1, Ordering::SeqCst) + 1;
     let mut meter = Meter::new(id, emit, now, o.ctx.usd);
-    let part = o.draft.symbol.clone();
-    let r = aichange::run(&mut meter, &mut o.ctx, &o.draft, wish, base_url);
+    let part = o.draft().symbol.clone();
+    let old = o.draft().clone();
+    let r = aichange::run(&mut meter, &mut o.ctx, &old, wish, base_url);
     note(now, r.as_ref().err());
     meter.finish("change", &part, r.as_ref().err());
     let mut g = open_draft();
@@ -438,8 +456,9 @@ pub fn change(draft: u64, wish: &str, now: &str, base_url: Option<&str>, emit: E
     cur.ctx.usd = meter.usd();
     o.ctx.usd = meter.usd();
     let new = r?;
-    o.ctx.undo.push(std::mem::replace(&mut o.draft, new));
-    o.ctx.wishes.push(wish.trim().to_string());
+    // Die Änderung baut auf dem angezeigten Stand auf. Alle anderen Stände bleiben erhalten.
+    o.drafts.push((new, Some(o.current)));
+    o.current = o.drafts.len() - 1;
     o.ctx.seconds += start.elapsed().as_secs();
     o.id = id;
     let out = outcome(&o);
@@ -447,19 +466,40 @@ pub fn change(draft: u64, wish: &str, now: &str, base_url: Option<&str>, emit: E
     Ok(out)
 }
 
-// letzte Änderung zurücknehmen
-pub fn undo(id: u64) -> Result<Outcome, AiError> {
+// anderen Stand des Entwurfs anzeigen; gespeichert wird immer der angezeigte
+pub fn select(id: u64, n: usize) -> Result<Outcome, AiError> {
     let mut g = open_draft();
-    let o = g.as_mut().filter(|x| x.id == id).ok_or_else(|| err("draft_gone", ""))?;
-    if let Some(d) = o.ctx.undo.pop() {
-        o.draft = d;
-        o.ctx.wishes.pop();
-    }
+    let o = g.as_mut().filter(|x| x.id == id && n < x.drafts.len()).ok_or_else(|| err("draft_gone", ""))?;
+    o.current = n;
     Ok(outcome(o))
 }
 
+// vorhandenes Bauteil der Library zum Ändern öffnen, noch ohne KI und ohne Kosten
+pub fn open(lib: &str, library: &str, symbol: &str, english: bool) -> Result<Outcome, AiError> {
+    let id = JOB.fetch_add(1, Ordering::SeqCst) + 1;
+    discard();
+    let (draft, order) = aichange::open(Path::new(lib), library, symbol, &work_dir().join(id.to_string()).join("stage")).map_err(|e| err("open", e))?;
+    let sheet_pages = order.sheet.as_ref().and_then(|p| aipart::pdf_pages(p)).unwrap_or(0);
+    let texts = order.sheet.as_ref().map(|p| aifind::page_texts(p)).unwrap_or_default();
+    let ctx = aichange::Context { order, sheet_pages, texts, model: NORMAL, chosen: None, english, usd: 0.0, seconds: 0 };
+    let o = Open { id, drafts: vec![(draft, None)], current: 0, ctx };
+    let out = outcome(&o);
+    *open_draft() = Some(o);
+    Ok(out)
+}
+
 fn outcome(o: &Open) -> Outcome {
-    Outcome { id: o.id, lcsc: o.ctx.order.facts.lcsc.clone(), draft: o.draft.clone(), usd: o.ctx.usd, seconds: o.ctx.seconds, can_undo: !o.ctx.undo.is_empty() }
+    let versions = o
+        .drafts
+        .iter()
+        .map(|(d, from)| {
+            let c = from.and_then(|_| d.changes.last());
+            Version { wish: c.map(|c| c.name.clone()).unwrap_or_default(), summary: c.map(|c| c.value.clone()).unwrap_or_default(), from: *from }
+        })
+        .collect();
+    let f = &o.ctx.order;
+    let sheet = f.sheet.as_ref().filter(|p| p.is_file()).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| f.sheet_url.clone());
+    Outcome { id: o.id, lcsc: f.facts.lcsc.clone(), draft: o.draft().clone(), usd: o.ctx.usd, seconds: o.ctx.seconds, versions, current: o.current, sheet }
 }
 
 struct Job<'a, 'e> {
@@ -475,6 +515,7 @@ struct Job<'a, 'e> {
     drawing: bool,                       // Footprint wird neu gezeichnet (hohe Denkstufe)
     symbol_ok: bool,                     // Nutzer hat ein neues Symbol freigegeben
     footprint_ok: bool,                  // Nutzer hat einen eigenen Footprint freigegeben
+    chosen: Option<&'static Model>,      // bei der Freigabe gewähltes Modell, gilt nur für dieses Bauteil
     known: Vec<(String, String)>,        // vom Programm gefüllte Felder im vollständigen Ablauf
     library: Option<String>,             // vom Nutzer gewählte Bibliothek
     sources: u8,                         // schon abgefragte Quellen im Netz: 1 KiCad online, 2 auch EasyEDA
@@ -519,7 +560,7 @@ pub fn run(req: Request, base_url: Option<&str>, emit: Emit) -> Result<Outcome, 
         u.total.parts += 1;
     });
     ctx.seconds = start.elapsed().as_secs();
-    let o = Open { id, draft, ctx };
+    let o = Open { id, drafts: vec![(draft, None)], current: 0, ctx };
     let out = outcome(&o);
     *open_draft() = Some(o);
     Ok(out)
@@ -626,12 +667,16 @@ impl<'e> Meter<'e> {
         }
     }
 
-    // kind: easyeda (Footprint von dort übernehmen), draw (Symbol oder Footprint zeichnen), cost (Schätzung über der Schwelle)
-    fn confirm(&self, kind: &str, mut data: Value) -> Result<bool, AiError> {
+    // kind: easyeda (Footprint von dort übernehmen), cost (Schätzung über der Schwelle)
+    fn confirm(&self, kind: &str, data: Value) -> Result<bool, AiError> {
+        Ok(self.question(kind, data)? == "yes")
+    }
+
+    fn question(&self, kind: &str, mut data: Value) -> Result<String, AiError> {
         data["id"] = json!(self.id);
         data["kind"] = json!(kind);
         data["spent"] = json!(self.usd());
-        Ok(self.wait_answer("ai-confirm", data)? == "yes")
+        self.wait_answer("ai-confirm", data)
     }
 
     // Schätzung über der Schwelle: vorher fragen. Nein beendet den Auftrag.
@@ -852,6 +897,7 @@ fn run_inner(meter: &mut Meter, req: &Request, base_url: Option<&str>, part: &mu
         drawing: false,
         symbol_ok: false,
         footprint_ok: false,
+        chosen: None,
         known: Vec::new(),
         library: None,
         sources: 0,
@@ -867,7 +913,7 @@ fn run_inner(meter: &mut Meter, req: &Request, base_url: Option<&str>, part: &mu
         return Err(err("rejected", why));
     }
     let d = job.done.take().ok_or_else(|| err("no_result", ""))?;
-    let ctx = aichange::Context { order: job.order, sheet_pages: job.sheet_pages, texts: job.texts, model, english: job.english, usd: job.meter.usd(), seconds: 0, wishes: Vec::new(), undo: Vec::new() };
+    let ctx = aichange::Context { order: job.order, sheet_pages: job.sheet_pages, texts: job.texts, model, chosen: job.chosen, english: job.english, usd: job.meter.usd(), seconds: 0 };
     meter.step("ai", "ok", &if meter.used.is_empty() { "ohne KI".to_string() } else { meter.used.join(" + ") });
     meter.step("check", "ok", "");
     Ok((d, ctx))
@@ -1310,7 +1356,7 @@ impl Job<'_, '_> {
                 }
             }
             match self.next.take() {
-                None => return Ok(plan.model),
+                None => return Ok(self.chosen.unwrap_or(plan.model)),
                 Some(Next::Full(why)) => {
                     self.log("Die Vorlage passt nicht, vollständiger Ablauf");
                     if let Some(t) = self.simple.take() {
@@ -1329,7 +1375,7 @@ impl Job<'_, '_> {
                     }
                 }
                 Some(Next::Draw(findings)) => {
-                    plan.model = STRONG;
+                    plan.model = self.fixed().unwrap_or(STRONG);
                     plan.note = format!("Vorarbeit aus dem ersten Durchgang (Werte am Datenblatt prüfen): {}", findings);
                 }
             }
@@ -1377,7 +1423,7 @@ impl Job<'_, '_> {
             }
         }
         self.drawing = self.order.slot == 1 && !found.footprint;
-        plan.model = fixed_model().unwrap_or(if self.drawing { STRONG } else { NORMAL });
+        plan.model = self.fixed().unwrap_or(if self.drawing { STRONG } else { NORMAL });
         Ok(())
     }
 
@@ -1413,14 +1459,27 @@ impl Job<'_, '_> {
         Ok(None)
     }
 
-    // Zeichnen freigeben lassen; usd: geschätzte Kosten des ganzen Bauteils. Nein beendet den Auftrag.
-    fn allow_drawing(&mut self, symbol: bool, footprint: bool, usd: f64) -> Result<(), AiError> {
-        if !self.meter.confirm("draw", json!({ "symbol": symbol, "footprint": footprint, "usd": usd }))? {
+    // Modell für dieses Bauteil: das bei der Freigabe gewählte, sonst das fest eingestellte. None: automatisch
+    fn fixed(&self) -> Option<&'static Model> {
+        self.chosen.or_else(fixed_model)
+    }
+
+    // Zeichnen freigeben lassen, das Modell ist dabei wählbar. model: Vorauswahl, usd: geschätzte Kosten des ganzen
+    // Bauteils je Modell. Nein beendet den Auftrag.
+    fn allow_drawing(&mut self, symbol: bool, footprint: bool, model: &'static Model, usd: impl Fn(&Model) -> f64) -> Result<(), AiError> {
+        let models: Vec<Value> = MODELS.iter().map(|m| json!({ "id": m.id, "name": m.name, "usd": usd(m) })).collect();
+        let a = self.meter.question("draw", json!({ "symbol": symbol, "footprint": footprint, "model": model.id, "models": models }))?;
+        // Antwort: „yes:<Kennung des Modells>“
+        let Some(m) = a.strip_prefix("yes").map(|x| MODELS.iter().find(|m| x.strip_prefix(':') == Some(m.id)).unwrap_or(model)) else {
             return Err(err("cancelled", ""));
+        };
+        // Bleibt es bei der Vorauswahl, gilt weiter die automatische Wahl, zum Beispiel später für den Footprint
+        if m.id != model.id {
+            self.chosen = Some(m);
         }
         self.symbol_ok |= symbol;
         self.footprint_ok |= footprint;
-        self.meter.allowed = self.meter.allowed.max(usd * 1.5);
+        self.meter.allowed = self.meter.allowed.max(usd(m) * 1.5);
         Ok(())
     }
 
@@ -1440,11 +1499,12 @@ impl Job<'_, '_> {
         if footprint {
             out += 9000.0;
         }
-        let usd = self.meter.usd() + m.estimate(input, turns, out);
+        let spent = self.meter.usd();
+        let usd = |m: &Model| spent + m.estimate(input, turns, out);
         if symbol && !self.symbol_ok || footprint && !self.footprint_ok {
-            return self.allow_drawing(symbol, footprint, usd);
+            return self.allow_drawing(symbol, footprint, m, usd);
         }
-        self.meter.check_estimate(usd)
+        self.meter.check_estimate(usd(self.chosen.unwrap_or(m)))
     }
 
     // Bauteil zusammensetzen und prüfen; ergänzt, was das Programm weiß
@@ -1544,6 +1604,7 @@ impl Job<'_, '_> {
         let pages = if blocks.is_empty() { 0 } else { (max.iter().sum::<usize>() + 1).min(self.sheet_pages) };
         let rules = if self.simple.is_some() { 9_000 } else { 16_000 };
         self.check_cost(plan, found, rules + found.text.len(), pages)?;
+        let m = self.chosen.unwrap_or(m);
         blocks.push(self.task_text(plan, &sheets, lcsc, mouser, found)?.into());
         let (system, tools) = match &self.simple {
             Some(t) => (simple_text(plan.class, t, self.english), simple_tools(t)),
@@ -1570,12 +1631,12 @@ impl Job<'_, '_> {
                     let mut results: Vec<ToolResultBlockParam> = Vec::new();
                     for c in &reply.calls {
                         check_cancel(self.meter.id)?;
-                        results.push(self.call(c, lcsc, plan.class, self.light(m))?);
+                        results.push(self.call(c, lcsc, plan.class, m)?);
                     }
                     if self.done.is_some() || self.rejected.is_some() {
                         return Ok(());
                     }
-                    if matches!(self.next, Some(Next::Full(_) | Next::Normal(_))) || matches!(self.next, Some(Next::Draw(_))) && fixed_model().is_none() && m.id != STRONG.id {
+                    if matches!(self.next, Some(Next::Full(_) | Next::Normal(_))) || matches!(self.next, Some(Next::Draw(_))) && self.fixed().unwrap_or(STRONG).id != m.id {
                         return Ok(());
                     }
                     self.next = None;
@@ -1604,7 +1665,7 @@ impl Job<'_, '_> {
         Err(err("no_result", "max_turns"))
     }
 
-    fn call(&mut self, c: &ToolUseBlock, lcsc: &Value, class: Option<Class>, light: bool) -> Result<ToolResultBlockParam, AiError> {
+    fn call(&mut self, c: &ToolUseBlock, lcsc: &Value, class: Option<Class>, m: &'static Model) -> Result<ToolResultBlockParam, AiError> {
         let v = &c.input;
         let g = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
         if let Some(r) = look(self.meter, &self.order.lib, &self.texts, c) {
@@ -1631,7 +1692,7 @@ impl Job<'_, '_> {
                         Ok("Angenommen.".into())
                     }
                     Err(e) => {
-                        if light {
+                        if self.light(m) {
                             self.next = Some(Next::Normal(e.clone()));
                         }
                         Err(e)
@@ -1646,7 +1707,12 @@ impl Job<'_, '_> {
                     return Ok(c.result(format!("Noch nicht zeichnen, das Programm hat online weitere Footprints gefunden. Passt einer davon, verwende ihn. Sonst start_drawing noch einmal aufrufen.\n{}", t)));
                 }
                 if symbol || footprint {
-                    self.allow_drawing(symbol, footprint, self.meter.usd() + if footprint { 0.35 } else { 0.08 })?;
+                    let (spent, out) = (self.meter.usd(), if footprint { 9000.0 } else { 2500.0 });
+                    let first = self.fixed().unwrap_or(if footprint { STRONG } else { m });
+                    self.allow_drawing(symbol, footprint, first, |m| spent + m.estimate(20_000.0, 3.0, out))?;
+                    if !footprint && self.fixed().is_some_and(|x| x.id != m.id) {
+                        self.next = Some(Next::Draw(g("findings"))); // anderes Modell gewählt: Es beginnt mit dem bisherigen Stand
+                    }
                 }
                 if footprint && !self.drawing {
                     self.log("Zeichnet den Footprint selbst, höhere Denkstufe");
@@ -1673,7 +1739,13 @@ impl Job<'_, '_> {
             "submit_part" if self.order.slot == 1 => {
                 let drawn = matches!(v["graphics"]["source"].as_str(), Some("pins" | "custom"));
                 if drawn && !self.symbol_ok {
-                    self.allow_drawing(true, false, self.meter.usd() + 0.03)?;
+                    let spent = self.meter.usd();
+                    self.allow_drawing(true, false, m, |x| spent + if x.id == m.id { x.estimate(2_000.0, 1.0, 1000.0) } else { x.estimate(20_000.0, 3.0, 2500.0) })?;
+                    if self.fixed().is_some_and(|x| x.id != m.id) {
+                        // anderes Modell gewählt: Es erstellt das Symbol neu und bekommt die bisherige Abgabe als Vorarbeit
+                        self.next = Some(Next::Draw(v.to_string()));
+                        return Ok(c.result("Verstanden."));
+                    }
                 }
                 self.log("Prüft Symbol und Footprint");
                 self.pending = None;
