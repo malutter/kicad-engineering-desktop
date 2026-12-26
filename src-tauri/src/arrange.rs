@@ -1,5 +1,9 @@
 // Ordnung in den Symbolen der Library, bei jedem Einlesen hergestellt (und damit nach jeder Änderung durch das Programm):
 //   - Merkmale in fester Reihenfolge, gleichartige Felder der Quellen untereinander, Preise und Lager ganz unten
+//   - sichtbare Felder haben „do_not_autoplace“: sonst ordnet KiCad sie in der Symbolauswahl und beim Platzieren neben dem
+//     Symbol an (Einstellung „Felder automatisch platzieren“, ab Werk an), und es sieht anders aus als in der Vorschau
+//   - Preisfelder heißen „Price LCSC (EUR, <N> pcs)“ bzw. „Price LCSC 2 (EUR, <N> pcs)“ (bis 0.3.8 ohne „LCSC“)
+//   - Bauteile mit 2. oder 3. Quelle: „Datasheet URL 2“ / „Datasheet URL 3“ enthalten den Link zum Datenblatt im Netz
 //   - Bauteile mit 2. oder 3. Quelle: „Datasheet“ zeigt auf den Ordner datasheets\<Bibliothek>\<Symbol> mit den Datenblättern
 //     aller Quellen, damit KiCad mit „Datenblatt anzeigen“ diesen Ordner öffnet. Das Datenblatt der Hauptquelle steht dann in
 //     „Datasheet 1“. Die Dateien im Ordner sind Kopien, die Originale bleiben liegen, weil sich mehrere Bauteile eines teilen können.
@@ -13,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 pub const MAIN_SHEET: &str = "Datasheet 1";
+const SHEET_URL: &str = "Datasheet URL";
 const SHEETS: &str = "${KICAD_LIBRARY}/datasheets/";
 
 type Props = HashMap<String, String>;
@@ -20,10 +25,13 @@ type Props = HashMap<String, String>;
 // ================================================================== Reihenfolge der Merkmale
 // (Gruppe, Quelle); innerhalb gleicher Werte bleibt die bisherige Reihenfolge
 fn rank(field: &str) -> (u32, u32) {
-    const HEAD: [&str; 6] = ["Reference", "Value", "Footprint", "Datasheet", "Description", "Datasheet URL"];
+    const HEAD: [&str; 5] = ["Reference", "Value", "Footprint", "Datasheet", "Description"];
     const SOURCE: [&str; 6] = ["Datasheet", "Manufacturer", "MPN", "LCSC", "Mouser", "Lifecycle"];
     if let Some(i) = HEAD.iter().position(|x| *x == field) {
         return (i as u32, 1);
+    }
+    if let Some(n) = field.strip_prefix(SHEET_URL) {
+        return (5, n.trim().parse().unwrap_or(1));
     }
     let words: Vec<&str> = field.split(' ').collect();
     let number = |i: usize| words.get(i).and_then(|w| w.parse::<u32>().ok());
@@ -31,7 +39,7 @@ fn rank(field: &str) -> (u32, u32) {
         return (60, 1);
     }
     if words[0] == "Price" {
-        return if words.get(1) == Some(&"Mouser") { (41, number(2).unwrap_or(1)) } else { (40, number(1).unwrap_or(1)) };
+        return (if words.get(1) == Some(&"Mouser") { 41 } else { 40 }, number(2).unwrap_or(1));
     }
     if words[0] == "Stock" {
         return (if field.ends_with("(Mouser)") { 51 } else { 50 }, number(1).unwrap_or(1));
@@ -40,6 +48,61 @@ fn rank(field: &str) -> (u32, u32) {
         Some(i) if words.len() == 1 || (words.len() == 2 && number(1).is_some()) => (10 + i as u32, number(1).unwrap_or(1)),
         _ => (30, 1),
     }
+}
+
+// LCSC-Preisfelder bis 0.3.8: „Price (EUR, …“ -> „Price LCSC (EUR, …“, „Price 2 (EUR, …“ -> „Price LCSC 2 (EUR, …“
+pub fn new_price_name(field: &str) -> Option<String> {
+    let rest = field.strip_prefix("Price ")?;
+    let tier = rest.strip_prefix("2 ").or_else(|| rest.strip_prefix("3 ")).unwrap_or(rest);
+    tier.starts_with("(EUR, ").then(|| format!("Price LCSC {}", rest))
+}
+
+fn rename_prices(block: &mut String) {
+    let names: Vec<String> = aipart::children(block).into_iter().filter(|(h, _)| *h == "property").map(|(_, x)| name_of(x)).collect();
+    for old in &names {
+        let Some(new) = new_price_name(old) else { continue };
+        if names.contains(&new) {
+            while remove_prop(block, old) {}
+        } else {
+            *block = block.replacen(&format!("(property \"{}\" ", old), &format!("(property \"{}\" ", new), 1);
+        }
+    }
+}
+
+// sichtbare Felder an ihrer Position festhalten; Versorgungssymbole bleiben, wie sie sind
+fn fix_positions(block: &mut String) {
+    let top = aipart::children(block);
+    if top.iter().any(|(h, _)| *h == "power") {
+        return;
+    }
+    let mut out = String::with_capacity(block.len() + 128);
+    let mut last = 0;
+    let at = |x: &str| x.as_ptr() as usize - block.as_ptr() as usize;
+    for (_, p) in top.iter().filter(|(h, _)| *h == "property") {
+        let parts = aipart::children(p);
+        let hidden = parts.iter().any(|(h, x)| match *h {
+            "hide" => !x.contains("no"),
+            "effects" => aipart::children(x).iter().any(|(h, y)| *h == "hide" && !y.contains("no")) || x.trim_end_matches(')').trim_end().ends_with(" hide"),
+            _ => false,
+        });
+        if hidden || name_of(p).starts_with("ki_") {
+            continue;
+        }
+        const FIXED: &str = "(do_not_autoplace yes)";
+        if let Some((_, x)) = parts.iter().find(|(h, _)| *h == "do_not_autoplace") {
+            out.push_str(&block[last..at(x)]);
+            out.push_str(FIXED);
+            last = at(x) + x.len();
+        } else if let Some((_, x)) = parts.iter().find(|(h, _)| *h == "at") {
+            let end = at(x) + x.len();
+            out.push_str(&block[last..end]);
+            out.push_str(if block.contains("\r\n") { "\r\n\t\t\t" } else { "\n\t\t\t" });
+            out.push_str(FIXED);
+            last = end;
+        }
+    }
+    out.push_str(&block[last..]);
+    *block = out;
 }
 
 // Felder eines Symbolblocks ordnen; alles andere bleibt Zeichen für Zeichen gleich
@@ -112,7 +175,15 @@ pub fn plain_props(p: &mut Props) {
 // Symbolblock ohne das, was beim Einlesen von selbst entsteht: geordnete Felder, Datenblatt der Hauptquelle statt Ordner
 pub fn plain_block(block: &str) -> String {
     let mut b = aipart::lf(block);
+    rename_prices(&mut b);
+    fix_positions(&mut b);
     let p = block_props(&b);
+    for n in 2..=3 {
+        let k = format!("{} {}", SHEET_URL, n);
+        if p.contains_key(&k) && (text(&p, &k).is_empty() || sheet_url(&p, n) == Some(text(&p, &k))) {
+            while remove_prop(&mut b, &k) {}
+        }
+    }
     if folder_of(&text(&p, "Datasheet")).is_some() {
         set_prop(&mut b, "Datasheet", &main_sheet(&p));
         while remove_prop(&mut b, MAIN_SHEET) {}
@@ -132,6 +203,30 @@ fn several(p: &Props) -> bool {
     (2..=3).any(|n| aipart::source_used(p, n))
 }
 
+// Link zum Datenblatt einer weiteren Quelle: Webadresse aus „Datasheet n“, sonst das Datenblatt der LCSC-Nummer
+fn sheet_url(p: &Props, n: u8) -> Option<String> {
+    let d = text(p, &format!("Datasheet {}", n));
+    if d.starts_with("https://") || d.starts_with("http://") {
+        return Some(d);
+    }
+    aipart::valid_lcsc(&text(p, &format!("LCSC {}", n))).map(|c| format!("https://www.lcsc.com/datasheet/{}.pdf", c))
+}
+
+// „Datasheet URL 2“ / „Datasheet URL 3“ ergänzen und mit der Quelle entfernen; vorhandene Links bleiben
+fn link_urls(block: &mut String) {
+    let p = block_props(block);
+    for n in 2..=3u8 {
+        let k = format!("{} {}", SHEET_URL, n);
+        if !aipart::source_used(&p, n) {
+            while remove_prop(block, &k) {}
+        } else if text(&p, &k).is_empty() {
+            if let Some(u) = sheet_url(&p, n) {
+                put_hidden(block, &k, &u);
+            }
+        }
+    }
+}
+
 struct Source {
     n: u8,
     value: String,
@@ -149,9 +244,7 @@ fn sources(p: &Props) -> Vec<Source> {
         let value = if n == 1 { main_sheet(p) } else { g("Datasheet") };
         let lcsc = aipart::valid_lcsc(&g("LCSC"));
         let mut urls = vec![value.clone()];
-        if n == 1 {
-            urls.push(text(p, "Datasheet URL"));
-        }
+        urls.push(g(SHEET_URL));
         urls.extend(lcsc.iter().map(|c| format!("https://www.lcsc.com/datasheet/{}.pdf", c)));
         urls.retain(|u| u.starts_with("https://") || u.starts_with("http://"));
         urls.dedup();
@@ -307,17 +400,22 @@ fn link_sheets(lib: &Path, library: &str, symbol: &str, block: &mut String, know
     set_prop(block, "Datasheet", &folder_value(library, symbol));
     if main.is_empty() {
         while remove_prop(block, MAIN_SHEET) {}
-    } else if p.contains_key(MAIN_SHEET) {
-        set_prop(block, MAIN_SHEET, &main);
     } else {
-        // neues Feld mit der Darstellung eines vorhandenen, verborgenen Feldes
-        let at = |k: &str| aipart::children(block).into_iter().find(|(h, x)| *h == "property" && aipart::arg(x) == k).map(|(_, x)| (x.as_ptr() as usize - block.as_ptr() as usize + x.len(), aipart::prop_from(x, MAIN_SHEET, &main)));
-        match at("MPN").filter(|x| x.1.contains("(hide yes)")).or_else(|| at("Datasheet")) {
-            Some((end, new)) => block.insert_str(end, &format!("{}\t\t{}", if block.contains("\r\n") { "\r\n" } else { "\n" }, new)),
-            None => set_prop(block, MAIN_SHEET, &main),
-        }
+        put_hidden(block, MAIN_SHEET, &main);
     }
     Ok(())
+}
+
+// Feld setzen; ein neues bekommt die Darstellung eines vorhandenen, verborgenen Feldes
+fn put_hidden(block: &mut String, name: &str, value: &str) {
+    if block_props(block).contains_key(name) {
+        return set_prop(block, name, value);
+    }
+    let at = |k: &str| aipart::children(block).into_iter().find(|(h, x)| *h == "property" && aipart::arg(x) == k).map(|(_, x)| (x.as_ptr() as usize - block.as_ptr() as usize + x.len(), aipart::prop_from(x, name, value)));
+    match at("MPN").filter(|x| x.1.contains("(hide yes)")).or_else(|| at("Datasheet")) {
+        Some((end, new)) => block.insert_str(end, &format!("{}\t\t{}", if block.contains("\r\n") { "\r\n" } else { "\n" }, new)),
+        None => set_prop(block, name, value),
+    }
 }
 
 // ================================================================== ganze Library
@@ -331,9 +429,13 @@ pub fn run(lib: &Path, backup_dir: &Path) -> (Vec<String>, Vec<Missing>) {
         let mut last = 0;
         for (sym, a, z) in top_symbols(t) {
             let mut b = t[a..=z].to_string();
+            rename_prices(&mut b);
+            fix_positions(&mut b);
+            link_urls(&mut b);
+            let before = b.clone();
             if let Err(e) = link_sheets(lib, name, &sym, &mut b, &known, &mut missing) {
                 errors.push(format!("{}:{}: {}", name, sym, e));
-                b = t[a..=z].to_string();
+                b = before;
             }
             out.push_str(&t[last..a]);
             out.push_str(&sort_fields(&b));
@@ -399,21 +501,63 @@ mod tests {
     #[test]
     fn fields_are_grouped_and_supplier_data_comes_last() {
         let given = [
-            "Reference", "Value", "Footprint", "Datasheet", "Datasheet URL", "Description", "MPN", "Manufacturer", "LCSC", "Price (EUR, 100 pcs)", "Stock (LCSC)", "Mouser",
+            "Reference", "Value", "Footprint", "Datasheet", "Datasheet URL", "Description", "MPN", "Manufacturer", "LCSC", "Price LCSC (EUR, 100 pcs)", "Stock (LCSC)", "Mouser",
             "Price Mouser (EUR, 100 pcs)", "Stock (Mouser)", "Lifecycle", "Package", "Tolerance", "ki_keywords", "ki_fp_filters", "LCSC 3", "Stock 3 (Mouser)", "Price Mouser 3 (EUR, 100 pcs)",
-            "Price 3 (EUR, 100 pcs)", "Mouser 2", "Price 2 (EUR, 100 pcs)", "Stock 2 (LCSC)", "Lifecycle 2", "MPN 2", "LCSC 2", "Datasheet 2", "Datasheet 1", "Height",
+            "Price LCSC 3 (EUR, 100 pcs)", "Mouser 2", "Price LCSC 2 (EUR, 100 pcs)", "Stock 2 (LCSC)", "Lifecycle 2", "MPN 2", "LCSC 2", "Datasheet 2", "Datasheet 1", "Height", "Datasheet URL 3", "Datasheet URL 2",
         ];
         let b = symbol("A", &given.map(|k| (k, "x")));
         let s = sort_fields(b.trim());
         let order: Vec<String> = aipart::children(&s).into_iter().filter(|c| c.0 == "property").map(|c| aipart::arg(c.1)).collect();
         assert_eq!(order, [
-            "Reference", "Value", "Footprint", "Datasheet", "Description", "Datasheet URL", "Datasheet 1", "Datasheet 2", "Manufacturer", "MPN", "MPN 2", "LCSC", "LCSC 2", "LCSC 3", "Mouser", "Mouser 2",
-            "Lifecycle", "Lifecycle 2", "Package", "Tolerance", "Height", "Price (EUR, 100 pcs)", "Price 2 (EUR, 100 pcs)", "Price 3 (EUR, 100 pcs)", "Price Mouser (EUR, 100 pcs)",
+            "Reference", "Value", "Footprint", "Datasheet", "Description", "Datasheet URL", "Datasheet URL 2", "Datasheet URL 3", "Datasheet 1", "Datasheet 2", "Manufacturer", "MPN", "MPN 2", "LCSC", "LCSC 2", "LCSC 3", "Mouser", "Mouser 2",
+            "Lifecycle", "Lifecycle 2", "Package", "Tolerance", "Height", "Price LCSC (EUR, 100 pcs)", "Price LCSC 2 (EUR, 100 pcs)", "Price LCSC 3 (EUR, 100 pcs)", "Price Mouser (EUR, 100 pcs)",
             "Price Mouser 3 (EUR, 100 pcs)", "Stock (LCSC)", "Stock 2 (LCSC)", "Stock (Mouser)", "Stock 3 (Mouser)", "ki_keywords", "ki_fp_filters",
         ]);
         assert_eq!(sort_fields(&s), s);
         assert_eq!(s.len(), b.trim().len());
         assert!(!s.replace("\r\n", "").contains('\n'));
+    }
+
+    #[test]
+    fn visible_fields_keep_their_position() {
+        let shown = |k: &str, extra: &str| format!("\t\t(property \"{}\" \"x\"\r\n\t\t\t(at 1 2 90)\r\n{}\t\t\t(effects\r\n\t\t\t\t(font\r\n\t\t\t\t\t(size 1 1)\r\n\t\t\t\t)\r\n\t\t\t)\r\n\t\t)\r\n", k, extra);
+        let old_hidden = "\t\t(property \"MPN\" \"y\"\r\n\t\t\t(at 0 0 0)\r\n\t\t\t(effects\r\n\t\t\t\t(font\r\n\t\t\t\t\t(size 1 1)\r\n\t\t\t\t)\r\n\t\t\t\t(hide yes)\r\n\t\t\t)\r\n\t\t)\r\n";
+        let body = shown("Reference", "") + &shown("Value", "\t\t\t(show_name no)\r\n\t\t\t(do_not_autoplace no)\r\n") + old_hidden + &prop("LCSC", "C1");
+        let part = format!("(symbol \"A\"\r\n{}\t)", body);
+        let mut b = part.clone();
+        fix_positions(&mut b);
+        assert_eq!(b.matches("(do_not_autoplace yes)").count(), 2);
+        assert!(!b.contains("(do_not_autoplace no)") && !b.replace("\r\n", "").contains('\n'));
+        assert!(b.contains("(at 1 2 90)\r\n\t\t\t(do_not_autoplace yes)\r\n\t\t\t(effects"));
+        assert!(!aipart::children(&b).iter().any(|(_, x)| x.contains("\"MPN\"") && x.contains("autoplace")));
+        let once = b.clone();
+        fix_positions(&mut b);
+        assert_eq!(b, once);
+        let mut power = part.replacen("\r\n", "\r\n\t\t(power)\r\n", 1);
+        let before = power.clone();
+        fix_positions(&mut power);
+        assert_eq!(power, before);
+    }
+
+    #[test]
+    fn old_price_names_and_missing_urls() {
+        let mut f = TWO.to_vec();
+        f.extend([("Price (EUR, 100 pcs)", "0.1 €"), ("LCSC 2", "C22"), ("Price 2 (EUR, 100 pcs)", "0.2 €"), ("Price Mouser 2 (EUR, 100 pcs)", "0.3 €"), ("MPN 3", "C"), ("Datasheet 3", "https://x.y/c.pdf")]);
+        let (p, bak) = setup("preis", &symbol("A", &f));
+        assert!(run(&p, &bak).0.is_empty());
+        let r = raw(&p, "A");
+        assert_eq!((r["Price LCSC (EUR, 100 pcs)"].as_str(), r["Price LCSC 2 (EUR, 100 pcs)"].as_str(), r["Price Mouser 2 (EUR, 100 pcs)"].as_str()), ("0.1 €", "0.2 €", "0.3 €"));
+        assert!(!r.keys().any(|k| new_price_name(k).is_some()));
+        assert_eq!((r["Datasheet URL 2"].as_str(), r["Datasheet URL 3"].as_str()), ("https://www.lcsc.com/datasheet/C22.pdf", "https://x.y/c.pdf"));
+        let t = fs::read_to_string(aipart::sym_path(&p, "Lib")).unwrap();
+        run(&p, &bak);
+        assert_eq!(fs::read_to_string(aipart::sym_path(&p, "Lib")).unwrap(), t);
+        // mit der Quelle verschwindet auch ihr Link
+        extra::set_symbol_props(&p, &[("Lib".to_string(), "A".to_string())], &[], &["MPN 3".into(), "Datasheet 3".into()]).unwrap();
+        run(&p, &bak);
+        let r = raw(&p, "A");
+        assert!(r.contains_key("Datasheet URL 2") && !r.contains_key("Datasheet URL 3"));
+        let _ = fs::remove_dir_all(p);
     }
 
     #[test]

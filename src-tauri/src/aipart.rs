@@ -858,12 +858,12 @@ fn build_symbol(o: &Order, s: &PartSpec, program: &[(String, String)]) -> Result
     values.extend(program.iter().cloned());
 
     // Felder der Vorlage in ihrer Reihenfolge; Preisfelder heißen je nach Staffel anders
-    let price = format!("Price (EUR, {} pcs)", o.facts.qty);
+    let price = format!("Price LCSC (EUR, {} pcs)", o.facts.qty);
     let mprice = format!("Price Mouser (EUR, {} pcs)", o.facts.qty);
     let canon = |k: &str| {
         if k.starts_with("Price Mouser (") {
             mprice.clone()
-        } else if k.starts_with("Price (") {
+        } else if k.starts_with("Price LCSC (") || k.starts_with("Price (") {
             price.clone()
         } else {
             k.to_string()
@@ -1215,7 +1215,7 @@ pub fn prepare_part(o: &Order, s: &PartSpec) -> Result<Draft, String> {
     .into_iter()
     .map(|(k, v)| (k.to_string(), v))
     .collect();
-    program.push((format!("Price (EUR, {} pcs)", f.qty), f.price.clone()));
+    program.push((format!("Price LCSC (EUR, {} pcs)", f.qty), f.price.clone()));
     if mouser {
         program.push(("Mouser".into(), f.mouser_number.clone()));
         program.push((format!("Price Mouser (EUR, {} pcs)", f.qty), f.mouser_price.clone()));
@@ -1257,7 +1257,7 @@ pub fn prepare_part(o: &Order, s: &PartSpec) -> Result<Draft, String> {
     }
     status_checks(o, mouser, &mut checks);
     if new_library {
-        checks.push(Check { state: "warn".into(), text: format!("Die Bibliothek {} wird neu angelegt. Danach bitte „KiCad einrichten“ ausführen.", s.library) });
+        checks.push(Check { state: "warn".into(), text: format!("Die Bibliothek {} wird neu angelegt und danach von selbst in KiCad eingebunden.", s.library) });
     }
     let mut rows: Vec<PinRow> = pins.iter().map(|(n, x)| PinRow { number: n.clone(), symbol: if x == "~" { String::new() } else { x.clone() }, datasheet: read_again.get(n).cloned().unwrap_or_default() }).collect();
     rows.sort_by(|a, b| pin_key(&a.number).cmp(&pin_key(&b.number)));
@@ -1393,8 +1393,11 @@ pub fn prepare_source(o: &Order, s: &SourceSpec) -> Result<Draft, String> {
     if let Some(d) = sheet {
         rows.push((format!("Datasheet {}", n), d));
     }
+    if o.sheet_url.starts_with("http") {
+        rows.push((format!("Datasheet URL {}", n), o.sheet_url.clone()));
+    }
     if !f.price.is_empty() {
-        rows.push((format!("Price {} (EUR, {} pcs)", n, f.qty), f.price.clone()));
+        rows.push((format!("Price LCSC {} (EUR, {} pcs)", n, f.qty), f.price.clone()));
     }
     if !f.stock.is_empty() {
         rows.push((format!("Stock {} (LCSC)", n), f.stock.clone()));

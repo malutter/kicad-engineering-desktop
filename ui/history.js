@@ -178,7 +178,7 @@ const ActionHistory = {
       if (!p) continue;
       const set = [], rem = [];
       for (const k of keys) {
-        // Präfix (z. B. „Price 2 (EUR, “): alle passenden Felder
+        // Präfix (z. B. „Price LCSC 2 (EUR, “): alle passenden Felder
         const names = k.endsWith(', ') ? Object.keys(p.props).filter(x => x.startsWith(k)) : [k];
         if (k.endsWith(', ') && !names.length) continue;
         for (const n of names) {

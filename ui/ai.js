@@ -729,6 +729,7 @@ const AiPart = {
     else Object.keys(Parts.svgCache || {}).filter(k => k.includes(s.library + ':' + s.symbol)).forEach(k => delete Parts.svgCache[k]);
     await LibDesk.afterChange(d.existing ? `${s.symbol} geändert` : d.slot === 1 ? `${s.symbol} angelegt` : `${d.slot}. Quelle für ${s.symbol} eingetragen`, s.library + ':' + s.symbol);
     this.showDone(s);
+    KiCadLibs.check(true).catch(() => {});
   },
   // Eintrag für „Zurück“ und „Vor“ (Footprint, 3D-Modell und Datenblatt bleiben beim Zurücknehmen liegen)
   remember(s, d) {
@@ -771,7 +772,7 @@ const AiPart = {
     const r = this.result, d = r.draft;
     const row = (l, v, raw) => v ? `<tr><td>${esc(l)}</td><td class="selectable"${raw ? ' data-no-i18n' : ''}>${v}</td></tr>` : '';
     const hints = [
-      d.new_library ? 'Die Bibliothek ist neu. Bitte einmal „KiCad einrichten“ im Reiter Werkzeuge ausführen, damit KiCad sie kennt.' : '',
+      d.new_library ? 'Die Bibliothek ist neu. Sie wird von selbst in KiCad eingebunden. Ist KiCad geöffnet, geschieht das, sobald es geschlossen ist.' : '',
       s.kicad_running ? (d.existing ? 'KiCad ist geöffnet. Die Änderung erscheint dort nach dem Neuladen der Bibliotheken oder einem Neustart von KiCad.' : 'KiCad ist geöffnet. Das Bauteil erscheint dort nach dem Neuladen der Bibliotheken oder einem Neustart von KiCad.') : '',
       d.existing ? 'Projekte, die das Bauteil schon verwenden, behalten ihren Stand. In KiCad lassen sie sich mit „Symbole aus Bibliothek aktualisieren“ und „Footprints aus Bibliothek aktualisieren“ angleichen.' : '',
     ].filter(Boolean);

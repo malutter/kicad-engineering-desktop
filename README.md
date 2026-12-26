@@ -12,15 +12,15 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.8
+## What's new in 0.3.9
 
-- **Datasheets of several sources:** for a part with a 2nd or 3rd source, *Show Datasheet* in KiCad opens the
-  [folder](#datasheets-of-several-sources) with the datasheets of all sources. Existing parts are changed on the first
-  start, new sources when they are saved.
-- **Field order:** equal fields of the sources are listed below each other in the symbol properties, for example *LCSC*,
-  *LCSC 2* and *LCSC 3*. Price and stock are always at the bottom.
-- **Settings:** the divider lines inside the sections are gone, the row spacing is adjusted, and there is more room above
-  the sliders under *Appearance*. The window no longer flickers when a button is clicked.
+- **Symbols in KiCad:** the texts of a symbol stay where the preview shows them. KiCad used to move them when its option
+  for automatic field placement was on.
+- **New libraries:** a library created in the program is registered in KiCad automatically. If a library is missing in
+  KiCad, a notice lists it and offers *Register now*.
+- **Fields:** the LCSC price is now called *Price LCSC (EUR, 100 pcs)*. Parts with a 2nd or 3rd source have the links
+  *Datasheet URL 2* and *Datasheet URL 3* directly below *Datasheet URL*. Existing parts are changed on the first start.
+- **Mouser limit:** the countdown in the log runs down to 0.
 
 ## Getting started
 
@@ -32,7 +32,7 @@ Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed ver
    **project folder**. Both can be changed later under *Settings → Folders*.
 3. The program then sets up KiCad by itself: a window registers the library, the templates and `KICAD_LIBRARY` in
    KiCad, shows the progress and closes. If KiCad is open, it waits until KiCad has been closed. *Tools → Set up KiCad*
-   does the same at any time, for example after adding a new library.
+   does the same at any time. For a new library created in the program, this happens in the background.
 4. Run **Tools → Check prices & stock** to fill in prices and stock of all parts.
 
 Requirements: Windows 10/11 and [KiCad](https://www.kicad.org/download/windows/) **9.0 or newer**, in any folder. The
@@ -151,7 +151,7 @@ New projects and revisions get this layout:
 | Generate pick & place | `production\bestueckung\`, general or JLCPCB format |
 | Check project | Traffic light for ERC, DRC, LCSC numbers, prices, stock and cost (HTML report in `.misc`) |
 | Check prices & stock | Updates price, stock and status from LCSC (and Mouser) for all parts, part groups or single parts |
-| Set up KiCad | Registers the library, templates and `KICAD_LIBRARY` in KiCad. Runs by itself at the start if the library is not registered yet. |
+| Set up KiCad | Registers the library, templates and `KICAD_LIBRARY` in KiCad. Runs by itself at the start if the library is not registered yet, and after a new library was created in the program. If KiCad is open, it waits until KiCad has been closed. |
 
 Tips:
 
@@ -198,6 +198,12 @@ Tips:
 - **Delete** moves parts to the recycle bin; *Restore* puts them back.
 - **Right-click a library → Delete library** moves the symbol library and, if selected, its footprints, 3D models and
   datasheets to the Windows Recycle Bin. Run *Tools → Set up KiCad* afterwards so that KiCad no longer looks for it.
+- **Libraries missing in KiCad:** a notice on every page lists libraries that are not registered in KiCad. Their parts are
+  not available there until you click *Register now* and restart KiCad.
+- **Price fields:** *Price LCSC (EUR, 100 pcs)* and *Price Mouser (EUR, 100 pcs)*, with the number of the source for
+  further sources, for example *Price LCSC 2 (EUR, 100 pcs)*. The quantity is the price break from the settings.
+- **Position of the texts:** visible fields are excluded from KiCad's automatic field placement, so a symbol looks the same
+  in KiCad and in the preview. Parts that are already placed keep their look.
 - **Source of the status:** the symbol only stores the status itself. Whether it was queried or set by hand is kept in the
   program data on this PC. On the first start, the program moves these values out of existing symbols and backs up the
   symbol files first.
@@ -211,6 +217,7 @@ Tips:
 | Missing datasheets | Loaded from LCSC in the background. If there is no PDF, the folder contains a link to the web page. |
 | Changes | The folder follows when a source is added, changed or removed or the part is renamed. Without a 2nd and 3rd source, *Datasheet* contains the file again. |
 | Schematics | Parts that are already placed keep their fields. *Tools → Update Symbols from Library* in KiCad updates the datasheet; the new field order appears only on newly placed parts. |
+| Links | *Datasheet URL*, *Datasheet URL 2* and *Datasheet URL 3* contain the web links to the datasheets of the sources |
 
 ### Create part with AI
 
@@ -245,7 +252,7 @@ This needs an API key from Claude with usage credit. Create one in the
 | Saving | Only changes the local library, never Git. The symbol file is backed up first; the last 20 backups are kept. |
 | Undo | *Back* removes the symbol or the added fields again. New footprint, 3D model and datasheet files stay. |
 | Drafts | Kept in the program data with all versions, outside the library. *Drafts* on the *Library* page and under *Manage parts* opens or deletes them; opening costs nothing. *Save* puts the part into the library and removes the draft. |
-| New library | Run *Tools → Set up KiCad* once so that KiCad finds it |
+| New library | Registered in KiCad automatically, as soon as KiCad is closed |
 | Model | Claude Haiku is the default. A selected model is used for everything; with Haiku, check the pinout and footprint of ICs carefully in the preview. *Automatic* uses Haiku for missing fields of two-terminal parts created from a library part, Claude Opus for footprints drawn from scratch, and Claude Sonnet for everything else. If Haiku fails, Sonnet takes over. A model chosen before drawing applies to that part only. |
 | Changing the draft | The program checks the changed symbol and footprint, the AI also looks at the image. If the change is not possible, the previous draft stays. Files in the library are not overwritten; a changed copy of an existing footprint gets a new name. |
 | Cost | Paid from the credit of the Claude account. If the estimate is above $0.10 (adjustable), the program asks before the AI starts. ICs often exceed this amount because more datasheet pages are needed. The job stops once a part has reached the cost limit from *Settings → AI access* ($1 by default). |

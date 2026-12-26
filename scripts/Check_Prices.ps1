@@ -4,25 +4,25 @@
   - liest bei jedem Start alle Symbole aus <LIBRARY>\symbols\*.kicad_sym, die ein Feld "LCSC" haben;
     neue oder geloeschte Bauteile und Bibliotheken werden dadurch automatisch erfasst
     (keine Liste im Skript zu pflegen; *.bak-Dateien werden ignoriert)
-  - dokumentiert den in der Bibliothek hinterlegten Preis (Feld "Price (EUR, <Menge> pcs)")
+  - dokumentiert den in der Bibliothek hinterlegten Preis (Feld "Price LCSC (EUR, <Menge> pcs)")
   - holt live von LCSC den aktuellen Preis (gleiche Regel wie in der Bibliothek:
     Preisstaffel, die 500 Stueck abdeckt, USD / 1.0963) und den Lagerbestand
   - zeigt Preisunterschiede an; rot markiert wird ein Bauteil nur, wenn weder ein Lieferant (LCSC bzw.
     Mouser) noch das eigene Lager (%APPDATA%\KiCadEngineeringDesktop\stock.json) mindestens -LagerMin
     Stueck hat. -LagerMin kommt aus den Einstellungen des Programms (Kritischer Lagerbestand)
   - speichert den Bericht als HTML in %APPDATA%\KiCadEngineeringDesktop\log\
-  - traegt danach die neuen Werte in die Symbole ein: Feld "Price (EUR, <Menge> pcs)" und
+  - traegt danach die neuen Werte in die Symbole ein: Feld "Price LCSC (EUR, <Menge> pcs)" und
     Feld "Stock (LCSC)" (Lagerbestand mit Datum, wird bei Bedarf angelegt).
   - optional (-Mouser): zusaetzlich Preis und Lager bei Mouser ueber die offizielle Mouser Search API
     (Suche ueber die Herstellernummer MPN). Der API-Key kommt aus der Umgebungsvariablen
     KED_MOUSER_KEY (setzt KiCad Engineering Desktop) oder aus -MouserKey. Eingetragen werden die
     Felder "Mouser" (Mouser-Bestellnummer), "Price Mouser (EUR, <Menge> pcs)" und "Stock (Mouser)".
   - weitere Bezugsquellen (2./3. Quelle, Felder "Manufacturer 2", "MPN 2", "LCSC 2", "Mouser 2" bzw. 3):
-    werden ebenso abgefragt; eingetragen werden "Price 2 (EUR, <Menge> pcs)", "Stock 2 (LCSC)",
+    werden ebenso abgefragt; eingetragen werden "Price LCSC 2 (EUR, <Menge> pcs)", "Stock 2 (LCSC)",
     "Mouser 2", "Price Mouser 2 (EUR, <Menge> pcs)" und "Stock 2 (Mouser)". Haben sie genug Lager,
     gilt das Bauteil nicht als knapp.
   - Die Preisfelder tragen die Preisstaffel im Namen. Wird mit einer anderen Menge geprueft, werden
-    die Felder umbenannt (z. B. "Price (EUR, 500 pcs)" -> "Price (EUR, 1000 pcs)").
+    die Felder umbenannt (z. B. "Price LCSC (EUR, 500 pcs)" -> "Price LCSC (EUR, 1000 pcs)").
   - Stand der Bibliothek (Zeitpunkt LCSC/Mouser, Preisstaffel) steht in %APPDATA%\KiCadEngineeringDesktop\log\last_query.txt
     Laeuft KiCad, wird vorher nachgefragt. Nur pruefen ohne Eintragen: -NichtEintragen
 
@@ -121,7 +121,7 @@ try {
                 }
             }
             $lib = $null
-            $priceKey = @($p.Keys | Where-Object { $_ -match '^Price \(EUR, \d+ pcs\)$' })[0]
+            $priceKey = @($p.Keys | Where-Object { $_ -match '^Price (?:LCSC )?\(EUR, \d+ pcs\)$' })[0]
             $pm = [regex]::Match([string]$(if ($priceKey) { $p[$priceKey] } else { "" }), '[\d]+[.,]?\d*')
             if ($pm.Success) { $lib = [double]::Parse($pm.Value.Replace(",", "."), $Inv) }
             $parts.Add([pscustomobject]@{
@@ -372,13 +372,24 @@ try {
         }
         return [pscustomobject]@{ Parts = @(if ($r.SearchResults -and $r.SearchResults.Parts) { $r.SearchResults.Parts }) }
     }.ToString()
+    # Warten mit Countdown: im Programm ersetzt jede Zeile, die mit Zeichen 3 beginnt, die vorige (ui/tools.js, onOutput)
+    function Wait-Countdown([string]$Text, [int64]$Ms, [ConsoleColor]$Color) {
+        $end = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + $Ms
+        if (-not $env:KED_HOST) { Write-Host ($Text -f [math]::Ceiling($Ms / 1000)) -ForegroundColor $Color; Start-Sleep -Milliseconds $Ms; return }
+        while ($true) {
+            $rest = [math]::Max(0, $end - [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+            $sec = [math]::Ceiling($rest / 1000)
+            Write-Host ([string][char]3 + ($Text -f $sec)) -ForegroundColor $Color
+            if ($sec -le 0) { return }
+            Start-Sleep -Milliseconds ([math]::Max(20, $rest - ($sec - 1) * 1000))
+        }
+    }
     # Mouser erlaubt hoechstens 30 Abfragen pro Minute (und 1000 pro Tag), Quelle: https://www.mouser.com/en/api-search/
     # Statt nach jeder Abfrage zu warten, gehen die Abfragen direkt nacheinander los; gewartet wird erst, wenn in den
     # letzten 61 s schon 28 liefen. Die Zeitpunkte (Unix-ms, eine Zeile je Abfrage) stehen in mouser_calls.txt, damit auch
     # mehrere Laeufe und die Einzelabfragen des Programms (src-tauri/src/libedit.rs, mouser_slot) gemeinsam zaehlen.
     function Wait-MouserSlot {
         $f = Join-Path $env:APPDATA "KiCadEngineeringDesktop\mouser_calls.txt"
-        $told = $false
         while ($true) {
             $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
             $calls = @()
@@ -390,8 +401,8 @@ try {
             } catch {}
             if ($calls.Count -lt 28) { break }
             $wait = [int]([math]::Max(50, $calls[$calls.Count - 28] + 61000 - $now))
-            if (-not $told -and $wait -ge 3000) { Write-Host ("   Mouser erlaubt 30 Abfragen pro Minute: {0} s Pause ..." -f [math]::Ceiling($wait / 1000)) -ForegroundColor DarkGray; $told = $true }
-            Start-Sleep -Milliseconds $wait
+            if ($wait -ge 3000) { Wait-Countdown "   Mouser erlaubt 30 Abfragen pro Minute: {0} s Pause ..." $wait DarkGray }
+            else { Start-Sleep -Milliseconds $wait }
         }
         try { [IO.File]::WriteAllLines($f, [string[]]@(@($calls) + $now)) } catch { Start-Sleep -Milliseconds 2100 }
     }
@@ -454,8 +465,7 @@ try {
                 else { $done++; $mouserFailed[(Norm $q[0])] = $true; Write-Host ("   {0}: FEHLER {1}" -f $q[0], $em) -ForegroundColor Red }
             }
             if ($pause -and -not $tasks.Open.Count) {
-                Write-Host "   Mouser: Limit pro Minute erreicht, 60 s Pause ..." -ForegroundColor Yellow
-                Start-Sleep -Seconds 60
+                Wait-Countdown "   Mouser: Limit pro Minute erreicht, {0} s Pause ..." 60000 Yellow
                 $pause = $false
             }
         }
@@ -793,12 +803,12 @@ if(num)return (x-y)*d;return x.localeCompare(y,'de',{numeric:true})*d;});rs.forE
             }
             $byKey = @{}
             foreach ($q in $parts) { $byKey[$q.Bibliothek + "|" + $q.Symbol] = $q }
-            $priceName = "Price (EUR, $Menge pcs)"
+            $priceName = "Price LCSC (EUR, $Menge pcs)"
             $mPriceName = "Price Mouser (EUR, $Menge pcs)"
             # vorhandenes Preisfeld (beliebige Staffel) -> Name mit der aktuellen Staffel und neuer Wert
-            $rxPrice = [regex]'\(property "Price \(EUR, \d+ pcs\)" "[^"]*"'
+            $rxPrice = [regex]'\(property "Price (?:LCSC )?\(EUR, \d+ pcs\)" "[^"]*"'
             $rxStock = [regex]'(\(property "Stock \(LCSC\)" ")[^"]*(")'
-            $rxPriceBlk = [regex]'(?s)\t\t\(property "Price \(EUR, \d+ pcs\)" .*?\r?\n\t\t\)\r?\n'
+            $rxPriceBlk = [regex]'(?s)\t\t\(property "Price (?:LCSC )?\(EUR, \d+ pcs\)" .*?\r?\n\t\t\)\r?\n'
             $rxLcscBlk = [regex]'(?s)\t\t\(property "LCSC" .*?\r?\n\t\t\)\r?\n'
             $nSym = 0; $nFiles = 0
             # erst alle neuen Inhalte berechnen, dann gemeinsam schreiben: bricht der Lauf vorher ab
@@ -872,13 +882,13 @@ if(num)return (x-y)*d;return x.localeCompare(y,'de',{numeric:true})*d;});rs.forE
                             }
                         }
                     }
-                    # weitere Bezugsquellen: Preis und Lager je Quelle ("Price 2 (EUR, ...)", "Stock 2 (LCSC)", ...)
+                    # weitere Bezugsquellen: Preis und Lager je Quelle ("Price LCSC 2 (EUR, ...)", "Stock 2 (LCSC)", ...)
                     if ($q) {
                         foreach ($a in @($q.Alt)) {
                             $an = $a.N
-                            $aPrice = "Price $an (EUR, $Menge pcs)"
+                            $aPrice = "Price LCSC $an (EUR, $Menge pcs)"
                             $aMPrice = "Price Mouser $an (EUR, $Menge pcs)"
-                            $blk = ([regex]('\(property "Price ' + $an + ' \(EUR, \d+ pcs\)"')).Replace($blk, ('(property "' + $aPrice + '"'), 1)
+                            $blk = ([regex]('\(property "Price (?:LCSC )?' + $an + ' \(EUR, \d+ pcs\)"')).Replace($blk, ('(property "' + $aPrice + '"'), 1)
                             $blk = ([regex]('\(property "Price Mouser ' + $an + ' \(EUR, \d+ pcs\)"')).Replace($blk, ('(property "' + $aMPrice + '"'), 1)
                             $aAnchor = @("Mouser $an", "LCSC $an", "MPN $an", "Manufacturer $an")
                             if ($a.LCSC -and $null -ne $a.Eur -and $null -ne $a.Lager -and -not $a.Fehler) {

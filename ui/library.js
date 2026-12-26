@@ -16,7 +16,7 @@ const ED_GENERAL = [['Value', 'Wert'], ['Description', 'Beschreibung'], ['ki_key
 const ED_MAIN = [['Manufacturer', 'Hersteller'], ['MPN', 'Herstellernummer (MPN)'], ['LCSC', 'LCSC-Nummer'], ['Mouser', 'Mouser-Nummer']];
 // von „Preise & Lager prüfen“ geschriebene Felder (nur Anzeige)
 function isAutoField(k) {
-  return /^(Price|Stock)\b/.test(k) || /^Price Mouser\b/.test(k) || /^Lifecycle( [23]| Auto)?( Source)?$/.test(k) || k === 'Part Status' || k === 'Datasheet URL';
+  return /^(Price|Stock)\b/.test(k) || /^Price Mouser\b/.test(k) || /^Lifecycle( [23]| Auto)?( Source)?$/.test(k) || k === 'Part Status' || /^Datasheet URL( [23])?$/.test(k);
 }
 function isEditorField(k) {
   return ED_GENERAL.some(x => x[0] === k) || ED_MAIN.some(x => x[0] === k) || ALT_N.some(n => ALT_FIELDS.some(a => k === a + ' ' + n)) || k === 'ki_fp_filters' || k === 'ki_description';
@@ -453,6 +453,7 @@ const LibDesk = {
     Parts.svgCache = {}; this.libFiles = null;
     const gone = !(await invoke('path_info', { path: P.join(App.lib, 'symbols', l + '.kicad_sym') }).catch(() => ({}))).exists;
     await this.afterChange(gone ? `Bibliothek ${l} gelöscht` : '');
+    await KiCadLibs.check();
   },
 
   showLib(l) { this.libFilter = l; this.search = ''; App.go('libparts'); const s = $('#lpSearch'); if (s) s.value = ''; },
@@ -974,12 +975,14 @@ const LibDesk = {
       if (nv[k] || KI_REQUIRED.includes(k)) props.push([k, nv[k]]); else remove.push(k);
     });
     // geänderte Nummern: alte Preis- und Lagerfelder der Quelle entfernen
-    if (nv.LCSC !== old('LCSC')) remove.push('Price (EUR, ', 'Stock (LCSC)');
+    if (nv.LCSC !== old('LCSC')) remove.push('Price LCSC (EUR, ', 'Stock (LCSC)');
     if (nv.MPN !== old('MPN') || nv.Mouser !== old('Mouser')) remove.push('Price Mouser (EUR, ', 'Stock (Mouser)');
     ALT_N.forEach(n => {
-      if (nv['LCSC ' + n] !== old('LCSC ' + n)) remove.push(`Price ${n} (EUR, `, `Stock ${n} (LCSC)`);
+      if (nv['LCSC ' + n] !== old('LCSC ' + n)) remove.push(`Price LCSC ${n} (EUR, `, `Stock ${n} (LCSC)`);
       if (nv['MPN ' + n] !== old('MPN ' + n) || nv['Mouser ' + n] !== old('Mouser ' + n)) remove.push(`Price Mouser ${n} (EUR, `, `Stock ${n} (Mouser)`);
     });
+    // anderes Datenblatt: der Link wird aus der Quelle neu gebildet (arrange.rs)
+    ALT_N.forEach(n => { if (['LCSC', 'MPN', 'Datasheet'].some(k => nv[k + ' ' + n] !== old(k + ' ' + n))) remove.push('Datasheet URL ' + n); });
     // weitere Felder
     for (const row of $$('#edOther .ed-orow', el)) {
       const k = $('.ed-ok', row).value.trim().replace(/"/g, ''), v = $('.ed-ov', row).value.trim().replace(/"/g, '\'');
@@ -1040,7 +1043,7 @@ const LibDesk = {
     const v = await formDialog({
       title: 'Neue Bibliothek', text: 'Legt symbols\\<Name>.kicad_sym und footprints\\<Name>.pretty an.', ok: 'Anlegen', ic: 'library',
       fields: [{ id: 'name', label: 'Name der Bibliothek', placeholder: 'z. B. Sensoren' },
-        { id: 'n', type: 'note', label: 'Damit KiCad die neue Bibliothek kennt, danach im Engineering Desktop unter Werkzeuge „KiCad einrichten“ ausführen (KiCad muss dafür geschlossen sein).' }],
+        { id: 'n', type: 'note', label: 'Die neue Bibliothek wird danach von selbst in KiCad eingebunden. Ist KiCad geöffnet, geschieht das, sobald es geschlossen ist.' }],
       validate: v => !v.name.trim() ? 'Bitte einen Namen eingeben.' : /[\s":/\\]/.test(v.name.trim()) ? 'Bitte keine Leerzeichen und keine " : / \\ verwenden.' : this.symLibs().some(l => l.toLowerCase() === v.name.trim().toLowerCase()) ? 'Diese Bibliothek gibt es schon.' : null,
     });
     if (!v) return;
@@ -1048,6 +1051,7 @@ const LibDesk = {
     catch (e) { msg.warn('Die Bibliothek konnte nicht angelegt werden:\n' + e); return; }
     this.extraLibs = [...(this.extraLibs || []), v.name.trim()];
     await this.afterChange(`Bibliothek ${v.name.trim()} angelegt`);
+    await KiCadLibs.check(true);
   },
 
   // neues Bauteil: Vorlage (Symbolgrafik und Pins) aus einer Bibliothek, Daten optional von LCSC
@@ -1103,12 +1107,12 @@ const LibDesk = {
     props.push(['Value', value || name]);
     if (mpn) props.push(['MPN', mpn]);
     // Daten der Vorlage, die nicht zum neuen Bauteil gehören
-    const remove = ['Price (EUR, ', 'Stock (LCSC)', 'Price Mouser (EUR, ', 'Stock (Mouser)', 'Lifecycle', ...LC_PRIVATE, 'Datasheet URL'];
+    const remove = ['Price LCSC (EUR, ', 'Stock (LCSC)', 'Price Mouser (EUR, ', 'Stock (Mouser)', 'Lifecycle', ...LC_PRIVATE, 'Datasheet URL'];
     if (!code) remove.push('LCSC');
     if (!mpn) remove.push('MPN');
     if (!props.some(x => x[0] === 'Manufacturer')) remove.push('Manufacturer');
     remove.push('Mouser');
-    ALT_N.forEach(n => { ALT_FIELDS.forEach(k => remove.push(k + ' ' + n)); remove.push('Lifecycle ' + n, `Price ${n} (EUR, `, `Stock ${n} (LCSC)`, `Price Mouser ${n} (EUR, `, `Stock ${n} (Mouser)`); });
+    ALT_N.forEach(n => { ALT_FIELDS.forEach(k => remove.push(k + ' ' + n)); remove.push('Lifecycle ' + n, 'Datasheet URL ' + n, `Price LCSC ${n} (EUR, `, `Stock ${n} (LCSC)`, `Price Mouser ${n} (EUR, `, `Stock ${n} (Mouser)`); });
     try {
       await invoke('copy_symbol', { lib: App.lib, fromLibrary: tpl.library, symbol: tpl.symbol, toLibrary: v.lib, newName: name, props, remove, mv: false });
     } catch (e) { msg.warn('Das Bauteil konnte nicht angelegt werden:\n' + e); return; }
@@ -1129,8 +1133,8 @@ const LibDesk = {
       validate: v => !v.name.trim() ? 'Bitte einen Namen eingeben.' : Parts.all.some(x => x.library === v.lib && x.symbol === v.name.trim()) ? 'Diesen Namen gibt es in der Bibliothek schon.' : null,
     });
     if (!v) return;
-    const remove = v.keep ? [] : ['LCSC', 'MPN', 'Mouser', 'Price (EUR, ', 'Stock (LCSC)', 'Price Mouser (EUR, ', 'Stock (Mouser)', 'Lifecycle', ...LC_PRIVATE,
-      ...ALT_N.flatMap(m => ['Lifecycle ' + m, ...ALT_FIELDS.map(k => k + ' ' + m), `Price ${m} (EUR, `, `Stock ${m} (LCSC)`, `Price Mouser ${m} (EUR, `, `Stock ${m} (Mouser)`])];
+    const remove = v.keep ? [] : ['LCSC', 'MPN', 'Mouser', 'Price LCSC (EUR, ', 'Stock (LCSC)', 'Price Mouser (EUR, ', 'Stock (Mouser)', 'Lifecycle', ...LC_PRIVATE,
+      ...ALT_N.flatMap(m => ['Lifecycle ' + m, 'Datasheet URL ' + m, ...ALT_FIELDS.map(k => k + ' ' + m), `Price LCSC ${m} (EUR, `, `Stock ${m} (LCSC)`, `Price Mouser ${m} (EUR, `, `Stock ${m} (Mouser)`])];
     try { await invoke('copy_symbol', { lib: App.lib, fromLibrary: p.library, symbol: p.symbol, toLibrary: v.lib, newName: v.name.trim(), props: [], remove, mv: false }); }
     catch (e) { msg.warn('Das Bauteil konnte nicht dupliziert werden:\n' + e); return; }
     await this.afterChange(`${p.symbol} dupliziert als ${v.name.trim()}`, v.lib + ':' + v.name.trim());

@@ -891,6 +891,11 @@ async fn running_kicad() -> Vec<String> {
     env::running_kicad()
 }
 
+#[tauri::command]
+async fn libraries_not_in_kicad(lib: String, version: String) -> Vec<String> {
+    env::libraries_not_in_kicad(Path::new(&lib), &version)
+}
+
 // ================================================================== Auswahldialoge
 #[tauri::command]
 async fn pick_folder(window: WebviewWindow, title: String, start: Option<String>) -> Option<String> {
@@ -1290,6 +1295,7 @@ fn main() {
             run_kicad,
             start_program,
             running_kicad,
+            libraries_not_in_kicad,
             pick_folder,
             pick_file,
             pick_save,

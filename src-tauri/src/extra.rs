@@ -958,7 +958,7 @@ pub(crate) fn set_prop(block: &mut String, key: &str, value: &str) {
 }
 
 // Feld entfernen (samt Unterausdrücken und der eigenen Zeile). Endet key auf ", ", gilt er als Anfang
-// des Feldnamens (z. B. "Price 2 (EUR, " für jede Preisstaffel). Liefert true, wenn etwas entfernt wurde.
+// des Feldnamens (z. B. "Price LCSC 2 (EUR, " für jede Preisstaffel). Liefert true, wenn etwas entfernt wurde.
 pub(crate) fn remove_prop(block: &mut String, key: &str) -> bool {
     let prefix = key.ends_with(", ");
     let pat = if prefix { format!("(property \"{}", esc(key)) } else { format!("(property \"{}\" \"", esc(key)) };

@@ -13,7 +13,7 @@
   Fiducials und Testpunkte sind keine Bauteile und stehen in keiner dieser Listen.
 
   - Preise und Lagerbestaende kommen aus der aktuellen Bibliothek (<LIBRARY>\symbols, per LCSC-Nummer),
-    also so, wie Check_Prices sie zuletzt eingetragen hat. (Der Feldname "Price (EUR, <Menge> pcs)"
+    also so, wie Check_Prices sie zuletzt eingetragen hat. (Der Feldname "Price LCSC (EUR, <Menge> pcs)"
     enthaelt ein Komma und laesst sich deshalb nicht direkt ueber kicad-cli exportieren.)
   - Bauteile mit "Nicht bestuecken" (DNP) oder "Von Stueckliste ausschliessen" werden weggelassen.
   - Gruppiert wird nach LCSC-Nummer, Wert und Footprint.
@@ -154,8 +154,8 @@ try {
                 $l = [regex]::Match($blk, '\(property "LCSC" "(C\d+)"')
                 if (-not $l.Success -or $libInfo.ContainsKey($l.Groups[1].Value)) { continue }
                 $libInfo[$l.Groups[1].Value] = [pscustomobject]@{
-                    Price = [regex]::Match($blk, '\(property "Price \(EUR, \d+ pcs\)" "([^"]*)"').Groups[1].Value
-                    Qty   = [regex]::Match($blk, '\(property "Price \(EUR, (\d+) pcs\)"').Groups[1].Value
+                    Price = [regex]::Match($blk, '\(property "Price (?:LCSC )?\(EUR, \d+ pcs\)" "([^"]*)"').Groups[1].Value
+                    Qty   = [regex]::Match($blk, '\(property "Price (?:LCSC )?\(EUR, (\d+) pcs\)"').Groups[1].Value
                     Stock = [regex]::Match($blk, '\(property "Stock \(LCSC\)" "([^"]*)"').Groups[1].Value
                     Mouser = [regex]::Match($blk, '\(property "Mouser" "([^"]*)"').Groups[1].Value
                 }

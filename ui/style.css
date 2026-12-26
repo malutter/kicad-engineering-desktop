@@ -167,7 +167,7 @@ a:hover { text-decoration: underline; }
 .lang-switch button.on { background: var(--surface); color: var(--accent); box-shadow: var(--shadow-sm); }
 .version { font-size: 11px; color: var(--faint); text-align: center; }
 
-#main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; }
+#main { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; }
 #topbar {
   display: flex; align-items: center; gap: 16px;
   padding: 14px 24px;
@@ -181,7 +181,15 @@ a:hover { text-decoration: underline; }
 .hist-nav .icon-btn .ico { width: 18px; height: 18px; }
 .btn .lbl { overflow: hidden; text-overflow: ellipsis; }
 
-.page { display: none; min-height: 0; overflow: auto; padding: 4px 24px 18px; }
+/* Bibliotheken, die KiCad noch nicht kennt */
+#libNotice { grid-row: 2; display: flex; align-items: center; gap: 12px; margin: 0 24px 12px; padding: 9px 12px; border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); border-radius: 10px; background: var(--warn-soft); font-size: 12.5px; }
+#libNotice[hidden] { display: none; }
+#libNotice > .ico { flex: none; width: 18px; height: 18px; color: var(--warn); }
+#libNotice .ln-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#libNotice .ln-text b { display: block; }
+#libNotice .btn { flex: none; }
+#statusbar { grid-row: 4; }
+.page { grid-row: 3; display: none; min-height: 0; overflow: auto; padding: 4px 24px 18px; }
 .page.active { display: flex; flex-direction: column; gap: 16px; }
 
 #statusbar {

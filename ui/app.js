@@ -297,6 +297,7 @@ const App = {
     this.projectsRootExists = (await invoke('path_info', { path: this.projectsRoot })).exists;
     Overview.render();
     KiCad.sync();
+    if (!KiCadLibs.busy) await KiCadLibs.check();
   },
 
   async refreshAll() {
@@ -352,6 +353,7 @@ const App = {
       Parts.svgCache = {}; Usage.map = null; LibDesk.libFiles = null;
       await StockMeta.load(); await LibTrash.load();
       await LibDesk.refresh(this.page);
+      await KiCadLibs.check();
       status(`${Parts.all.length} Bauteile neu eingelesen`);
     }
   },

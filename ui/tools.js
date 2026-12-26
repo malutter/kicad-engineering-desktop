@@ -741,6 +741,7 @@ const Tools = {
     if (!quiet) App.go('tools');
     $('#log').innerHTML = '';
     this.plain = '';
+    this.count = null;
     this.runTitle = title;
     this.after = after;
     this.stopRequested = false;
@@ -836,7 +837,18 @@ const Tools = {
   },
 
   onOutput(chunks) {
-    chunks.forEach(c => this.append(c.color, c.text.endsWith('\n') ? c.text : c.text));
+    chunks.forEach(c => {
+      // Countdown (Zeichen 3 am Anfang, Wait-Countdown in Check_Prices.ps1): die Zeile ersetzt die vorige
+      const count = c.text.startsWith('\x03'), text = count ? c.text.slice(1) : c.text;
+      if (count && this.count) {
+        this.count.span.textContent = text;
+        this.plain = this.plain.slice(0, this.count.at) + text;
+        return;
+      }
+      const at = this.plain.length;
+      this.append(c.color, text);
+      this.count = count ? { span: $('#log').lastElementChild, at } : null;
+    });
     if (this.watch) this.watch();
   },
 

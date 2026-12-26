@@ -1407,3 +1407,80 @@ const SetupPopup = {
     }
   },
 };
+
+// ================================================================== Bibliotheken, die KiCad noch nicht kennt
+// Vergleicht die Library mit den Bibliothekstabellen von KiCad. Fehlt dort etwas, steht auf jeder Seite ein Hinweis.
+// Für eine im Programm neu angelegte Bibliothek startet „KiCad einrichten“ von selbst im Hintergrund. KiCad überschreibt
+// seine Einstellungen beim Beenden: ist es geöffnet, wartet die Einrichtung, bis es geschlossen ist.
+const KiCadLibs = {
+  POLL_MS: 5000,
+  missing: [],
+  auto: false,             // Einrichtung steht an und startet, sobald es geht
+  failed: false,
+  busy: false,
+  timer: null,
+
+  // created: nach dem Anlegen im Programm; kommt dadurch etwas hinzu, wird es gleich eingebunden
+  async check(created) {
+    const ov = App.ov;
+    if (!App.lib || !ov) return;
+    const before = new Set(this.missing);
+    this.missing = ov.kicads.length ? await invoke('libraries_not_in_kicad', { lib: App.lib, version: ov.cfg_version }).catch(() => []) : [];
+    if (!this.missing.length) this.auto = this.failed = false;
+    // zeigt KiCad auf einen anderen Bibliotheksordner oder wurde es nie gestartet, entscheidet der Nutzer
+    else if (created && ov.kicad_library_var && P.same(P.win(ov.kicad_library_var), App.lib) && this.missing.some(l => !before.has(l))) this.auto = true;
+    this.render();
+    if (this.auto) this.setup();
+  },
+
+  render(open) {
+    const el = $('#libNotice');
+    el.hidden = !this.missing.length;
+    if (el.hidden) { el.innerHTML = ''; return; }
+    const names = this.missing.length > 8 ? this.missing.slice(0, 8).join(', ') + ' …' : this.missing.join(', ');
+    const state = this.busy ? 'Wird gerade in KiCad eingebunden …'
+      : this.auto && open ? 'KiCad ist geöffnet. Die Einbindung startet von selbst, sobald KiCad geschlossen ist.'
+        : this.auto ? 'Die Einbindung startet von selbst, sobald das laufende Werkzeug fertig ist.'
+          : this.failed ? 'Die Einrichtung ist fehlgeschlagen. Die Details stehen im Protokoll unter Werkzeuge.'
+            : 'Ihre Bauteile sind in KiCad noch nicht sichtbar und nicht verfügbar.';
+    el.innerHTML = `${icon('alert')}<div class="ln-text"><b><span>${this.missing.length === 1 ? 'Diese Bibliothek ist in KiCad noch nicht eingebunden:' : 'Diese Bibliotheken sind in KiCad noch nicht eingebunden:'}</span> <span data-no-i18n>${esc(names)}</span></b><span>${esc(state)}</span></div>${this.auto || this.busy ? '' : '<button class="btn small primary">Jetzt einbinden</button>'}`;
+    const b = $('button', el);
+    if (b) b.onclick = () => this.start();
+  },
+
+  async start() {
+    await App.refreshOverview().catch(() => {});
+    if (!this.missing.length) return;
+    if (!App.ov.kicad_library_var) { await SetupPopup.run(); await App.refreshOverview(); return; }
+    this.auto = true;
+    await this.setup();
+  },
+
+  async setup() {
+    if (this.busy) return;
+    clearTimeout(this.timer);
+    this.busy = true;
+    let open = false;
+    try {
+      open = (await invoke('running_kicad').catch(() => [])).length > 0;
+      if (open || Tools.running) return;
+      const ver = App.ov.cfg_version, inst = Tools.kicadVersions().find(x => x.v === ver), names = this.missing.join(', ');
+      this.render();
+      const code = await Tools.runWait('KiCad einrichten', 'Setup_KiCad.ps1', Tools.setupArgs(ver, inst && inst.dir), null, 'KiCad');
+      if (code !== 0) {
+        if ((await invoke('running_kicad').catch(() => [])).length) { open = true; return; }     // KiCad wurde inzwischen gestartet
+        this.auto = false;
+        this.failed = true;
+        return;
+      }
+      this.auto = this.failed = false;
+      this.missing = await invoke('libraries_not_in_kicad', { lib: App.lib, version: ver }).catch(() => []);
+      if (!this.missing.length) toast(`In KiCad eingebunden: ${names}`);
+      else this.failed = true;
+    } finally {
+      this.busy = false;
+      this.render(open);
+      if (this.auto) this.timer = setTimeout(() => this.setup(), this.POLL_MS);
+    }
+  },
+};

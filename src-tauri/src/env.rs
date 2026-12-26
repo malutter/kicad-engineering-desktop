@@ -377,6 +377,39 @@ pub fn read_kicad_library_var(cfg_ver: &str) -> Option<String> {
     j.get("environment")?.get("vars")?.get("KICAD_LIBRARY")?.as_str().map(|s| s.to_string())
 }
 
+// Bibliotheken (Symbole oder Footprints), die in den Bibliothekstabellen dieser KiCad-Version nicht eingetragen sind
+pub fn libraries_not_in_kicad(lib: &Path, cfg_ver: &str) -> Vec<String> {
+    let Some(cfg) = env_path("APPDATA").map(|p| p.join("kicad").join(cfg_ver)) else { return Vec::new() };
+    let var = read_kicad_library_var(cfg_ver).unwrap_or_default();
+    let read = |n: &str| fs::read_to_string(cfg.join(n)).unwrap_or_default();
+    not_in_tables(lib, &var, &read("sym-lib-table"), &read("fp-lib-table"))
+}
+
+fn not_in_tables(lib: &Path, var: &str, sym: &str, fp: &str) -> Vec<String> {
+    let norm = |p: &str| p.replace('\\', "/").trim_end_matches('/').to_lowercase();
+    // Adressen der Tabelle: (uri "…") oder ohne Anführungszeichen
+    let uris = |t: &str| -> std::collections::HashSet<String> {
+        t.split("(uri ")
+            .skip(1)
+            .filter_map(|x| match x.trim_start().strip_prefix('"') {
+                Some(q) => q.split('"').next(),
+                None => x.split(')').next(),
+            })
+            .map(|u| norm(&u.replace("${KICAD_LIBRARY}", var)))
+            .collect()
+    };
+    let mut out = std::collections::BTreeSet::new();
+    for (dir, ext, table) in [("symbols", ".kicad_sym", uris(sym)), ("footprints", ".pretty", uris(fp))] {
+        for e in fs::read_dir(lib.join(dir)).into_iter().flatten().flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if n.to_lowercase().ends_with(ext) && !table.contains(&norm(&e.path().to_string_lossy())) {
+                out.insert(n[..n.len() - ext.len()].to_string());
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
 // Hat diese KiCad-Version noch keine Einstellungen (nie gestartet), eine ältere aber schon: deren Version (die neueste)
 pub fn older_kicad_config(cfg_ver: &str) -> Option<String> {
     let root = env_path("APPDATA")?.join("kicad");
@@ -470,4 +503,29 @@ pub fn git_web_url(remote: &str) -> Option<String> {
         u = x.to_string();
     }
     Some(u)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn libraries_missing_in_the_tables() {
+        let p = std::env::temp_dir().join(format!("ked_tables_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&p);
+        for d in ["symbols", "footprints/A.pretty", "footprints/B.pretty"] {
+            fs::create_dir_all(p.join(d)).unwrap();
+        }
+        for n in ["A", "B", "C"] {
+            fs::write(p.join("symbols").join(format!("{}.kicad_sym", n)), "").unwrap();
+        }
+        let var = p.to_string_lossy().replace('\\', "/");
+        let row = |n: &str, u: &str| format!("  (lib (name \"{}\")(type \"KiCad\")(uri \"{}\")(options \"\")(descr \"\"))\n", n, u);
+        let sym = row("A", "${KICAD_LIBRARY}/symbols/A.kicad_sym") + &row("B", &format!("{}/symbols/B.kicad_sym", var));
+        let fp = row("A", "${KICAD_LIBRARY}/footprints/A.pretty");
+        assert_eq!(not_in_tables(&p, &var, &sym, &fp), ["B", "C"]);
+        // KICAD_LIBRARY zeigt auf einen anderen Ordner
+        assert_eq!(not_in_tables(&p, "C:/andere", &sym, &fp), ["A", "B", "C"]);
+        let _ = fs::remove_dir_all(&p);
+    }
 }

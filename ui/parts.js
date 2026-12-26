@@ -19,7 +19,7 @@ function parseStock(s) {
 function partDesc(p) { return prop(p, 'Description') || prop(p, 'ki_description'); }
 
 // Weitere Bezugsquellen (2nd/3rd Source): Symbolfelder „Manufacturer 2“, „MPN 2“, „LCSC 2“, „Mouser 2“ (bzw. 3);
-// Preise und Lager trägt „Preise & Lager prüfen“ ein: „Price 2 (EUR, <Menge> pcs)“, „Stock 2 (LCSC)“,
+// Preise und Lager trägt „Preise & Lager prüfen“ ein: „Price LCSC 2 (EUR, <Menge> pcs)“, „Stock 2 (LCSC)“,
 // „Price Mouser 2 (EUR, <Menge> pcs)“, „Stock 2 (Mouser)“
 const ALT_N = [2, 3];
 const ALT_KEYS = ['Manufacturer', 'MPN', 'LCSC', 'Mouser'];
@@ -28,7 +28,7 @@ const ALT_FIELDS = [...ALT_KEYS, 'Datasheet'];
 function altSources(p) {
   return ALT_N.map(n => ({
     n, man: prop(p, 'Manufacturer ' + n), mpn: prop(p, 'MPN ' + n), lcsc: prop(p, 'LCSC ' + n), mouser: prop(p, 'Mouser ' + n), ds: prop(p, 'Datasheet ' + n),
-    price: parseNum(propPrefix(p, `Price ${n} (EUR, `)), stock: parseStock(prop(p, `Stock ${n} (LCSC)`)),
+    price: parseNum(propPrefix(p, `Price LCSC ${n} (EUR, `)), stock: parseStock(prop(p, `Stock ${n} (LCSC)`)),
     mprice: parseNum(propPrefix(p, `Price Mouser ${n} (EUR, `)), mstock: parseStock(prop(p, `Stock ${n} (Mouser)`)),
   })).filter(a => a.man || a.mpn || a.lcsc || a.mouser);
 }
@@ -287,7 +287,7 @@ const Parts = {
   load(scan) {
     this.all = scan.parts.filter(p => !p.power).map((p, i) => {
       p._i = i;
-      p._price = parseNum(propPrefix(p, 'Price (EUR, '));
+      p._price = parseNum(propPrefix(p, 'Price LCSC (EUR, '));
       p._mprice = parseNum(propPrefix(p, 'Price Mouser (EUR, '));
       p._stock = parseStock(prop(p, 'Stock (LCSC)'));
       p._mstock = parseStock(prop(p, 'Stock (Mouser)'));
@@ -315,7 +315,7 @@ const Parts = {
     const st = (App.ov && App.ov.price_state) || {};
     const m = parseInt(st.Menge || '', 10);
     // ohne gespeicherte Abfrage: Staffel aus den Preisfeldern, in einer Bibliothek ohne Preise die aus den Einstellungen
-    const inLib = () => { for (const p of this.all) for (const k in p.props) { const x = k.match(/^Price (?:Mouser )?(?:\d )?\(EUR, (\d+) pcs\)$/i); if (x) return +x[1]; } return 0; };
+    const inLib = () => { for (const p of this.all) for (const k in p.props) { const x = k.match(/^Price (?:LCSC |Mouser )?(?:\d )?\(EUR, (\d+) pcs\)$/i); if (x) return +x[1]; } return 0; };
     this.lastMenge = m > 0 ? m : inLib() || (Tools.v && Tools.v.menge) || 500;
     const fmt = v => { const d = v ? new Date(v) : null; return d && !isNaN(d) ? fmtDate(d.getTime()) + ' Uhr' : null; };
     const newest = field => {

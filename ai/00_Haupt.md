@@ -30,7 +30,7 @@ Feldnamen sind englisch und exakt so geschrieben. Reihenfolge:
 2. `Manufacturer`, `MPN`, `LCSC`, `Mouser`, `Lifecycle`
 3. `Package`, danach die Merkmale der Kategorie
 4. `Operating Temperature`, `Height`
-5. `Price (EUR, <N> pcs)`, `Price Mouser (EUR, <N> pcs)`, `Stock (LCSC)`, `Stock (Mouser)`
+5. `Price LCSC (EUR, <N> pcs)`, `Price Mouser (EUR, <N> pcs)`, `Stock (LCSC)`, `Stock (Mouser)`
 6. `ki_keywords`, `ki_fp_filters`
 
 Bei weiteren Quellen stehen gleichartige Felder untereinander, zum Beispiel `LCSC`, `LCSC 2`, `LCSC 3`. Das Programm stellt diese Reihenfolge beim Speichern selbst her.
