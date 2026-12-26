@@ -14,6 +14,7 @@ mod aimd;
 mod aipart;
 mod airules;
 mod aisource;
+mod arrange;
 mod env;
 mod extra;
 mod files;
@@ -365,6 +366,9 @@ async fn scan_library(app: AppHandle, lib: String) -> library::ScanResult {
         let dir = env::app_data_dir().join("backup").join("status");
         errors = libedit::repair(lib, &dir);
         errors.extend(lifecycle::migrate(lib, &dir));
+        let (e, missing) = arrange::run(lib, &env::app_data_dir().join("backup").join("fields"));
+        errors.extend(e);
+        arrange::download_later(missing);
     }
     let mut r = library::scan(lib);
     lifecycle::overlay(&mut r.parts);
@@ -717,8 +721,8 @@ async fn open_kicad_editor(kind: String, library: String, name: String) -> Resul
 }
 
 #[tauri::command]
-async fn collect_datasheets(name: String, items: Vec<(String, String)>) -> Result<extra::DatasheetFolder, String> {
-    extra::collect_datasheets(&name, &items)
+async fn datasheet_folder(lib: String, library: String, symbol: String) -> Result<arrange::SheetFolder, String> {
+    blocking(move || arrange::open_folder(Path::new(&lib), &library, &symbol)).await?
 }
 
 #[tauri::command]
@@ -1325,7 +1329,7 @@ fn main() {
             ai_cancel,
             ai_commit,
             ai_discard,
-            collect_datasheets,
+            datasheet_folder,
             mouser_lookup,
             create_symbol,
             set_symbol_props,

@@ -2290,7 +2290,7 @@ dependencies = [
 
 [[package]]
 name = "kicad-engineering-desktop"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "anthropic",
  "lopdf",

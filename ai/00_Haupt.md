@@ -26,13 +26,16 @@ Die KI bekommt nur, was danach offen ist: fehlende Merkmale, Pinbelegung, Abweic
 
 Feldnamen sind englisch und exakt so geschrieben. Reihenfolge:
 
-1. `Reference`, `Value`, `Footprint`, `Datasheet`, `Datasheet URL`, `Description`, `MPN`, `Manufacturer`
-2. `LCSC`, `Price (EUR, <N> pcs)`, `Stock (LCSC)`, `Mouser`, `Price Mouser (EUR, <N> pcs)`, `Stock (Mouser)`
-3. `Lifecycle`
-4. `Package`, danach die Merkmale der Kategorie
-5. `Operating Temperature`, `Height`, `ki_keywords`, `ki_fp_filters`
+1. `Reference`, `Value`, `Footprint`, `Datasheet`, `Description`, `Datasheet URL`
+2. `Manufacturer`, `MPN`, `LCSC`, `Mouser`, `Lifecycle`
+3. `Package`, danach die Merkmale der Kategorie
+4. `Operating Temperature`, `Height`
+5. `Price (EUR, <N> pcs)`, `Price Mouser (EUR, <N> pcs)`, `Stock (LCSC)`, `Stock (Mouser)`
+6. `ki_keywords`, `ki_fp_filters`
 
-Gruppe 2 und 3 sowie `Footprint`, `Datasheet` und `Datasheet URL` trägt immer das Programm ein. `<N>` ist die in der Library verwendete Stückzahl. Gibt es ein Vorlagensymbol, gilt dessen Reihenfolge.
+Bei weiteren Quellen stehen gleichartige Felder untereinander, zum Beispiel `LCSC`, `LCSC 2`, `LCSC 3`. Das Programm stellt diese Reihenfolge beim Speichern selbst her.
+
+Gruppe 5, `LCSC`, `Mouser`, `Lifecycle` sowie `Footprint`, `Datasheet` und `Datasheet URL` trägt immer das Programm ein. `<N>` ist die in der Library verwendete Stückzahl.
 
 ## 4. Schreibweise
 

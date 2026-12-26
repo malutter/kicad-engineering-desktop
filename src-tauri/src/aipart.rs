@@ -733,14 +733,16 @@ pub struct Draft {
 
 // Felder, die das Programm selbst einträgt
 pub(crate) fn is_program_field(k: &str) -> bool {
-    matches!(k, "Footprint" | "Datasheet" | "Datasheet URL" | "LCSC" | "Mouser" | "Part Status")
+    matches!(k, "Footprint" | "Datasheet" | "Datasheet 1" | "Datasheet URL" | "LCSC" | "Mouser" | "Part Status")
         || k.starts_with("Lifecycle")
         || k.starts_with("Price")
         || k.starts_with("Stock")
 }
 
 pub(crate) fn is_other_source(k: &str) -> bool {
-    [" 2", " 3"].iter().any(|n| k.ends_with(n) || k.contains(&format!("{} ", n)))
+    // das Datenblatt der Hauptquelle steht nur bei mehreren Quellen in einem eigenen Feld (arrange.rs)
+    k == crate::arrange::MAIN_SHEET
+        || [" 2", " 3"].iter().any(|n| k.ends_with(n) || k.contains(&format!("{} ", n)))
         && ["Manufacturer", "MPN", "LCSC", "Mouser", "Datasheet", "Price", "Stock", "Lifecycle"].iter().any(|p| k.starts_with(p))
 }
 
@@ -958,6 +960,7 @@ fn build_symbol(o: &Order, s: &PartSpec, program: &[(String, String)]) -> Result
         out.push_str("\n\t\t(embedded_fonts no)");
     }
     out.push_str("\n\t)");
+    let out = crate::arrange::sort_fields(&out);
     single_list(&out).map_err(|e| format!("Symbol: {}", e))?;
     Ok(Built { block: out, fields: rows, origin })
 }
@@ -1456,10 +1459,11 @@ pub fn swap(lib: &Path, s: &Swap) -> Result<(), String> {
     let before = fs::read_to_string(&file).map_err(|e| format!("{}: {}", file.display(), e))?;
     let (_, a, z) = extra::top_symbols(&before).into_iter().find(|x| x.0 == s.symbol).ok_or_else(|| format!("Das Symbol „{}“ gibt es in {} nicht mehr.", s.symbol, s.library))?;
     let changed = |what: &str| format!("{} wurde inzwischen an anderer Stelle geändert. In der Library bleibt alles, wie es ist.", what);
-    if lf(&before[a..=z]) != lf(&s.from) {
+    // was das Programm beim Einlesen selbst ordnet, zählt nicht als Änderung
+    if crate::arrange::plain_block(&before[a..=z]) != crate::arrange::plain_block(&s.from) {
         return Err(changed(&format!("Das Symbol „{}“", s.symbol)));
     }
-    let new = lf(&s.to);
+    let new = crate::arrange::plain_block(&s.to);
     if extra::top_symbols(&format!("(x\n{}\n)", new)).first().map(|x| x.0.as_str()) != Some(s.symbol.as_str()) {
         return Err("Ungültiger Symbolblock.".into());
     }
@@ -1498,6 +1502,8 @@ pub fn swap(lib: &Path, s: &Swap) -> Result<(), String> {
         if let Some((p, now, _)) = &fp {
             let _ = fs::write(p, now);
         }
+    } else {
+        crate::arrange::drop_unused_folder(lib, &s.library, &s.symbol, &before[a..=z], &new);
     }
     r
 }

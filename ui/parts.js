@@ -835,28 +835,16 @@ const Parts = {
     return /^https?:/i.test(ds) ? ds : P.win(ds.replace('${KICAD_LIBRARY}', App.lib));
   },
   // Mit 2. / 3. Quelle: ein Ordner mit den Datenblättern aller freigegebenen Bauteile dieses Artikels
-  // (temp\datasheets\<Symbol> im Programmordner). Fehlt ein Datenblatt, wird es über die LCSC-Nummer gesucht;
-  // Webadressen werden heruntergeladen (ist es keine PDF-Datei, liegt eine Verknüpfung im Ordner).
+  // (datasheets\<Bibliothek>\<Symbol>, arrange.rs). Denselben Ordner öffnet KiCad mit „Datenblatt anzeigen“. Fehlende
+  // Datenblätter lädt das Programm von LCSC; klappt das nicht, liegt eine Verknüpfung im Ordner.
   async openDatasheetFolder(p) {
     status(`Datenblätter von ${p.symbol} werden zusammengestellt …`, true);
-    const items = [];
     try {
-      for (const s of partSources(p)) {
-        let src = this.dsOf(p, s.n);
-        if (src && !/^https?:/i.test(src) && !(await invoke('path_info', { path: src })).exists) src = null;
-        if (!src && s.lcsc) {
-          try { const r = JSON.parse(await invoke('lcsc_lookup', { code: s.lcsc })); if (r && /^https?:/i.test(String(r.pdfUrl || ''))) src = String(r.pdfUrl).trim(); } catch { /* ohne Datenblatt */ }
-        }
-        if (!src) continue;
-        const name = `${s.n === 1 ? '1 Hauptquelle' : s.n + '. Quelle'} - ${s.part}`.replace(/[\\/:*?"<>|]+/g, '_').slice(0, 120);
-        items.push([name, src]);
-      }
-      if (!items.length) { status(''); msg.info('Für dieses Bauteil und seine weiteren Quellen ist kein Datenblatt vorhanden.'); return; }
-      const r = await invoke('collect_datasheets', { name: p.symbol, items });
+      const r = await invoke('datasheet_folder', { lib: App.lib, library: p.library, symbol: p.symbol });
+      if (!r.count) { status(''); msg.info('Für dieses Bauteil und seine weiteren Quellen ist kein Datenblatt vorhanden.'); return; }
       openPath(r.folder);
-      const t = `${items.length} Datenblätter von ${p.symbol} im Ordner`;
-      status(t);
-      if (r.errors && r.errors.length) msg.warn('Nicht alle Datenblätter konnten geladen werden:\n' + r.errors.join('\n'));
+      status(`Ordner mit den Datenblättern von ${p.symbol} geöffnet`);
+      if (r.errors.length) msg.warn('Nicht alle Datenblätter konnten geladen werden:\n' + r.errors.join('\n'));
     } catch (e) { status(''); msg.warn('Die Datenblätter konnten nicht zusammengestellt werden:\n' + e); }
   },
   async openDatasheet(p) {

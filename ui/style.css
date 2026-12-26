@@ -622,7 +622,7 @@ kbd { font: 600 10.5px/1 var(--mono); padding: 3px 5px; border-radius: 4px; bord
 
 /* Einstellungen */
 #page-settings.active { max-width: 900px; }
-.set-card .set-body { padding: 0 18px 10px; display: flex; flex-direction: column; }
+.set-card .set-body { padding: 6px 18px 16px; display: flex; flex-direction: column; gap: 8px; }
 .seg { display: inline-flex; background: var(--surface-3); border-radius: 9px; padding: 3px; }
 .seg button { border: 0; background: transparent; color: var(--muted); padding: 5px 14px; border-radius: 7px; cursor: pointer; font: 500 13px var(--font); }
 .seg button.on { background: var(--surface); color: var(--accent); box-shadow: var(--shadow-sm); }
@@ -672,9 +672,8 @@ kbd { font: 600 10.5px/1 var(--mono); padding: 3px 5px; border-radius: 4px; bord
 .mig-m { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.3fr); gap: 2px 8px; font: 12px/1.45 var(--mono); margin-top: 4px; }
 .mig-m span { overflow-wrap: anywhere; }
 /* Dokumentation: Kontextmenü nur Text kopieren */
-/* Einstellungen: Gruppen mit Trennlinie, innen gleichmäßige Zeilen, Knöpfe rechts und gleich breit */
-.set-grp { display: flex; flex-direction: column; gap: 4px; padding: 9px 0; border-bottom: 1px solid var(--border); }
-.set-grp:last-child { border-bottom: 0; padding-bottom: 0; }
+/* Einstellungen: gleichmäßige Zeilen ohne Trennlinien, Knöpfe rechts und gleich breit */
+.set-grp { display: flex; flex-direction: column; gap: 8px; }
 .srow { display: grid; grid-template-columns: 185px minmax(0, 1fr) 210px; align-items: center; gap: 4px 16px; min-height: 32px; }
 .srow[hidden] { display: none; }
 .srow > label { color: var(--muted); font-weight: 500; }
@@ -689,7 +688,7 @@ kbd { font: 600 10.5px/1 var(--mono); padding: 3px 5px; border-radius: 4px; bord
 /* Zeile ohne Knopf: Inhalt über die ganze Breite */
 .srow.s-wide .s-main { grid-column: 2 / -1; }
 .srow.s-wide .s-right { display: none; }
-.set-card .hint-text { margin: 0; padding: 9px 0 2px 201px; line-height: 1.45; max-width: 980px; }
+.set-card .hint-text { margin: 0; padding: 4px 0 0 201px; line-height: 1.45; max-width: 980px; }
 .set-card .hint-text .d-p + .d-p { margin-top: 4px; }
 /* Knopf so breit wie die längste Beschriftung aller Sprachen; angezeigt wird nur die aktuelle */
 .btn-fit { flex: none; }
@@ -1079,7 +1078,7 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 
 /* ------------------------------------------------------------ Skalierung (Einstellungen → Darstellung) */
 .zoom-ctl { display: flex; align-items: center; gap: 12px; width: 100%; max-width: 520px; }
-.zoom-track { position: relative; flex: 1; min-width: 200px; padding: 4px 0 18px; }
+.zoom-track { position: relative; flex: 1; min-width: 200px; padding: 16px 0 18px; }
 .zoom-track input[type=range] {
   -webkit-appearance: none; appearance: none; width: 100%; height: 6px; margin: 0; border-radius: 3px; cursor: pointer; display: block;
   background: linear-gradient(to right, var(--accent) 0 var(--p, 50%), var(--surface-3) var(--p, 50%) 100%);
@@ -1091,7 +1090,7 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 .zoom-track input[type=range]:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 4px; }
 /* Markierung bei 100 %: Lage aus --m (Anteil 0 … 1), bezogen auf den Weg der Reglermitte (Knopf 18 px) */
 .zoom-track::before {
-  content: ""; position: absolute; left: calc(9px + (100% - 18px) * var(--m, .5)); top: -1px; width: 2px; height: 16px; margin-left: -1px; border-radius: 1px;
+  content: ""; position: absolute; left: calc(9px + (100% - 18px) * var(--m, .5)); top: 11px; width: 2px; height: 16px; margin-left: -1px; border-radius: 1px;
   background: var(--text); opacity: .55; pointer-events: none; z-index: 1;
 }
 .zoom-marks { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; font-size: 11px; color: var(--faint); pointer-events: none; }

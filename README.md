@@ -12,21 +12,15 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.7
+## What's new in 0.3.8
 
-- **Cleaner symbols:** *Lifecycle Source*, *Lifecycle Auto* and *Lifecycle Auto Source* are no longer stored in the
-  symbols, also for the 2nd and 3rd source. The program keeps the existing values and shows them as before.
-- **Suggested alternatives:** for a 2nd or 3rd source, click the existing part and the AI suggests replacements. An
-  LCSC number or MPN is no longer required.
-- **Check a part with AI:** *Check part* compares all fields and the pinout with the datasheet, LCSC, Mouser and the web
-  and lists the [differences](#check-a-part-with-ai).
-- **Drafts:** a part created with AI can be saved as a draft and finished later. Drafts never appear in KiCad.
-- **Libraries:** a right-click on a library shows all its functions, including *Delete library*. Each row also has a button
-  for creating a part with AI, and *New library* is available under *Manage parts*.
-- **Empty library:** the first part in a new library is saved. Before, the program reported that the symbol did not exist.
-- **Edit in KiCad:** the symbol or footprint opens directly in the editor, without the extra click and without the
-  info window.
-- **Settings:** the rows are closer together.
+- **Datasheets of several sources:** for a part with a 2nd or 3rd source, *Show Datasheet* in KiCad opens the
+  [folder](#datasheets-of-several-sources) with the datasheets of all sources. Existing parts are changed on the first
+  start, new sources when they are saved.
+- **Field order:** equal fields of the sources are listed below each other in the symbol properties, for example *LCSC*,
+  *LCSC 2* and *LCSC 3*. Price and stock are always at the bottom.
+- **Settings:** the divider lines inside the sections are gone, the row spacing is adjusted, and there is more room above
+  the sliders under *Appearance*. The window no longer flickers when a button is clicked.
 
 ## Getting started
 
@@ -207,6 +201,16 @@ Tips:
 - **Source of the status:** the symbol only stores the status itself. Whether it was queried or set by hand is kept in the
   program data on this PC. On the first start, the program moves these values out of existing symbols and backs up the
   symbol files first.
+
+#### Datasheets of several sources
+
+| Item | Rule |
+|---|---|
+| Folder | `datasheets\<library>\<symbol>` in the library, with one file per source: `1_…`, `2_…`, `3_…`. The files are copies; the originals stay in `datasheets\<library>`. A `%` in the symbol name becomes `pct`. |
+| Fields | *Datasheet* contains the folder, *Datasheet 1* the datasheet of the main source |
+| Missing datasheets | Loaded from LCSC in the background. If there is no PDF, the folder contains a link to the web page. |
+| Changes | The folder follows when a source is added, changed or removed or the part is renamed. Without a 2nd and 3rd source, *Datasheet* contains the file again. |
+| Schematics | Parts that are already placed keep their fields. *Tools → Update Symbols from Library* in KiCad updates the datasheet; the new field order appears only on newly placed parts. |
 
 ### Create part with AI
 

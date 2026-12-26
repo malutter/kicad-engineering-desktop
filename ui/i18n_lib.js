@@ -289,7 +289,7 @@ I18N.build({
   'Bericht ohne Lager der weiteren Quellen (vor Version 0.2.3)': 'Report without stock of the additional sources (before version 0.2.3)',
   'Datenblätter von {0} werden zusammengestellt …': 'Collecting the datasheets of {0} …',
   'Für dieses Bauteil und seine weiteren Quellen ist kein Datenblatt vorhanden.': 'There is no datasheet for this part and its additional sources.',
-  '{0} Datenblätter von {1} im Ordner': '{0} datasheets of {1} in the folder',
+  'Ordner mit den Datenblättern von {0} geöffnet': 'Opened the folder with the datasheets of {0}',
   'Nicht alle Datenblätter konnten geladen werden:': 'Not all datasheets could be loaded:',
   'Die Datenblätter konnten nicht zusammengestellt werden:': 'The datasheets could not be collected:',
   'Datenblätter öffnen (Ordner mit {0} Bauteilen)': 'Open datasheets (folder with {0} parts)',

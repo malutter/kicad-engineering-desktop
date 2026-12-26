@@ -12,6 +12,7 @@ const SideAnim = {
   MODES: ['pcb', 'scope', 'net', 'rain', 'off'],
   NAMES: { pcb: 'Platine', scope: 'Oszilloskop', net: 'Netzwerk', rain: 'Datenregen', off: 'Aus' },
   mode: 'off',          // Standard (Erstinstallation): keine Animation
+  drawn: 'off',         // gerade gezeichnete Animation (beim Überblenden noch die alte)
   SLOW: 0.7,          // Tempo der Canvas-Animationen (1 = ursprüngliches Tempo)
   FADE: 450,          // Dauer der Überblendung beim Wechsel in ms
   fadeTimer: 0,
@@ -63,6 +64,7 @@ const SideAnim = {
     return this.cv;
   },
   apply(mode, fadeIn) {
+    this.drawn = mode;
     PcbBackdrop.show(mode === 'pcb');
     const canvas = mode !== 'pcb' && mode !== 'off';
     if (this.cv) this.cv.style.display = canvas ? '' : 'none';
@@ -173,7 +175,7 @@ const SideAnim = {
     const g = this.g, dark = document.documentElement.dataset.theme === 'dark';
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     g.clearRect(0, 0, this.w, this.h);
-    const f = this[this.mode];
+    const f = this[this.drawn];
     if (typeof f === 'function') f.call(this, g, this.w, this.h, dt, dark ? 1.4 : 1);
   },
 

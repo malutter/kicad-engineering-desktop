@@ -194,7 +194,8 @@ pub fn parse_symbols(text: &str, lib: &str) -> Vec<Part> {
         } else if p == ')' {
             r.i += 1;
             if stack.len() == 2 && stack[1] == "symbol" {
-                if let Some(c) = cur.take() {
+                if let Some(mut c) = cur.take() {
+                    crate::arrange::plain_props(&mut c.props);
                     list.push(c);
                 }
             }

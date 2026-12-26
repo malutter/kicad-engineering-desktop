@@ -397,13 +397,17 @@ const Palette = {
 
 // ================================================================== Einstellungen
 const SettingsPage = {
+  gen: 0,
+  // Die Seite wird im Hintergrund fertig aufgebaut und dann in einem Schritt eingesetzt. Sonst wäre sie während der
+  // Abfragen kurz leer, das Fenster flackert und die Scrollstellung geht verloren.
   async build() {
-    const el = $('#page-settings');
-    el.innerHTML = '';
-    const sec = (title, sub, body) => {
+    const gen = ++this.gen;
+    const el = document.createDocumentFragment();
+    // old: vorhandene Karte, die ersetzt wird
+    const sec = (title, sub, body, old) => {
       const c = h(`<div class="card set-card"><div class="card-head"><h2>${esc(title)}</h2><span class="sub">${esc(sub || '')}</span></div><div class="card-body set-body"></div></div>`);
       $('.set-body', c).append(...body);
-      el.appendChild(c);
+      if (old) old.replaceWith(c); else el.appendChild(c);
       return c;
     };
     const btn = (ic, t, fn, cls) => { const b = h(`<button class="btn${cls ? ' ' + cls : ''}">${icon(ic)}<span>${esc(t)}</span></button>`); b.onclick = fn; return b; };
@@ -420,7 +424,7 @@ const SettingsPage = {
 
     const wide = r => { r.classList.add('s-wide'); return r; };   // ohne Knopf rechts: ganze Breite
     const say = t => h(`<span class="muted small">${esc(t)}</span>`);
-    // Zeilen, die zusammengehören; zwischen den Gruppen steht eine Trennlinie
+    // Zeilen, die zusammengehören
     const group = (...rows) => { const g = h('<div class="set-grp"></div>'); g.append(...rows); return g; };
 
     // Ordner
@@ -495,46 +499,49 @@ const SettingsPage = {
     ]);
 
     // automatische Preisprüfung (im Programm)
-    const cfg = await AutoPrices.config();
-    const day = h(`<select class="field">${AutoPrices.DAYS.map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select>`);
-    day.value = cfg.day;
-    const time = h(`<input class="field" type="time" value="${esc(cfg.time)}">`);
-    let daily = cfg.daily;
-    const freq = h(`<div class="seg"><button data-k="daily">täglich</button><button data-k="weekly">wöchentlich</button></div>`);
-    const setFreq = d => {
-      daily = d;
-      $$('button', freq).forEach(b => b.classList.toggle('on', (b.dataset.k === 'daily') === d));
-      day.disabled = d;                 // täglich: Wochentag nur anzeigen
-      day.title = d ? 'Bei „täglich“ ohne Bedeutung' : '';
+    const autoPrices = async old => {
+      const cfg = await AutoPrices.config();
+      const day = h(`<select class="field">${AutoPrices.DAYS.map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select>`);
+      day.value = cfg.day;
+      const time = h(`<input class="field" type="time" value="${esc(cfg.time)}">`);
+      let daily = cfg.daily;
+      const freq = h(`<div class="seg"><button data-k="daily">täglich</button><button data-k="weekly">wöchentlich</button></div>`);
+      const setFreq = d => {
+        daily = d;
+        $$('button', freq).forEach(b => b.classList.toggle('on', (b.dataset.k === 'daily') === d));
+        day.disabled = d;                 // täglich: Wochentag nur anzeigen
+        day.title = d ? 'Bei „täglich“ ohne Bedeutung' : '';
+      };
+      $$('button', freq).forEach(b => b.onclick = () => { setFreq(b.dataset.k === 'daily'); updBtns(); });
+      setFreq(daily);
+      const next = cfg.on ? AutoPrices.nextDue(cfg) : null;
+      const state = h(`<span class="pill ${cfg.on ? 'ok' : ''}">${cfg.on ? 'eingeschaltet' : 'aus'}</span>`);
+      // farbig ist immer nur der Knopf, der gerade etwas bewirkt: „Einschalten“ bei ausgeschalteter und „Ausschalten“ bei
+      // eingeschalteter Prüfung, „Zeit übernehmen“ nur bei einer anderen als der gespeicherten Zeit
+      const onOff = cfg.on ? btn('x', 'Ausschalten', () => apply(false), 'primary') : btn('check', 'Einschalten', () => apply(true), 'primary');
+      const timeBtn = btn('check', 'Zeit übernehmen', () => apply(true));
+      const changed = () => daily !== !!cfg.daily || (time.value || '07:30') !== cfg.time || (!daily && day.value !== cfg.day);
+      const updBtns = () => {
+        const act = cfg.on && changed();
+        timeBtn.classList.toggle('primary', act);
+        timeBtn.disabled = !act;
+      };
+      day.addEventListener('change', updBtns);
+      time.addEventListener('input', updBtns);
+      time.addEventListener('change', updBtns);
+      updBtns();
+      const apply = async on => {
+        await AutoPrices.save({ on, daily, day: day.value, time: time.value || '07:30' });
+        toast(on ? 'Automatische Preisprüfung eingeschaltet' : 'Automatische Preisprüfung ausgeschaltet');
+        await autoPrices(card);             // nur diese Karte neu zeichnen
+      };
+      const card = sec('Preise automatisch prüfen', 'im Programm, wie „Werkzeuge → Preise & Lager prüfen“', [
+        group(srow('Status:', next ? [state, say('nächste Prüfung: ' + AutoPrices.fmt(next))] : state, onOff)),
+        group(wide(srow('Häufigkeit:', freq)), srow('Wann:', [day, time], timeBtn)),
+        h('<div class="hint-text">Ist das Programm zur geplanten Zeit geöffnet, startet die Prüfung von selbst im Reiter Werkzeuge. War es geschlossen, fragt es beim nächsten Start, ob die Preise jetzt aktualisiert werden sollen. Wird das Fenster während der Prüfung geschlossen, wird sie verworfen – in der Bibliothek ändert sich dann nichts.</div>'),
+      ], old);
     };
-    $$('button', freq).forEach(b => b.onclick = () => { setFreq(b.dataset.k === 'daily'); updBtns(); });
-    setFreq(daily);
-    const next = cfg.on ? AutoPrices.nextDue(cfg) : null;
-    const state = h(`<span class="pill ${cfg.on ? 'ok' : ''}">${cfg.on ? 'eingeschaltet' : 'aus'}</span>`);
-    // farbig ist immer nur der Knopf, der gerade etwas bewirkt: „Einschalten“ bei ausgeschalteter und „Ausschalten“ bei
-    // eingeschalteter Prüfung, „Zeit übernehmen“ nur bei einer anderen als der gespeicherten Zeit
-    const onOff = cfg.on ? btn('x', 'Ausschalten', () => apply(false), 'primary') : btn('check', 'Einschalten', () => apply(true), 'primary');
-    const timeBtn = btn('check', 'Zeit übernehmen', () => apply(true));
-    const changed = () => daily !== !!cfg.daily || (time.value || '07:30') !== cfg.time || (!daily && day.value !== cfg.day);
-    const updBtns = () => {
-      const act = cfg.on && changed();
-      timeBtn.classList.toggle('primary', act);
-      timeBtn.disabled = !act;
-    };
-    day.addEventListener('change', updBtns);
-    time.addEventListener('input', updBtns);
-    time.addEventListener('change', updBtns);
-    updBtns();
-    const apply = async on => {
-      await AutoPrices.save({ on, daily, day: day.value, time: time.value || '07:30' });
-      toast(on ? 'Automatische Preisprüfung eingeschaltet' : 'Automatische Preisprüfung ausgeschaltet');
-      this.build();
-    };
-    sec('Preise automatisch prüfen', 'im Programm, wie „Werkzeuge → Preise & Lager prüfen“', [
-      group(srow('Status:', next ? [state, say('nächste Prüfung: ' + AutoPrices.fmt(next))] : state, onOff)),
-      group(wide(srow('Häufigkeit:', freq)), srow('Wann:', [day, time], timeBtn)),
-      h('<div class="hint-text">Ist das Programm zur geplanten Zeit geöffnet, startet die Prüfung von selbst im Reiter Werkzeuge. War es geschlossen, fragt es beim nächsten Start, ob die Preise jetzt aktualisiert werden sollen. Wird das Fenster während der Prüfung geschlossen, wird sie verworfen – in der Bibliothek ändert sich dann nichts.</div>'),
-    ]);
+    await autoPrices();
 
     // Zugang zur Claude-API (ui/ai.js)
     await AiPart.settings({ sec, srow, wide, say, group, btn });
@@ -554,6 +561,10 @@ const SettingsPage = {
       group(wide(srow('Updates:', chk('beim Start auf GitHub nach einer neueren Version suchen', auto, v => Settings.set('TauriUpdateCheck', v ? '1' : '0'))))),
       h('<div class="hint-text">Ist eine neuere Version da und wird sie hier nicht gleich installiert, erscheint nach dem Verlassen der Einstellungen unten links „Update bereit“. Das Programm wird dann aktualisiert und neu gestartet; Bibliothek, Einstellungen und Lager bleiben erhalten.</div>'),
     ]);
+    if (gen !== this.gen) return;         // inzwischen erneut aufgerufen
+    const page = $('#page-settings'), top = page.scrollTop;
+    page.replaceChildren(el);
+    page.scrollTop = top;
     this.fillUpdate(upd, updBtn, false);
   },
 

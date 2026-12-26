@@ -9,3 +9,4 @@ Ein gleichwertiges Teil eines anderen Herstellers bekommt **kein eigenes Symbol*
 - Vorher am Datenblatt vergleichen: Gehäuse, Pinbelegung, elektrische Werte. Abweichungen nennen. Passt Gehäuse oder Pinbelegung nicht, nicht eintragen.
 - Hauptquelle und andere Quellen bleiben unverändert.
 - Felder ohne bestätigten Wert weglassen. Das Datenblatt wie gewohnt in `datasheets/<Bibliothek>/` ablegen.
+- Bei mehreren Quellen zeigt `Datasheet` auf den Ordner `datasheets/<Bibliothek>/<Symbol>/` mit Kopien aller Datenblätter, das Datenblatt der Hauptquelle steht in `Datasheet 1`. Beides trägt das Programm ein.
