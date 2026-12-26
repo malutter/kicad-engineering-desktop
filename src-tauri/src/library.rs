@@ -57,6 +57,7 @@ pub fn scan(root: &Path) -> ScanResult {
             }
         }
     }
+    crate::arrange::resolve(root, &mut res.parts);
     count_dirs(&root.join("footprints"), ".pretty", &["kicad_mod"], &mut stats, 0);
     count_dirs(&root.join("3dmodels"), ".3dshapes", &["step", "stp", "wrl"], &mut stats, 1);
     count_dirs(&root.join("datasheets"), "", &["pdf"], &mut stats, 2);
@@ -194,8 +195,7 @@ pub fn parse_symbols(text: &str, lib: &str) -> Vec<Part> {
         } else if p == ')' {
             r.i += 1;
             if stack.len() == 2 && stack[1] == "symbol" {
-                if let Some(mut c) = cur.take() {
-                    crate::arrange::plain_props(&mut c.props);
+                if let Some(c) = cur.take() {
                     list.push(c);
                 }
             }

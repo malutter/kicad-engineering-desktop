@@ -488,6 +488,7 @@ pub fn part_props(lib: &Path, library: &str, symbol: &str) -> Result<std::collec
     let mut parts = library::parse_symbols(&read(&sym_path(lib, &library))?, &library);
     parts.retain(|p| p.symbol == symbol);
     lifecycle::overlay(&mut parts);
+    crate::arrange::resolve(lib, &mut parts);
     parts
         .into_iter()
         .next()
@@ -740,7 +741,7 @@ pub(crate) fn is_program_field(k: &str) -> bool {
 }
 
 pub(crate) fn is_other_source(k: &str) -> bool {
-    // das Datenblatt der Hauptquelle steht nur bei mehreren Quellen in einem eigenen Feld (arrange.rs)
+    // bis 0.3.9 stand das Datenblatt der Hauptquelle bei mehreren Quellen in einem eigenen Feld (arrange.rs)
     k == crate::arrange::MAIN_SHEET
         || [" 2", " 3"].iter().any(|n| k.ends_with(n) || k.contains(&format!("{} ", n)))
         && ["Manufacturer", "MPN", "LCSC", "Mouser", "Datasheet", "Price", "Stock", "Lifecycle"].iter().any(|p| k.starts_with(p))
@@ -1463,10 +1464,10 @@ pub fn swap(lib: &Path, s: &Swap) -> Result<(), String> {
     let (_, a, z) = extra::top_symbols(&before).into_iter().find(|x| x.0 == s.symbol).ok_or_else(|| format!("Das Symbol „{}“ gibt es in {} nicht mehr.", s.symbol, s.library))?;
     let changed = |what: &str| format!("{} wurde inzwischen an anderer Stelle geändert. In der Library bleibt alles, wie es ist.", what);
     // was das Programm beim Einlesen selbst ordnet, zählt nicht als Änderung
-    if crate::arrange::plain_block(&before[a..=z]) != crate::arrange::plain_block(&s.from) {
+    if !crate::arrange::same_symbol(&before[a..=z], &s.from) {
         return Err(changed(&format!("Das Symbol „{}“", s.symbol)));
     }
-    let new = crate::arrange::plain_block(&s.to);
+    let new = crate::arrange::tidy_block(&s.to);
     if extra::top_symbols(&format!("(x\n{}\n)", new)).first().map(|x| x.0.as_str()) != Some(s.symbol.as_str()) {
         return Err("Ungültiger Symbolblock.".into());
     }

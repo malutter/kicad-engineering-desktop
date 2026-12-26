@@ -3,24 +3,29 @@
 //   - sichtbare Felder haben „do_not_autoplace“: sonst ordnet KiCad sie in der Symbolauswahl und beim Platzieren neben dem
 //     Symbol an (Einstellung „Felder automatisch platzieren“, ab Werk an), und es sieht anders aus als in der Vorschau
 //   - Preisfelder heißen „Price LCSC (EUR, <N> pcs)“ bzw. „Price LCSC 2 (EUR, <N> pcs)“ (bis 0.3.8 ohne „LCSC“)
-//   - Bauteile mit 2. oder 3. Quelle: „Datasheet URL 2“ / „Datasheet URL 3“ enthalten den Link zum Datenblatt im Netz
+//   - Bauteile mit 2. oder 3. Quelle: „Datasheet URL“, „Datasheet URL 2“ und „Datasheet URL 3“ enthalten die Links ins Netz
 //   - Bauteile mit 2. oder 3. Quelle: „Datasheet“ zeigt auf den Ordner datasheets\<Bibliothek>\<Symbol> mit den Datenblättern
-//     aller Quellen, damit KiCad mit „Datenblatt anzeigen“ diesen Ordner öffnet. Das Datenblatt der Hauptquelle steht dann in
-//     „Datasheet 1“. Die Dateien im Ordner sind Kopien, die Originale bleiben liegen, weil sich mehrere Bauteile eines teilen können.
-// library::parse_symbols liefert unter „Datasheet“ weiterhin das Datenblatt der Hauptquelle; der Ordner ist nur für KiCad da.
+//     aller Quellen, damit KiCad mit „Datenblatt anzeigen“ diesen Ordner öffnet. Es ist das einzige Feld mit einem Pfad:
+//     „Datasheet 1“, „Datasheet 2“ und „Datasheet 3“ stehen nicht im Symbol (bis 0.3.9 schon). Welche Datei zu welcher Quelle
+//     gehört, steht in datasheets\sources.json. Die Dateien im Ordner sind Kopien, die Originale bleiben liegen, weil sich
+//     mehrere Bauteile eines teilen können.
+// library::scan liefert unter „Datasheet“, „Datasheet 2“ und „Datasheet 3“ weiterhin die einzelnen Datenblätter (resolve).
+// Schreibt das Programm eines dieser Felder in das Symbol, übernimmt run den Wert und entfernt das Feld wieder.
 use crate::extra::{remove_prop, set_prop, top_symbols};
 use crate::{ai, aipart, libedit};
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-pub const MAIN_SHEET: &str = "Datasheet 1";
+pub const MAIN_SHEET: &str = "Datasheet 1"; // nur bis 0.3.9 im Symbol
 const SHEET_URL: &str = "Datasheet URL";
 const SHEETS: &str = "${KICAD_LIBRARY}/datasheets/";
 
 type Props = HashMap<String, String>;
+type Folder = (String, String); // Bibliothek, Ordner des Symbols
+type Origins = BTreeMap<String, BTreeMap<String, String>>; // „<Bibliothek>/<Ordner>“ -> Quelle -> Datei oder Webadresse
 
 // ================================================================== Reihenfolge der Merkmale
 // (Gruppe, Quelle); innerhalb gleicher Werte bleibt die bisherige Reihenfolge
@@ -158,37 +163,103 @@ fn text(p: &Props, k: &str) -> String {
     p.get(k).map(|v| v.trim()).filter(|v| *v != "~").unwrap_or("").to_string()
 }
 
-// Datenblatt der Hauptquelle, auch wenn „Datasheet“ auf den Ordner zeigt
-fn main_sheet(p: &Props) -> String {
+// ------------------------------------------------------------------ welche Datei gehört zu welcher Quelle
+fn origins_file(lib: &Path) -> PathBuf {
+    lib.join("datasheets").join("sources.json")
+}
+
+fn origins(lib: &Path) -> Origins {
+    fs::read_to_string(origins_file(lib)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn key(f: &Folder) -> String {
+    format!("{}/{}", f.0, f.1)
+}
+
+// Datenblatt der Quelle n, wie es der Nutzer oder das Programm gewählt hat; leer: keines, es kommt aus dem Netz
+fn sheet_value(lib: &Path, o: &Origins, own: &Folder, p: &Props, n: u8) -> String {
     let d = text(p, "Datasheet");
-    if d.is_empty() || folder_of(&d).is_some() { text(p, MAIN_SHEET) } else { d }
-}
-
-// Felder so, wie sie das Programm verwendet: „Datasheet“ ist das Datenblatt der Hauptquelle
-pub fn plain_props(p: &mut Props) {
-    if folder_of(&text(p, "Datasheet")).is_some() {
-        p.insert("Datasheet".into(), text(p, MAIN_SHEET));
+    let now = folder_of(&d);
+    if n == 1 && now.is_none() && !d.is_empty() {
+        return d;
     }
-    p.remove(MAIN_SHEET);
+    let k = format!("Datasheet {}", n);
+    if p.contains_key(&k) {
+        return text(p, &k);
+    }
+    if n == 1 && now.is_none() {
+        return String::new();
+    }
+    let f = now.unwrap_or_else(|| own.clone());
+    if let Some(m) = o.get(&key(&f)) {
+        return m.get(&n.to_string()).cloned().unwrap_or_default();
+    }
+    // ohne Eintrag (z. B. Symbole von einem anderen PC): Original zur Kopie im Ordner
+    let sheets = lib.join("datasheets").join(&f.0);
+    let mark = format!("{}_", n);
+    fs::read_dir(sheets.join(&f.1))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_string_lossy().strip_prefix(&mark).map(String::from))
+        .find(|x| x.to_lowercase().ends_with(".pdf") && sheets.join(x).is_file())
+        .map(|x| format!("{}{}/{}", SHEETS, f.0, x))
+        .unwrap_or_default()
 }
 
-// Symbolblock ohne das, was beim Einlesen von selbst entsteht: geordnete Felder, Datenblatt der Hauptquelle statt Ordner
-pub fn plain_block(block: &str) -> String {
+fn resolve_with(lib: &Path, o: &Origins, library: &str, symbol: &str, p: &mut Props) {
+    let several = several(p);
+    if !several && folder_of(&text(p, "Datasheet")).is_none() {
+        return;
+    }
+    let own = (library.to_string(), folder_name(symbol));
+    let values: Vec<String> = (1..=3).map(|n| sheet_value(lib, o, &own, p, n)).collect();
+    p.insert("Datasheet".into(), values[0].clone());
+    p.remove(MAIN_SHEET);
+    for n in 2..=3u8 {
+        let k = format!("Datasheet {}", n);
+        if aipart::source_used(p, n) && !values[n as usize - 1].is_empty() {
+            p.insert(k, values[n as usize - 1].clone());
+        } else {
+            p.remove(&k);
+        }
+    }
+}
+
+// Felder so, wie sie das Programm verwendet: „Datasheet“ ist das Datenblatt der Hauptquelle, „Datasheet 2“ das der zweiten
+pub fn resolve(lib: &Path, parts: &mut [crate::library::Part]) {
+    let o = origins(lib);
+    for p in parts {
+        resolve_with(lib, &o, &p.library, &p.symbol, &mut p.props);
+    }
+}
+
+// Datenblatt der Hauptquelle zu einem Symbolblock der Library
+pub fn main_sheet(lib: &Path, library: &str, symbol: &str, block: &str) -> String {
+    sheet_value(lib, &origins(lib), &(library.to_string(), folder_name(symbol)), &block_props(block), 1)
+}
+
+// Symbolblock mit den Feldnamen, Positionen und der Reihenfolge, die beim Einlesen entstehen
+pub fn tidy_block(block: &str) -> String {
     let mut b = aipart::lf(block);
     rename_prices(&mut b);
     fix_positions(&mut b);
-    let p = block_props(&b);
-    for n in 2..=3 {
-        let k = format!("{} {}", SHEET_URL, n);
-        if p.contains_key(&k) && (text(&p, &k).is_empty() || sheet_url(&p, n) == Some(text(&p, &k))) {
-            while remove_prop(&mut b, &k) {}
-        }
-    }
-    if folder_of(&text(&p, "Datasheet")).is_some() {
-        set_prop(&mut b, "Datasheet", &main_sheet(&p));
-        while remove_prop(&mut b, MAIN_SHEET) {}
-    }
     sort_fields(&b)
+}
+
+// Zum Vergleichen: bei mehreren Quellen ohne die Datenblatt-Felder, die das Programm beim Einlesen selbst umstellt
+pub fn same_symbol(a: &str, b: &str) -> bool {
+    let plain = |x: &str| {
+        let mut b = tidy_block(x);
+        if several(&block_props(&b)) {
+            set_prop(&mut b, "Datasheet", "");
+            for k in [MAIN_SHEET, "Datasheet 2", "Datasheet 3", SHEET_URL, "Datasheet URL 2", "Datasheet URL 3"] {
+                while remove_prop(&mut b, k) {}
+            }
+        }
+        b
+    };
+    plain(a) == plain(b)
 }
 
 // Nach dem Austausch eines Symbols: ohne weitere Quelle wird sein Ordner nicht mehr gebraucht
@@ -203,24 +274,24 @@ fn several(p: &Props) -> bool {
     (2..=3).any(|n| aipart::source_used(p, n))
 }
 
-// Link zum Datenblatt einer weiteren Quelle: Webadresse aus „Datasheet n“, sonst das Datenblatt der LCSC-Nummer
-fn sheet_url(p: &Props, n: u8) -> Option<String> {
-    let d = text(p, &format!("Datasheet {}", n));
-    if d.starts_with("https://") || d.starts_with("http://") {
-        return Some(d);
-    }
-    aipart::valid_lcsc(&text(p, &format!("LCSC {}", n))).map(|c| format!("https://www.lcsc.com/datasheet/{}.pdf", c))
+fn is_web(v: &str) -> bool {
+    v.starts_with("https://") || v.starts_with("http://")
 }
 
-// „Datasheet URL 2“ / „Datasheet URL 3“ ergänzen und mit der Quelle entfernen; vorhandene Links bleiben
-fn link_urls(block: &mut String) {
+// „Datasheet URL“, „Datasheet URL 2“ und „Datasheet URL 3“ bei mehreren Quellen ergänzen: Webadresse der Quelle, sonst das
+// Datenblatt der LCSC-Nummer. Mit der Quelle verschwindet der Link, vorhandene Links bleiben.
+fn link_urls(block: &mut String, values: &[String]) {
     let p = block_props(block);
-    for n in 2..=3u8 {
-        let k = format!("{} {}", SHEET_URL, n);
-        if !aipart::source_used(&p, n) {
+    let several = several(&p);
+    for n in 1..=3usize {
+        let sfx = if n == 1 { String::new() } else { format!(" {}", n) };
+        let k = format!("{}{}", SHEET_URL, sfx);
+        if n > 1 && !aipart::source_used(&p, n as u8) {
             while remove_prop(block, &k) {}
-        } else if text(&p, &k).is_empty() {
-            if let Some(u) = sheet_url(&p, n) {
+        } else if several && text(&p, &k).is_empty() {
+            let v = &values[n - 1];
+            let u = if is_web(v) { Some(v.clone()) } else { aipart::valid_lcsc(&text(&p, &format!("LCSC{}", sfx))).map(|c| format!("https://www.lcsc.com/datasheet/{}.pdf", c)) };
+            if let Some(u) = u {
                 put_hidden(block, &k, &u);
             }
         }
@@ -234,19 +305,19 @@ struct Source {
     urls: Vec<String>,
 }
 
-fn sources(p: &Props) -> Vec<Source> {
+fn sources(p: &Props, values: &[String]) -> Vec<Source> {
     let mut out = Vec::new();
     for n in 1..=3u8 {
         if n > 1 && !aipart::source_used(p, n) {
             continue;
         }
         let g = |k: &str| if n == 1 { text(p, k) } else { text(p, &format!("{} {}", k, n)) };
-        let value = if n == 1 { main_sheet(p) } else { g("Datasheet") };
+        let value = values[n as usize - 1].clone();
         let lcsc = aipart::valid_lcsc(&g("LCSC"));
         let mut urls = vec![value.clone()];
         urls.push(g(SHEET_URL));
         urls.extend(lcsc.iter().map(|c| format!("https://www.lcsc.com/datasheet/{}.pdf", c)));
-        urls.retain(|u| u.starts_with("https://") || u.starts_with("http://"));
+        urls.retain(|u| is_web(u));
         urls.dedup();
         let name = [g("Manufacturer"), g("MPN"), lcsc.unwrap_or_default()].iter().map(|x| file_part(x)).filter(|x| !x.is_empty()).collect::<Vec<_>>().join("_");
         out.push(Source { n, value, name: if name.is_empty() { "Datasheet".into() } else { name }, urls });
@@ -291,6 +362,10 @@ fn fill(lib: &Path, dir: &Path, sources: &[Source]) -> Result<(usize, Vec<Missin
         if !ready {
             fs::create_dir_all(dir).map_err(|e| err(dir, e))?;
             ready = true;
+        }
+        if have && local.parent() == Some(dir) {
+            keep.extend(local.file_name().map(|x| x.to_string_lossy().to_string()));
+            continue;
         }
         if have {
             let n = format!("{}_{}", s.n, local.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default());
@@ -354,8 +429,11 @@ pub struct SheetFolder {
 // Ordner eines Bauteils zum Öffnen vorbereiten, fehlende Datenblätter gleich laden
 pub fn open_folder(lib: &Path, library: &str, symbol: &str) -> Result<SheetFolder, String> {
     let props = block_props(&aipart::symbol_block(lib, library, symbol)?);
-    let dir = lib.join("datasheets").join(library).join(folder_name(symbol));
-    let (count, missing) = fill(lib, &dir, &sources(&props))?;
+    let own = (library.to_string(), folder_name(symbol));
+    let o = origins(lib);
+    let values: Vec<String> = (1..=3).map(|n| sheet_value(lib, &o, &own, &props, n)).collect();
+    let dir = lib.join("datasheets").join(library).join(&own.1);
+    let (count, missing) = fill(lib, &dir, &sources(&props, &values))?;
     let errors = missing.iter().filter(|m| !download(m)).map(|m| m.urls[0].clone()).collect();
     Ok(SheetFolder { folder: dir.to_string_lossy().to_string(), count, errors })
 }
@@ -366,43 +444,52 @@ fn block_props(block: &str) -> Props {
 
 // „Datasheet“ eines Bauteils auf den Ordner bzw. ohne weitere Quelle zurück auf die Datei stellen.
 // known: Ordnernamen aller Symbole je Bibliothek
-fn link_sheets(lib: &Path, library: &str, symbol: &str, block: &mut String, known: &HashSet<(String, String)>, missing: &mut Vec<Missing>) -> Result<(), String> {
+fn link_sheets(lib: &Path, library: &str, symbol: &str, block: &mut String, known: &HashSet<Folder>, old: &Origins, new: &mut Origins, missing: &mut Vec<Missing>) -> Result<(), String> {
     let p = block_props(block);
-    let now = folder_of(&text(&p, "Datasheet"));
-    let several = several(&p);
-    if !several && now.is_none() && !p.contains_key(MAIN_SHEET) {
-        return Ok(());
-    }
-    let main = main_sheet(&p);
     let own = (library.to_string(), folder_name(symbol));
-    let path = |f: &(String, String)| lib.join("datasheets").join(&f.0).join(&f.1);
-    let dir = path(&own);
-    let mut linked = false;
-    if several {
-        // umbenanntes oder verschobenes Bauteil: seinen Ordner mitnehmen, solange kein anderes Symbol dazu gehört
-        if let Some(old) = now.as_ref().filter(|o| **o != own && !known.contains(o) && !dir.exists() && path(o).is_dir()) {
-            if let Some(d) = dir.parent() {
-                let _ = fs::create_dir_all(d);
-            }
-            let _ = fs::rename(path(old), &dir);
+    let values: Vec<String> = (1..=3).map(|n| sheet_value(lib, old, &own, &p, n)).collect();
+    link_urls(block, &values);
+    let drop_fields = |block: &mut String| {
+        for k in [MAIN_SHEET, "Datasheet 2", "Datasheet 3"] {
+            while remove_prop(block, k) {}
         }
-        let (count, m) = fill(lib, &dir, &sources(&p))?;
-        missing.extend(m);
-        linked = count > 0;
-    } else if now.as_ref() == Some(&own) {
-        clean(&dir, &[]);
-    }
-    if !linked {
-        set_prop(block, "Datasheet", &main);
-        while remove_prop(block, MAIN_SHEET) {}
+    };
+    let now = folder_of(&text(&p, "Datasheet"));
+    let path = |f: &Folder| lib.join("datasheets").join(&f.0).join(&f.1);
+    let dir = path(&own);
+    if !several(&p) {
+        new.remove(&key(&own));
+        drop_fields(block);
+        if now.is_some() {
+            if now.as_ref() == Some(&own) {
+                clean(&dir, &[]);
+            }
+            // ohne eigene Datei bleibt der Link ins Netz
+            let v = if values[0].is_empty() { text(&p, SHEET_URL) } else { values[0].clone() };
+            set_prop(block, "Datasheet", &v);
+        }
         return Ok(());
     }
-    set_prop(block, "Datasheet", &folder_value(library, symbol));
-    if main.is_empty() {
-        while remove_prop(block, MAIN_SHEET) {}
-    } else {
-        put_hidden(block, MAIN_SHEET, &main);
+    // umbenanntes oder verschobenes Bauteil: seinen Ordner mitnehmen, solange kein anderes Symbol dazu gehört
+    if let Some(o) = now.as_ref().filter(|o| **o != own && !known.contains(o) && !dir.exists() && path(o).is_dir()) {
+        if let Some(d) = dir.parent() {
+            let _ = fs::create_dir_all(d);
+        }
+        let _ = fs::rename(path(o), &dir);
     }
+    let p = block_props(block); // mit den ergänzten Links
+    let (count, m) = fill(lib, &dir, &sources(&p, &values))?;
+    missing.extend(m);
+    if count == 0 {
+        // kein Datenblatt zu finden: Felder lassen, wie sie sind, nur kein Verweis auf einen leeren Ordner
+        if now.is_some() {
+            set_prop(block, "Datasheet", &values[0]);
+        }
+        return Ok(());
+    }
+    new.insert(key(&own), (1..=3).filter(|n| !values[n - 1].is_empty()).map(|n| (n.to_string(), values[n - 1].clone())).collect());
+    drop_fields(block);
+    set_prop(block, "Datasheet", &folder_value(library, symbol));
     Ok(())
 }
 
@@ -424,6 +511,9 @@ pub fn run(lib: &Path, backup_dir: &Path) -> (Vec<String>, Vec<Missing>) {
     let (mut errors, mut missing) = (Vec::new(), Vec::new());
     let files: Vec<(String, String)> = aipart::libraries(lib).into_iter().filter_map(|n| fs::read_to_string(aipart::sym_path(lib, &n)).ok().map(|t| (n, t))).collect();
     let known: HashSet<(String, String)> = files.iter().flat_map(|(l, t)| top_symbols(t).into_iter().map(move |s| (l.clone(), folder_name(&s.0)))).collect();
+    let old = origins(lib);
+    let mut new = old.clone();
+    let mut texts = Vec::new();
     for (name, t) in &files {
         let mut out = String::with_capacity(t.len() + 1024);
         let mut last = 0;
@@ -431,9 +521,8 @@ pub fn run(lib: &Path, backup_dir: &Path) -> (Vec<String>, Vec<Missing>) {
             let mut b = t[a..=z].to_string();
             rename_prices(&mut b);
             fix_positions(&mut b);
-            link_urls(&mut b);
             let before = b.clone();
-            if let Err(e) = link_sheets(lib, name, &sym, &mut b, &known, &mut missing) {
+            if let Err(e) = link_sheets(lib, name, &sym, &mut b, &known, &old, &mut new, &mut missing) {
                 errors.push(format!("{}:{}: {}", name, sym, e));
                 b = before;
             }
@@ -442,9 +531,20 @@ pub fn run(lib: &Path, backup_dir: &Path) -> (Vec<String>, Vec<Missing>) {
             last = z + 1;
         }
         out.push_str(&t[last..]);
-        if out == *t {
-            continue;
+        if out != *t {
+            texts.push((name, out));
         }
+    }
+    // zuerst die Zuordnung der Dateien: ohne sie dürfen die Felder nicht aus den Symbolen verschwinden
+    new.retain(|k, _| lib.join("datasheets").join(k).is_dir());
+    if new != old {
+        let r = serde_json::to_string_pretty(&new).map_err(|e| e.to_string()).and_then(|t| libedit::write_atomic(&origins_file(lib), &(t + "\n")));
+        if let Err(e) = r {
+            errors.push(format!("sources.json: {}", e));
+            return (errors, missing);
+        }
+    }
+    for (name, out) in texts {
         let f = aipart::sym_path(lib, name);
         if let Err(e) = aipart::copy_backup(&f, backup_dir, 60).and_then(|_| libedit::write_atomic(&f, &out)) {
             errors.push(format!("{}: {}", name, e));
@@ -566,14 +666,14 @@ mod tests {
         assert!(run(&p, &bak).0.is_empty());
         let r = raw(&p, "R_0.5%");
         assert_eq!(r["Datasheet"], "${KICAD_LIBRARY}/datasheets/Lib/R_0.5pct");
-        assert_eq!(r[MAIN_SHEET], TWO[2].1);
+        assert!(![MAIN_SHEET, "Datasheet 2"].iter().any(|k| r.contains_key(*k)), "im Symbol steht nur der Ordner");
         assert_eq!(names(&p, "R_0.5pct"), ["1_a.pdf", "2_b.pdf"]);
         assert_eq!(raw(&p, "One")["Datasheet"], TWO[2].1);
         assert!(p.join("datasheets/Lib/a.pdf").is_file(), "Original bleibt");
         // das Programm sieht weiter das Datenblatt der Hauptquelle
         let parts = library::scan(&p).parts;
         assert_eq!(parts[0].props["Datasheet"], TWO[2].1);
-        assert!(!parts[0].props.contains_key(MAIN_SHEET));
+        assert_eq!(parts[0].props["Datasheet 2"], TWO[6].1);
         // zweiter Lauf ändert nichts
         let t = fs::read_to_string(aipart::sym_path(&p, "Lib")).unwrap();
         assert!(!t.replace("\r\n", "").contains('\n'));
@@ -591,6 +691,63 @@ mod tests {
         let r = raw(&p, "R_0.5%");
         assert_eq!(r["Datasheet"], TWO[6].1);
         assert!(!r.contains_key(MAIN_SHEET) && !p.join("datasheets/Lib/R_0.5pct").exists());
+        let _ = fs::remove_dir_all(p);
+    }
+
+    #[test]
+    fn three_sources_from_0_3_9_keep_one_folder_and_three_links() {
+        let l = "${KICAD_LIBRARY}/datasheets/Lib/";
+        let (folder, a, b) = (format!("{}D", l), format!("{}a.pdf", l), format!("{}b.pdf", l));
+        let f = [
+            ("Reference", "D"), ("Datasheet", folder.as_str()), ("Datasheet 1", a.as_str()), ("Datasheet 3", b.as_str()), ("MPN", "A"), ("LCSC", "C1"), ("MPN 2", "B"), ("LCSC 2", "C2"), ("MPN 3", "C"),
+            ("LCSC 3", "C3"),
+        ];
+        let (p, bak) = setup("drei", &symbol("D", &f));
+        let dir = p.join("datasheets/Lib/D");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("2_B_C2.pdf"), "%PDF").unwrap();
+        assert!(run(&p, &bak).0.is_empty());
+        let r = raw(&p, "D");
+        let sheets: Vec<&String> = r.keys().filter(|k| k.starts_with("Datasheet") && !k.starts_with(SHEET_URL)).collect();
+        assert_eq!((sheets, r["Datasheet"].as_str()), (vec![&"Datasheet".to_string()], folder.as_str()));
+        for (k, c) in [("Datasheet URL", "C1"), ("Datasheet URL 2", "C2"), ("Datasheet URL 3", "C3")] {
+            assert_eq!(r[k], format!("https://www.lcsc.com/datasheet/{}.pdf", c));
+        }
+        assert_eq!(names(&p, "D"), ["1_a.pdf", "2_B_C2.pdf", "3_b.pdf"]);
+        let shown = |p: &Path| library::scan(p).parts[0].props.clone();
+        let s = shown(&p);
+        assert_eq!((s["Datasheet"].as_str(), s.get("Datasheet 2"), s["Datasheet 3"].as_str()), (a.as_str(), None, b.as_str()));
+        // ohne sources.json: Zuordnung über die Dateien
+        fs::remove_file(origins_file(&p)).unwrap();
+        assert_eq!(shown(&p)["Datasheet 3"], b);
+        let t = fs::read_to_string(aipart::sym_path(&p, "Lib")).unwrap();
+        run(&p, &bak);
+        assert_eq!(fs::read_to_string(aipart::sym_path(&p, "Lib")).unwrap(), t);
+        assert_eq!(shown(&p)["Datasheet 3"], b);
+        let _ = fs::remove_dir_all(p);
+    }
+
+    #[test]
+    fn sheet_of_a_source_can_be_changed_and_cleared() {
+        let mut f = TWO.to_vec();
+        f.push(("LCSC 2", "C22"));
+        let (p, bak) = setup("leer", &symbol("A", &f));
+        run(&p, &bak);
+        // Datei außerhalb der Library
+        let ext = p.join("extern.pdf");
+        fs::write(&ext, "%PDF extern").unwrap();
+        let ext = ext.to_string_lossy().replace('\\', "/");
+        let set = |v: &str| {
+            extra::set_symbol_props(&p, &[("Lib".to_string(), "A".to_string())], &[("Datasheet 2".into(), v.into())], &[]).unwrap();
+            run(&p, &bak);
+            run(&p, &bak);
+            library::scan(&p).parts[0].props.get("Datasheet 2").cloned()
+        };
+        assert_eq!(set(&ext), Some(ext.clone()));
+        assert_eq!(names(&p, "A"), ["1_a.pdf", "2_extern.pdf"]);
+        assert_eq!(set(""), None);
+        assert_eq!(names(&p, "A"), ["1_a.pdf", "2_B_C22.url"]);
+        assert!(!raw(&p, "A").contains_key("Datasheet 2"));
         let _ = fs::remove_dir_all(p);
     }
 

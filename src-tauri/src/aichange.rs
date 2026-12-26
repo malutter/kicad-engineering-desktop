@@ -406,8 +406,8 @@ pub fn open(lib: &Path, library: &str, symbol: &str, stage: &Path) -> Result<(Dr
         let v = format!("{} (Library)", d.footprint);
         set_origin(&mut d, "Footprint", v);
     }
-    // bei mehreren Quellen zeigt „Datasheet“ auf den Ordner, das Datenblatt der Hauptquelle steht in einem eigenen Feld
-    let ds = Some(get(crate::arrange::MAIN_SHEET)).filter(|v| !v.is_empty()).unwrap_or_else(|| get("Datasheet"));
+    // bei mehreren Quellen zeigt „Datasheet“ auf den Ordner, arrange.rs kennt das Datenblatt der Hauptquelle
+    let ds = crate::arrange::main_sheet(lib, library, symbol, &d.original);
     let path = std::path::PathBuf::from(ds.replace("${KICAD_LIBRARY}", &lib.to_string_lossy()));
     let sheet = Some(path).filter(|p| p.is_file() && p.starts_with(lib) && !p.components().any(|c| c == std::path::Component::ParentDir) && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("pdf")));
     let web = |u: String| Some(u).filter(|u| u.starts_with("https://") || u.starts_with("http://"));

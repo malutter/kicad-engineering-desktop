@@ -401,7 +401,8 @@ try {
             } catch {}
             if ($calls.Count -lt 28) { break }
             $wait = [int]([math]::Max(50, $calls[$calls.Count - 28] + 61000 - $now))
-            if ($wait -ge 3000) { Wait-Countdown "   Mouser erlaubt 30 Abfragen pro Minute: {0} s Pause ..." $wait DarkGray }
+            # volle Minute statt der Restzeit: der Countdown beginnt immer bei 60, danach sind wieder 28 Abfragen frei
+            if ($wait -ge 3000) { Wait-Countdown "   Mouser erlaubt 30 Abfragen pro Minute: {0} s Pause ..." 60000 DarkGray }
             else { Start-Sleep -Milliseconds $wait }
         }
         try { [IO.File]::WriteAllLines($f, [string[]]@(@($calls) + $now)) } catch { Start-Sleep -Milliseconds 2100 }

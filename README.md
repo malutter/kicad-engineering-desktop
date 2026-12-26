@@ -12,15 +12,12 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.9
+## What's new in 0.3.10
 
-- **Symbols in KiCad:** the texts of a symbol stay where the preview shows them. KiCad used to move them when its option
-  for automatic field placement was on.
-- **New libraries:** a library created in the program is registered in KiCad automatically. If a library is missing in
-  KiCad, a notice lists it and offers *Register now*.
-- **Fields:** the LCSC price is now called *Price LCSC (EUR, 100 pcs)*. Parts with a 2nd or 3rd source have the links
-  *Datasheet URL 2* and *Datasheet URL 3* directly below *Datasheet URL*. Existing parts are changed on the first start.
-- **Mouser limit:** the countdown in the log runs down to 0.
+- **Datasheets of several sources:** a part with a 2nd or 3rd source now has only one datasheet path in the symbol, the
+  [folder](#datasheets-of-several-sources) with the datasheets of all sources. The fields *Datasheet 1*, *Datasheet 2* and
+  *Datasheet 3* are removed. The web links of all sources stay. Existing parts are changed on the first start.
+- **Mouser limit:** when the limit per minute is reached, the program always waits 60 seconds and counts down to 0.
 
 ## Getting started
 
@@ -161,7 +158,7 @@ Tips:
 - If the library is empty, queries and checks of parts show a notice instead, and no price report is created.
 - Mouser needs a free API key (*Settings → Prices and stock*). Mouser allows
   [30 calls per minute and 1,000 per day](https://www.mouser.com/en/api-search/). One call covers up to 10 parts; the
-  program waits by itself when the limit per minute is about to be reached. Parts are searched by MPN, then by the Mouser
+  program pauses for 60 seconds when the limit per minute is about to be reached. Parts are searched by MPN, then by the Mouser
   number entered in the symbol.
 - Status: the most critical value from LCSC and Mouser applies. If one of them sends no status, its last known value stays.
 - A query of part groups or single parts creates a *partial report*. It adds to the stock history but does not
@@ -213,10 +210,10 @@ Tips:
 | Item | Rule |
 |---|---|
 | Folder | `datasheets\<library>\<symbol>` in the library, with one file per source: `1_…`, `2_…`, `3_…`. The files are copies; the originals stay in `datasheets\<library>`. A `%` in the symbol name becomes `pct`. |
-| Fields | *Datasheet* contains the folder, *Datasheet 1* the datasheet of the main source |
+| Fields | *Datasheet* contains the folder and is the only field with a path. The program keeps the original file of each source in `datasheets\sources.json`. |
 | Missing datasheets | Loaded from LCSC in the background. If there is no PDF, the folder contains a link to the web page. |
 | Changes | The folder follows when a source is added, changed or removed or the part is renamed. Without a 2nd and 3rd source, *Datasheet* contains the file again. |
-| Schematics | Parts that are already placed keep their fields. *Tools → Update Symbols from Library* in KiCad updates the datasheet; the new field order appears only on newly placed parts. |
+| Schematics | Parts that are already placed keep their fields. *Tools → Update Symbols from Library* in KiCad updates the datasheet. *Datasheet 1* to *Datasheet 3* only disappear if the option to remove fields that are not in the library symbol is on. The new field order appears only on newly placed parts. |
 | Links | *Datasheet URL*, *Datasheet URL 2* and *Datasheet URL 3* contain the web links to the datasheets of the sources |
 
 ### Create part with AI

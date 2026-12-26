@@ -183,6 +183,7 @@ const ActionHistory = {
         if (k.endsWith(', ') && !names.length) continue;
         for (const n of names) {
           if (p.props[n] != null) set.push([n, String(p.props[n])]);
+          else if (/^Datasheet [23]$/.test(n)) set.push([n, '']); // steht nicht im Symbol, siehe arrange.rs
           else rem.push(n);
         }
       }

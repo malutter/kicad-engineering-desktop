@@ -972,7 +972,8 @@ const LibDesk = {
     }
     keys.forEach(k => {
       if (nv[k] === old(k)) return;
-      if (nv[k] || KI_REQUIRED.includes(k)) props.push([k, nv[k]]); else remove.push(k);
+      // ein geleertes Datenblatt einer Quelle muss als leeres Feld ankommen, im Symbol steht es nicht (arrange.rs)
+      if (nv[k] || KI_REQUIRED.includes(k) || /^Datasheet [23]$/.test(k)) props.push([k, nv[k]]); else remove.push(k);
     });
     // geänderte Nummern: alte Preis- und Lagerfelder der Quelle entfernen
     if (nv.LCSC !== old('LCSC')) remove.push('Price LCSC (EUR, ', 'Stock (LCSC)');
