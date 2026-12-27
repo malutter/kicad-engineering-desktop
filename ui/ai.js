@@ -1,23 +1,59 @@
 // Bauteil mit KI anlegen oder ändern: Fenster (Eingabe, Auswahl des Bauteils, Fortschritt, Rückfrage, Vorschau, Ergebnis) und der Bereich „KI-Zugriff“ in den Einstellungen.
 // Der Ablauf selbst steckt in src-tauri/src/ai.rs. In die Bibliothek geschrieben wird erst nach „Speichern“ in der Vorschau.
-const AI_KEYS_URL = 'https://platform.claude.com/settings/keys';
-const AI_BILLING_URL = 'https://platform.claude.com/settings/billing';
 
-// Fehlercode -> [Titel, Hinweis, Knöpfe]; Knöpfe: settings (KI-Zugriff öffnen), billing (Abrechnung öffnen), show (vorhandenes Bauteil zeigen)
+// Anbieter der KI-Modelle (Kennung wie in src-tauri/src/aiapi.rs). key: hier entsteht der Schlüssel, bill: Abrechnung oder
+// Limits [Knopf, Adresse], pay: Hinweis im Fenster zum Schlüssel, guide: Kurzanleitung [Text, Link, Adresse], note: Hinweis darunter
+const AI_ENTER = [
+  ['Hier auf „API-Schlüssel …“ klicken, den Schlüssel einfügen und speichern.'],
+  ['Mit „Verbindung prüfen“ testen.'],
+];
+const AI_PROVIDERS = {
+  claude: { name: 'Claude', key: 'https://platform.claude.com/settings/keys', bill: ['Abrechnung öffnen', 'https://platform.claude.com/settings/billing'], hint: 'sk-ant-…', pay: 'Bezahlt wird über das Nutzungsguthaben des Kontos bei Claude.' },
+  nvidia: {
+    name: 'NVIDIA', key: 'https://build.nvidia.com/moonshotai/kimi-k3_1-pro', hint: 'nvapi-…', pay: 'Der Zugang bei NVIDIA ist kostenlos und zum Testen gedacht.',
+    guide: [
+      ['Bei NVIDIA anmelden oder ein kostenloses Entwicklerkonto anlegen. NVIDIA verlangt dafür eine bestätigte Telefonnummer.', 'Kimi K3.1 Pro bei NVIDIA öffnen', 'https://build.nvidia.com/moonshotai/kimi-k3_1-pro'],
+      ['Dort auf „Generate API Key“ klicken und den Schlüssel kopieren.'],
+      ...AI_ENTER,
+    ],
+    note: 'Der kostenlose Zugang ist oft ausgelastet. Eine Antwort kann einige Minuten dauern oder abbrechen, das Programm versucht es dann einmal neu.',
+  },
+  mistral: {
+    name: 'Mistral', key: 'https://console.mistral.ai/api-keys', bill: ['Abrechnung öffnen', 'https://admin.mistral.ai/organization/billing'], hint: '', pay: 'Bezahlt wird über das Guthaben des Kontos bei Mistral.',
+    guide: [
+      ['Bei Mistral anmelden, eine Zahlungsart hinterlegen und mit „Add credits“ Guthaben kaufen. Ohne Guthaben lehnt Mistral die Anfragen ab.', 'Abrechnung bei Mistral öffnen', 'https://admin.mistral.ai/organization/billing'],
+      ['Unter „API Keys“ einen neuen Schlüssel anlegen und gleich kopieren. Er wird nur einmal angezeigt.', 'API-Schlüssel bei Mistral öffnen', 'https://console.mistral.ai/api-keys'],
+      ...AI_ENTER,
+    ],
+  },
+  google: {
+    name: 'Google', key: 'https://aistudio.google.com/apikey', bill: ['Limits öffnen', 'https://aistudio.google.com/rate-limit'], hint: '', pay: 'Ohne Abrechnung im Google-Projekt ist die Nutzung kostenlos, aber begrenzt.',
+    guide: [
+      ['Google AI Studio mit dem Google-Konto öffnen, auf „API-Schlüssel erstellen“ klicken und den Schlüssel kopieren.', 'Google AI Studio öffnen', 'https://aistudio.google.com/apikey'],
+      ['Für die kostenlose Nutzung im Google-Projekt keine Abrechnung aktivieren und hier „kostenloser Zugang“ ankreuzen.'],
+      ...AI_ENTER,
+    ],
+    note: 'Kostenlos sind nur wenige Anfragen pro Minute und Tag möglich, ein Bauteil braucht mehrere. Beim Limit pro Minute wartet das Programm. Im kostenlosen Zugang darf Google die gesendeten Daten zur Verbesserung seiner Produkte verwenden.',
+  },
+};
+
+// Fehlercode -> [Titel, Hinweis, Knöpfe], {P} steht für den Anbieter; Knöpfe: settings (KI-Zugriff öffnen), billing (Abrechnung öffnen), show (vorhandenes Bauteil zeigen)
 const AI_ERRORS = {
-  no_key: ['Kein API-Schlüssel hinterlegt', 'Für die Neuanlage mit KI braucht das Programm einen API-Schlüssel von Claude. Er wird in den Einstellungen unter „KI-Zugriff“ eingetragen.', ['settings']],
+  no_key: ['Kein API-Schlüssel hinterlegt', 'Für die Neuanlage mit KI braucht das Programm einen API-Schlüssel von {P}. Er wird in den Einstellungen unter „KI-Zugriff“ eingetragen.', ['settings']],
   key_read: ['Der API-Schlüssel ist nicht lesbar', 'Der gespeicherte Schlüssel lässt sich mit diesem Windows-Benutzerkonto nicht entschlüsseln. Bitte neu eintragen.', ['settings']],
-  key: ['Der API-Schlüssel ist ungültig', 'Claude hat den Schlüssel abgelehnt. Wurde er gelöscht oder nicht vollständig kopiert? Bitte neu eintragen.', ['settings']],
-  credit: ['Das Nutzungsguthaben ist aufgebraucht', 'Das Konto bei Claude hat kein Guthaben mehr. Nach dem Aufladen geht es sofort weiter.', ['billing']],
-  limit: ['Das Ausgabenlimit ist erreicht', 'Im Konto bei Claude ist ein Ausgabenlimit gesetzt und erreicht. Es lässt sich dort anheben oder läuft mit dem nächsten Zeitraum ab.', ['billing']],
-  rate: ['Zu viele Anfragen', 'Claude nimmt von diesem Konto gerade keine weiteren Anfragen an. Bitte in einigen Minuten erneut versuchen.', []],
-  denied: ['Kein Zugriff', 'Der Schlüssel darf dieses Modell oder diese Funktion nicht verwenden. Bitte die Rechte des Schlüssels im Konto bei Claude prüfen oder ein anderes Modell wählen.', ['settings']],
+  key: ['Der API-Schlüssel ist ungültig', '{P} hat den Schlüssel abgelehnt. Wurde er gelöscht oder nicht vollständig kopiert? Bitte neu eintragen.', ['settings']],
+  credit: ['Das Nutzungsguthaben ist aufgebraucht', 'Das Konto bei {P} hat kein Guthaben mehr. Nach dem Aufladen geht es sofort weiter.', ['billing']],
+  limit: ['Das Ausgabenlimit ist erreicht', 'Im Konto bei {P} ist ein Ausgabenlimit gesetzt und erreicht. Es lässt sich dort anheben oder läuft mit dem nächsten Zeitraum ab.', ['billing']],
+  rate: ['Zu viele Anfragen', '{P} nimmt von diesem Konto gerade keine weiteren Anfragen an. Bitte in einigen Minuten erneut versuchen.', []],
+  quota: ['Das Tageslimit ist erreicht', 'Für heute nimmt {P} keine weiteren Anfragen für dieses Modell an. Bitte morgen erneut versuchen oder in den Einstellungen ein anderes Modell wählen.', ['settings', 'billing']],
+  denied: ['Kein Zugriff', 'Der Schlüssel darf dieses Modell oder diese Funktion nicht verwenden. Bitte die Rechte des Schlüssels im Konto bei {P} prüfen oder ein anderes Modell wählen.', ['settings']],
   model: ['Das Modell ist nicht verfügbar', 'Das gewählte Modell steht diesem Konto nicht zur Verfügung. Bitte in den Einstellungen ein anderes wählen.', ['settings']],
   too_large: ['Die Anfrage ist zu groß', 'Datenblatt und Bibliothek passen zusammen nicht in eine Anfrage.', []],
-  overloaded: ['Claude ist überlastet', 'Der Dienst ist gerade ausgelastet. Bitte in einigen Minuten erneut versuchen.', []],
-  api: ['Claude meldet einen Fehler', 'Die Anfrage konnte nicht verarbeitet werden. Die Meldung steht unten.', []],
-  timeout: ['Keine Antwort von Claude', 'Die Verbindung wurde wegen Zeitüberschreitung beendet. Bitte erneut versuchen.', []],
-  offline: ['Keine Verbindung zu Claude', 'Bitte die Internetverbindung, Firewall und Proxy prüfen.', []],
+  overloaded: ['{P} ist überlastet', 'Der Dienst ist gerade ausgelastet. Bitte in einigen Minuten erneut versuchen.', []],
+  api: ['{P} meldet einen Fehler', 'Die Anfrage konnte nicht verarbeitet werden. Die Meldung steht unten.', []],
+  timeout: ['Keine Antwort von {P}', 'Die Verbindung wurde wegen Zeitüberschreitung beendet. Bitte erneut versuchen.', []],
+  incomplete: ['Unvollständige Antwort von {P}', 'Die Verbindung wurde beendet, bevor die Antwort fertig war. Bitte erneut versuchen oder ein anderes Modell wählen.', ['settings']],
+  offline: ['Keine Verbindung zu {P}', 'Bitte die Internetverbindung, Firewall und Proxy prüfen.', []],
   cancelled: ['Abgebrochen', 'Die Neuanlage wurde abgebrochen.', []],
   bad_number: ['Keine gültige LCSC-Nummer', 'Eine LCSC-Nummer beginnt mit C, danach folgen nur Ziffern, zum Beispiel C25744.', []],
   duplicate: ['Das Bauteil ist schon in der Bibliothek', 'Die LCSC-Nummer oder Herstellernummer gehört schon zu diesem Bauteil:', ['show']],
@@ -30,7 +66,7 @@ const AI_ERRORS = {
   rejected: ['Die KI hat das Bauteil abgelehnt', 'Begründung:', []],
   cost_cap: ['Die Kostengrenze ist erreicht', 'Der Auftrag wurde beendet, weil er die Kostengrenze pro Bauteil erreicht hat.', []],
   no_result: ['Kein vollständiges Ergebnis', 'Die KI hat den Auftrag nicht zu Ende geführt. Bitte erneut versuchen oder ein anderes Modell wählen.', ['settings']],
-  refusal: ['Claude hat die Anfrage nicht bearbeitet', 'Die Anfrage wurde aus Sicherheitsgründen abgelehnt. Bitte erneut versuchen oder ein anderes Modell wählen.', ['settings']],
+  refusal: ['{P} hat die Anfrage nicht bearbeitet', 'Die Anfrage wurde aus Sicherheitsgründen abgelehnt. Bitte erneut versuchen oder ein anderes Modell wählen.', ['settings']],
   file: ['Datei nicht lesbar oder schreibbar', 'Der Zugriff auf eine Datei ist fehlgeschlagen.', []],
   no_alternative: ['Keine gleichwertige Alternative gefunden', 'Im Feld „Bauteil“ lässt sich auch selbst eine MPN, LCSC-Nummer oder Beschreibung eingeben.', []],
   no_number: ['Das Bauteil lässt sich nicht prüfen', 'Für den Vergleich braucht es eine MPN, LCSC- oder Mouser-Nummer.', []],
@@ -74,7 +110,9 @@ const AiPart = {
 
   usd(v) { const n = Number(v || 0); return '$' + (n > 0 && n < 0.01 ? Math.max(n, 0.0001).toFixed(4) : n.toFixed(2)); },   // Haiku kostet oft unter einem Cent
   error(e) { return e && e.code ? e : { code: 'api', detail: String((e && e.message) || e || '') }; },
-  modelName(s) { return s.model === 'auto' ? 'Automatisch' : (s.models.find(x => x.id === s.model) || {}).name || s.model; },
+  modelName(s) { return s.model === 'auto' ? 'Automatisch (Claude)' : (s.models.find(x => x.id === s.model) || {}).name || s.model; },
+  // Anbieter zum Fehler oder Modell, sonst der eingestellte
+  provider(name) { return Object.values(AI_PROVIDERS).find(p => p.name === name) || AI_PROVIDERS[(this.status || {}).provider] || AI_PROVIDERS.claude; },
   // Ab der 2. Quelle: belegt, wenn eines der Felder gefüllt ist
   used(p, n) { return altSources(p).some(a => a.n === n); },
 
@@ -112,7 +150,7 @@ const AiPart = {
     let st;
     try { st = await invoke('ai_status', { now: fmtDate(Date.now()) }); }
     catch (e) { msg.error(String(e)); return false; }
-    if (!st.has_key && !noKey) { this.shortError('no_key', ''); return false; }
+    if (!st.has_key && !noKey) { this.status = st; this.shortError('no_key', ''); return false; }
     this.status = st;
     return !this.win;
   },
@@ -463,14 +501,15 @@ const AiPart = {
 
   // ------------------------------------------------------------ Fehler
   errorBody(e) {
-    const [title, text] = AI_ERRORS[e.code] || AI_ERRORS.api;
+    const [title, text] = (AI_ERRORS[e.code] || AI_ERRORS.api).slice(0, 2).map(t => t.replace(/\{P\}/g, this.provider(e.provider).name));
     const cap = e.code === 'cost_cap' && this.status ? ` (${this.usd(this.status.max_cost)})` : '';
     return { title: title + cap, html: (text ? paras(text) : '') + (e.detail && !AI_QUIET.includes(e.code) ? `<div class="${AI_OWN.includes(e.code) ? 'ai-why' : 'ai-raw mono small'} selectable"${e.code === 'slot' ? '' : ' data-no-i18n'}>${esc(e.detail)}</div>` : '') };
   },
-  acts(code, detail) {
+  acts(code, detail, provider) {
+    const bill = this.provider(provider).bill;
     const k = String(detail || '').replace(/ \([^()]*\)$/, '');
-    return ((AI_ERRORS[code] || [])[2] || []).map(a => a === 'settings' ? { label: 'KI-Zugriff öffnen', fn: () => this.toSettings() }
-      : a === 'billing' ? { label: 'Abrechnung öffnen', fn: () => openPath(AI_BILLING_URL) }
+    return ((AI_ERRORS[code] || [])[2] || []).filter(a => a !== 'billing' || bill).map(a => a === 'settings' ? { label: 'KI-Zugriff öffnen', fn: () => this.toSettings() }
+      : a === 'billing' ? { label: bill[0], fn: () => openPath(bill[1]) }
         : { label: 'Bauteil zeigen', fn: () => { this.close(); this.showPart(k); } });
   },
   // Fehler vor dem Start, als kleiner Dialog
@@ -482,7 +521,7 @@ const AiPart = {
   showError(e) {
     const b = this.errorBody(e);
     const el = h(`<div class="ai-error"><div class="d-icon ${AI_OWN.includes(e.code) ? 'warning' : 'error'}">${icon('alert')}</div><div class="ai-et"><div class="d-title">${esc(b.title)}</div>${b.html}<div class="d-p muted">In der Bibliothek wurde nichts geändert.</div>${this.spent ? `<div class="muted small ai-c">${esc(`Kosten bisher: etwa ${this.usd(this.spent)}`)}</div>` : ''}</div></div>`);
-    const acts = this.acts(e.code, e.detail).map(a => Object.assign(a, { left: true }));
+    const acts = this.acts(e.code, e.detail, e.provider).map(a => Object.assign(a, { left: true }));
     this.show('error', this.sub, el, [...acts.slice(0, 1), this.checking ? { label: 'Erneut prüfen', primary: true, fn: () => this.check() } : { label: 'Zurück zur Eingabe', primary: true, fn: () => this.showForm() }, { label: 'Schließen', fn: () => this.close() }]);
   },
 
@@ -797,27 +836,36 @@ const AiPart = {
 
   // ------------------------------------------------------------ Einstellungen: KI-Zugriff
   async settings({ sec, srow, wide, say, group, btn }) {
-    const card = sec('KI-Zugriff', 'Claude-API für Bauteile mit KI', []);
+    const card = sec('KI-Zugriff', 'KI-Modell für Bauteile mit KI', []);
     card.id = 'aiCard';
     const box = $('.set-body', card);
     const draw = async () => {
       let s;
       try { s = await invoke('ai_status', { now: fmtDate(Date.now()) }); }
       catch (e) { box.innerHTML = `<div class="warn-text">${esc(String(e))}</div>`; return; }
+      this.status = s;
+      const p = this.provider(), claude = s.provider === 'claude';
       const err = s.usage.last_error && s.usage.last_error.code ? s.usage.last_error : null;
       const [cls, text] = !s.has_key ? ['warn', 'Kein API-Schlüssel hinterlegt']
-        : err ? ['warn', (AI_ERRORS[err.code] || AI_ERRORS.api)[0]] : s.usage.last_ok ? ['ok', 'Verbunden'] : ['info', 'Noch nicht geprüft'];
+        : err ? ['warn', this.errorBody(err).title] : s.usage.last_ok ? ['ok', 'Verbunden'] : ['info', 'Noch nicht geprüft'];
       const when = err ? s.usage.last_error_at : s.usage.last_ok;
       const test = btn('refresh', 'Verbindung prüfen', async () => {
         test.disabled = true; $('span', test).textContent = 'wird geprüft …';
-        try { await invoke('ai_test', { now: fmtDate(Date.now()) }); toast('Die Verbindung zu Claude funktioniert'); }
+        try { await invoke('ai_test', { now: fmtDate(Date.now()) }); toast(`Die Verbindung zu ${p.name} funktioniert`); }
         catch (e) { const b = this.errorBody(this.error(e)); dialog({ kind: 'error', title: b.title, html: b.html }); }
         draw();
       });
       test.disabled = !s.has_key;
-      const sel = h(`<select class="field s-in">${s.models.map(m => `<option value="${esc(m.id)}"${m.id === s.model ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}<option value="auto"${s.model === 'auto' ? ' selected' : ''}>Automatisch</option></select>`);
+      const opt = (id, name) => `<option value="${esc(id)}"${id === s.model ? ' selected' : ''}>${esc(name)}</option>`;
+      const opts = own => s.models.filter(m => (m.provider === 'claude') === own).map(m => opt(m.id, m.name)).join('');
+      const sel = h(`<select class="field s-in">${opts(true)}${opt('auto', 'Automatisch (Claude)')}${opts(false)}</select>`);
       sel.onchange = async () => { await Settings.set('AiModel', sel.value); status(`Modell für die Neuanlage: ${sel.selectedOptions[0].textContent}`); draw(); };
       const m = s.models.find(x => x.id === s.model);
+      const gratis = s.provider === 'nvidia' || s.provider === 'google' && s.google_free;
+      const free = h(`<label class="check"><input type="checkbox"${s.google_free ? ' checked' : ''}><span>kostenloser Zugang, im Google-Projekt ist keine Abrechnung aktiv</span></label>`);
+      $('input', free).onchange = async e => { await Settings.set('AiGoogleFree', e.target.checked ? '1' : '0'); draw(); };
+      const price = !m ? 'Haiku für fehlende Felder, Opus für selbst gezeichnete Footprints, sonst Sonnet' : gratis ? 'kostenloser Zugang, Kosten werden nicht gezählt'
+        : `$${m.input} / $${m.output} je Million Token Eingabe / Ausgabe${m.long ? `, über ${nf0.format(m.long[0])} Token je Anfrage das ${m.long[1]}-Fache` : ''}`;
       const cap = h(`<input class="field s-in" value="${esc(String(s.max_cost))}" inputmode="decimal" spellcheck="false" autocomplete="off">`);
       cap.addEventListener('keydown', e => { if (e.key === 'Enter') cap.blur(); });
       cap.addEventListener('change', async () => {
@@ -843,15 +891,17 @@ const AiPart = {
       box.append(
         group(
           srow('Status:', [h(`<span class="pill ${cls}">${esc(text)}</span>`), ...(when && s.has_key ? [say(`Stand: ${when}`)] : [])], test),
-          srow('API-Schlüssel:', say(s.has_key ? 'hinterlegt, verschlüsselt auf diesem PC' : 'nicht hinterlegt'), btn('key', 'API-Schlüssel …', () => this.editKey(s.has_key, draw))),
+          srow('API-Schlüssel:', say(s.has_key ? 'hinterlegt, verschlüsselt auf diesem PC' : 'nicht hinterlegt'), btn('key', 'API-Schlüssel …', () => this.editKey(s.provider, s.has_key, draw))),
         ),
         group(
-          wide(srow('Modell:', [sel, say(m ? `$${m.input} / $${m.output} je Million Token Eingabe / Ausgabe${m.long ? `, über ${nf0.format(m.long[0])} Token je Anfrage das ${m.long[1]}-Fache` : ''}` : 'Haiku für fehlende Felder, Opus für selbst gezeichnete Footprints, sonst Sonnet')])),
+          wide(srow('Modell:', [sel, say(price)])),
+          ...(s.provider === 'google' ? [wide(srow('Abrechnung:', free))] : []),
+          ...(p.guide ? [wide(srow('So geht’s:', this.guide(p)))] : []),
           wide(srow('Kostengrenze:', [cap, say('US-Dollar pro Bauteil')])),
           wide(srow('Nachfragen ab:', [warn, say('US-Dollar geschätzt pro Bauteil, vor dem Start der KI')])),
         ),
         group(
-          srow('Dieser Monat:', [amount(s.usage.this_month.usd), say(cost(s.usage.this_month))], btn('external', 'Abrechnung öffnen', () => openPath(AI_BILLING_URL))),
+          srow('Dieser Monat:', [amount(s.usage.this_month.usd), say(cost(s.usage.this_month))], p.bill && btn('external', p.bill[0], () => openPath(p.bill[1]))),
           srow(s.usage.since ? 'Insgesamt:' : 'Verbrauch:', [amount(s.usage.total.usd), say(s.usage.since ? `${cost(s.usage.total)} · seit ${s.usage.since}` : 'noch keine Anfragen')], btn('history', 'Kostenhistorie …', () => this.showHistory(s.usage.history || []))),
         ),
       );
@@ -859,36 +909,43 @@ const AiPart = {
         const b = this.errorBody(err);
         box.appendChild(group(wide(srow('Letzter Fehler:', h(`<div class="ai-last">${b.html}</div>`)))));
       }
-      box.appendChild(h(`<div class="hint-text">${paras('Die Beträge sind aus den Token dieses Programms geschätzt. Das Guthaben selbst zeigt nur die Abrechnung bei Claude, ein API-Schlüssel kann es nicht abfragen.',
-        `Sobald ein Bauteil ${this.usd(s.max_cost)} gekostet hat, bricht der Auftrag ab. Braucht das Programm die KI, gehen deine Eingabe, Seiten des Datenblatts, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek an Claude, beim Ändern das Bauteil selbst.`,
-        s.model === 'auto' ? 'Anfragen an Claude Opus 5.6 bewahrt Anthropic 30 Tage auf.' : /opus-5-6/.test(s.model) ? 'Für dieses Modell bewahrt Anthropic Anfragen 30 Tage auf.' : /haiku/.test(s.model) ? 'Claude Haiku übernimmt damit auch ICs und das Zeichnen. Bitte dort Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.' : '')}</div>`));
+      box.appendChild(h(`<div class="hint-text">${paras(gratis ? '' : `Die Beträge sind aus den Token dieses Programms geschätzt. Das Guthaben selbst zeigt nur die Abrechnung bei ${p.name}, ein API-Schlüssel kann es nicht abfragen.`,
+        `Sobald ein Bauteil ${this.usd(s.max_cost)} gekostet hat, bricht der Auftrag ab. Braucht das Programm die KI, gehen deine Eingabe, Seiten des Datenblatts, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek an ${p.name}, beim Ändern das Bauteil selbst.`,
+        !claude ? `${m.name} übernimmt damit alle Aufgaben, auch ICs und das Zeichnen. Bitte Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen. Eine Websuche gibt es nur mit Claude.`
+          : s.model === 'auto' ? 'Anfragen an Claude Opus 5.6 bewahrt Anthropic 30 Tage auf.' : /opus-5-6/.test(s.model) ? 'Für dieses Modell bewahrt Anthropic Anfragen 30 Tage auf.' : /haiku/.test(s.model) ? 'Claude Haiku übernimmt damit auch ICs und das Zeichnen. Bitte dort Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.' : '')}</div>`));
     };
     await draw();
   },
-  async editKey(has, done) {
+  // Kurzanleitung zum gewählten Modell
+  guide(p) {
+    return h(`<div class="ai-guide"><ol>${p.guide.map(([t, l, u]) => `<li><span>${esc(t)}</span>${l ? ` <a href="#" data-href="${esc(u)}">${esc(l)}</a>` : ''}</li>`).join('')}</ol>${p.note ? `<div class="muted small">${esc(p.note)}</div>` : ''}</div>`);
+  },
+  async editKey(id, has, done) {
+    const p = AI_PROVIDERS[id];
     const v = await formDialog({
-      title: 'Claude-API-Schlüssel', text: 'Mit dem Schlüssel legt die KI Bauteile an und ändert sie. Bezahlt wird über das Nutzungsguthaben des Kontos bei Claude.', kind: 'info', ok: 'Speichern',
+      title: `API-Schlüssel von ${p.name}`, text: `Mit dem Schlüssel legt die KI Bauteile an und ändert sie. ${p.pay}`, kind: 'info', ok: 'Speichern',
       fields: [
-        { id: 'key', label: has ? 'Neuer API-Schlüssel:' : 'API-Schlüssel:', type: 'password', value: '', placeholder: 'sk-ant-…' },
+        { id: 'key', label: has ? 'Neuer API-Schlüssel:' : 'API-Schlüssel:', type: 'password', value: '', placeholder: p.hint },
         { id: 'show', type: 'check', label: 'Schlüssel anzeigen', value: false, onInit: form => { const c = $('[data-id="show"]', form), k = $('[data-id="key"]', form); c.onchange = () => { k.type = c.checked ? 'text' : 'password'; }; } },
-        { id: 'note', type: 'note', html: `${paras('Der Schlüssel wird nur auf diesem PC gespeichert, verschlüsselt für dein Windows-Benutzerkonto. Er kommt nie in die Bibliothek oder das Git-Repository.')}<a href="#" data-href="${AI_KEYS_URL}">API-Schlüssel bei Claude erstellen</a>` },
+        { id: 'note', type: 'note', html: `${paras('Der Schlüssel wird nur auf diesem PC gespeichert, verschlüsselt für dein Windows-Benutzerkonto. Er kommt nie in die Bibliothek oder das Git-Repository.')}<a href="#" data-href="${p.key}">${esc(`API-Schlüssel bei ${p.name} erstellen`)}</a>` },
       ],
       extraButtons: has ? [{ label: 'Schlüssel entfernen', value: 'remove', danger: true }] : [],
       validate: x => !x.key.trim() ? 'Bitte den Schlüssel eintragen.' : /\s/.test(x.key.trim()) ? 'Der Schlüssel darf keine Leerzeichen enthalten.' : null,
     });
     if (!v) return;
     const rm = v.__button === 'remove';
-    try { await invoke('ai_set_key', { key: rm ? '' : v.key.trim() }); }
+    try { await invoke('ai_set_key', { provider: id, key: rm ? '' : v.key.trim() }); }
     catch (e) { msg.error('Der Schlüssel konnte nicht gespeichert werden:\n' + e); return; }
     status(rm ? 'API-Schlüssel entfernt' : 'API-Schlüssel gespeichert');
     done();
   },
   // Kosten der letzten Anfragen, neueste zuerst
   showHistory(list) {
-    const state = x => x === 'ok' ? 'fertig' : (AI_ERRORS[x] || AI_ERRORS.api)[0];
+    const names = Object.fromEntries((this.status.models || []).map(m => [m.name, AI_PROVIDERS[m.provider].name]));
+    const state = x => x.state === 'ok' ? 'fertig' : this.errorBody({ code: x.state, provider: names[(x.models || [])[0]] }).title;
     const sum = list.reduce((a, x) => a + (x.sum.usd || 0), 0);
     const el = list.length ? h(`<div class="ai-hist"><table class="ai-tab"><thead><tr><th>Zeit</th><th>Vorgang</th><th>Bauteil</th><th>Modell</th><th class="num">Token</th><th class="num">Kosten</th><th>Ergebnis</th></tr></thead>
-      <tbody>${list.map(x => `<tr><td class="nw">${esc(x.at)}</td><td class="nw">${esc(AI_KINDS[x.kind] || x.kind)}</td><td class="selectable" data-no-i18n>${esc(x.part || '–')}</td><td class="nw" data-no-i18n>${esc((x.models || []).map(m => m.replace(/^Claude /, '')).join(', ') || '–')}</td><td class="num">${nf0.format(x.sum.input + x.sum.output)}</td><td class="num">${esc(this.usd(x.sum.usd))}</td><td${x.state === 'ok' ? '' : ' class="warn-text"'}>${esc(state(x.state))}</td></tr>`).join('')}</tbody>
+      <tbody>${list.map(x => `<tr><td class="nw">${esc(x.at)}</td><td class="nw">${esc(AI_KINDS[x.kind] || x.kind)}</td><td class="selectable" data-no-i18n>${esc(x.part || '–')}</td><td class="nw" data-no-i18n>${esc((x.models || []).map(m => m.replace(/^Claude /, '')).join(', ') || '–')}</td><td class="num">${nf0.format(x.sum.input + x.sum.output)}</td><td class="num">${esc(this.usd(x.sum.usd))}</td><td${x.state === 'ok' ? '' : ' class="warn-text"'}>${esc(state(x))}</td></tr>`).join('')}</tbody>
       <tfoot><tr><td colspan="5">${esc(list.length === 1 ? 'Summe dieser Abfrage' : `Summe dieser ${list.length} Abfragen`)}</td><td class="num">${esc(this.usd(sum))}</td><td></td></tr></tfoot></table></div>`)
       : h('<div class="empty">Noch keine Abfragen aufgezeichnet.</div>');
     dialog({ title: 'Kostenhistorie', text: 'Die letzten 20 Abfragen an die KI, neueste zuerst. Die Beträge sind aus den Token geschätzt.', extra: el, wide: true, cls: 'ai-histdlg', buttons: [{ label: 'Schließen', value: true, primary: true }] });

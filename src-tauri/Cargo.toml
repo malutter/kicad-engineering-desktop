@@ -1,6 +1,6 @@
 [package]
 name = "kicad-engineering-desktop"
-version = "0.3.10"
+version = "0.3.11"
 description = "KiCad Engineering Desktop - Oberfläche (Tauri)"
 edition = "2021"
 
@@ -17,9 +17,14 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rfd = "0.15"
 trash = "5"
-# Claude-API (Bauteil mit KI anlegen): TLS über Windows (Schannel)
+# KI-Zugriff (Bauteil mit KI anlegen): TLS über Windows (Schannel)
 anthropic = { version = "0.5", default-features = false, features = ["native-tls"] }
 tokio = { version = "1", features = ["rt", "time", "macros"] }
+# andere Anbieter als Claude (aiapi.rs): Anfragen, Datenblattseiten als Bild
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "system-proxy"] }
+base64 = "0.23"
+hayro = "0.10"
+png = "0.18"
 lopdf = { version = "0.48", default-features = false }
 # Vorschaubild für die Kontrolle durch die KI (SVG von kicad-cli als PNG); Text zeichnet KiCad als Linien
 resvg = { version = "0.51", default-features = false }

@@ -698,8 +698,12 @@ const GROUPS: [(&str, &[&str]); 4] = [
 
 // Text je Seite; leer, wenn das PDF keinen lesbaren Text hat
 pub fn page_texts(p: &Path) -> Vec<String> {
+    texts_of(lopdf::Document::load(p).ok())
+}
+
+pub fn texts_of(d: Option<lopdf::Document>) -> Vec<String> {
     let start = std::time::Instant::now();
-    let Ok(d) = lopdf::Document::load(p) else { return Vec::new() };
+    let Some(d) = d else { return Vec::new() };
     let mut v: Vec<String> = d
         .get_pages()
         .keys()

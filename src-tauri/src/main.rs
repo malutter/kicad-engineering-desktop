@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod aiapi;
 mod aichange;
 mod aicheck;
 mod aidraft;
@@ -595,8 +596,8 @@ async fn ai_status(now: String) -> ai::Status {
 }
 
 #[tauri::command]
-async fn ai_set_key(key: String) -> Result<(), String> {
-    ai::set_key(&key)
+async fn ai_set_key(provider: String, key: String) -> Result<(), String> {
+    ai::set_key(&provider, &key)
 }
 
 // eigener Thread: Die Aufrufe warten auf das Netz und bringen ihre eigene Laufzeitumgebung mit
@@ -605,7 +606,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 }
 
 fn ai_failed(message: String) -> ai::AiError {
-    ai::AiError { code: "api".into(), detail: message }
+    ai::AiError { code: "api".into(), detail: message, ..Default::default() }
 }
 
 #[tauri::command]

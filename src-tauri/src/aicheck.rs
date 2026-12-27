@@ -195,7 +195,7 @@ pub(crate) fn run(meter: &mut Meter, q: &Query, base_url: Option<&str>) -> Resul
     let start = std::time::Instant::now();
     let lib = Path::new(&q.lib);
     meter.step("start", "run", "");
-    let key = ai::load_key()?;
+    ai::provider().check_key()?;
     let props = aipart::part_props(lib, &q.library, &q.symbol).map_err(|e| err("open", e))?;
     let block = aipart::symbol_block(lib, &q.library, &q.symbol).map_err(|e| err("open", e))?;
     let pins = aipart::pins_of(&block);
@@ -215,7 +215,7 @@ pub(crate) fn run(meter: &mut Meter, q: &Query, base_url: Option<&str>) -> Resul
     ai::check_cancel(meter.id)?;
     let pages = sheet.as_ref().and_then(|p| aipart::pdf_pages(p)).unwrap_or(0);
     let texts = sheet.as_ref().map(|p| aifind::page_texts(p)).unwrap_or_default();
-    meter.step("datasheet", if sheet.is_some() { "ok" } else { "warn" }, if sheet.is_some() { "" } else { "Kein Datenblatt gefunden. Die KI sucht beim Hersteller." });
+    meter.step("datasheet", if sheet.is_some() { "ok" } else { "warn" }, if sheet.is_some() { "" } else { if ai::provider().style == crate::aiapi::Style::Claude { "Kein Datenblatt gefunden. Die KI sucht beim Hersteller." } else { "Kein Datenblatt gefunden" } });
 
     meter.step("ai", "run", "");
     let mut blocks: Vec<ContentBlockParam> = Vec::new();
@@ -247,7 +247,7 @@ pub(crate) fn run(meter: &mut Meter, q: &Query, base_url: Option<&str>) -> Resul
     blocks.push(ask.into());
 
     let cache = || CacheControl::from(CacheControlEphemeral::new());
-    let client = ai::client(&key, base_url)?;
+    let client = ai::client(m, base_url)?;
     let rt = ai::runtime()?;
     let mut params = MessageCreateParams::new(m.id, [MessageParam::user(blocks)], ai::MAX_TOKENS)
         .system(vec![TextBlockParam::new(system).cache_control(cache())])

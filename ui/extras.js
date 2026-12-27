@@ -543,7 +543,7 @@ const SettingsPage = {
     };
     await autoPrices();
 
-    // Zugang zur Claude-API (ui/ai.js)
+    // Zugang zur KI (ui/ai.js)
     await AiPart.settings({ sec, srow, wide, say, group, btn });
 
     // Version und Updates

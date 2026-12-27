@@ -226,7 +226,7 @@ pub(crate) fn run(meter: &mut Meter, q: &Query, base_url: Option<&str>) -> Resul
 
     // sonst sucht die KI
     let (part, own) = if alt { part_text(q)? } else { Default::default() };
-    let key = ai::load_key()?;
+    ai::provider().check_key()?;
     let (system, ask) = if alt {
         meter.log(format!("Sucht Alternativen zu {}", q.symbol));
         (alternatives_system(q.slot, q.lang == "en"), format!("{}\n\nGesucht: {}. Quelle", part, q.slot))
@@ -236,7 +236,7 @@ pub(crate) fn run(meter: &mut Meter, q: &Query, base_url: Option<&str>) -> Resul
     let m = ai::fixed_model().unwrap_or(ai::LIGHT);
     meter.check_estimate(meter.usd() + m.estimate((system.len() + ask.len()) as f64 / 3.2 + 1500.0, 3.0, 1200.0))?;
     let cache = || CacheControl::from(CacheControlEphemeral::new());
-    let client = ai::client(&key, base_url)?;
+    let client = ai::client(m, base_url)?;
     let rt = ai::runtime()?;
     let mut params = MessageCreateParams::new(m.id, [MessageParam::user(ask)], 16_000)
         .system(vec![TextBlockParam::new(system).cache_control(cache())])

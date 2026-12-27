@@ -683,9 +683,10 @@ pub fn run(meter: &mut Meter, ctx: &mut Context, old: &Draft, wish: &str, base_u
         return Err(err("declined", "Bitte den Wunsch in höchstens 2000 Zeichen beschreiben."));
     }
     meter.step("start", "run", "");
-    let key = ai::load_key()?;
-    // Einstellung zuerst; bei automatischer Wahl das Modell der Neuanlage, zum Zeichnen aber nicht Haiku
-    let m = ctx.chosen.or_else(ai::fixed_model).unwrap_or(if ctx.model.id == ai::LIGHT.id { ai::NORMAL } else { ctx.model });
+    // Einstellung zuerst; bei automatischer Wahl das Claude-Modell der Neuanlage, zum Zeichnen aber nicht Haiku
+    let auto = if ctx.model.id == ai::LIGHT.id || !ctx.model.claude() { ai::NORMAL } else { ctx.model };
+    let m = ctx.chosen.or_else(ai::fixed_model).unwrap_or(auto);
+    m.provider().check_key()?;
     ctx.order.stage = ai::work_dir().join(meter.id.to_string()).join("stage");
     let fp = staged_footprint(old).map_err(|e| err("file", e))?;
     let (_, nodes) = symbol_nodes(&old.block);
@@ -714,7 +715,7 @@ pub fn run(meter: &mut Meter, ctx: &mut Context, old: &Draft, wish: &str, base_u
     let mut blocks: Vec<ContentBlockParam> = [&old.symbol_svg, &old.footprint_svg].into_iter().filter(|s| !s.is_empty()).filter_map(|s| picture(s)).map(Into::into).collect();
     blocks.push(text.into());
     let cache = || CacheControl::from(CacheControlEphemeral::new());
-    let client = ai::client(&key, base_url)?;
+    let client = ai::client(m, base_url)?;
     let rt = ai::runtime()?;
     let mut params = MessageCreateParams::new(m.id, [MessageParam::user(blocks)], ai::MAX_TOKENS)
         .system(vec![TextBlockParam::new(system).cache_control(cache())])

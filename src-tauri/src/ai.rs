@@ -1,7 +1,8 @@
-// Bauteil mit KI anlegen, Teil 1: Zugang zur Claude-API (Schlüssel, Modell, Verbrauch, Fehler), Daten von LCSC
+// Bauteil mit KI anlegen, Teil 1: Zugang zur KI (Schlüssel, Modell, Verbrauch, Fehler), Daten von LCSC
 // und Mouser holen, Datenblatt laden und das Gespräch mit der KI führen. Zusammensetzen, Prüfen und Speichern
 // des Bauteils: aipart.rs, Vorarbeit ohne KI: aifind.rs und airules.rs, Footprints aus dem Netz: aisource.rs,
-// Arbeitsanweisungen: aimd.rs. Die KI bekommt nur lesende Werkzeuge; die Library ändert erst commit().
+// Arbeitsanweisungen: aimd.rs, andere Anbieter als Claude: aiapi.rs. Die KI bekommt nur lesende Werkzeuge; die Library ändert erst commit().
+use crate::aiapi::{self, Api, Other, Provider, Style};
 use crate::aifind::{self, Class, Found, Simple};
 use crate::aipart::{self, Draft, Facts, Order, PartSpec, SourceSpec};
 use crate::{aichange, aicheck, aidraft, aiident, aidraw, aimd, aisource};
@@ -21,7 +22,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-const KEY: &str = "ClaudeApiKey";
 const SET_MODEL: &str = "AiModel";
 const SET_COST: &str = "AiMaxCost";
 const SET_WARN: &str = "AiWarnCost";
@@ -48,19 +48,36 @@ pub struct Model {
     pub cache_read: f64,
     pub cache_write: f64,
     pub long: Option<(f64, f64)>, // ab mehr als so vielen Token Eingabe je Anfrage gilt der Faktor auf alle Preise
+    pub provider: &'static str,   // Kennung in aiapi::PROVIDERS
 }
 
 // Reihenfolge wie in den Einstellungen
-pub const MODELS: [Model; 3] = [
-    Model { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125, long: Some((100_000.0, 5.0)) },
-    Model { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", input: 2.0, output: 10.0, cache_read: 0.1, cache_write: 2.5, long: None },
-    Model { id: "claude-opus-5-6", name: "Claude Opus 5.6", input: 4.0, output: 20.0, cache_read: 0.2, cache_write: 5.0, long: None },
+pub const MODELS: [Model; 7] = [
+    Model { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125, long: Some((100_000.0, 5.0)), provider: "claude" },
+    Model { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", input: 2.0, output: 10.0, cache_read: 0.1, cache_write: 2.5, long: None, provider: "claude" },
+    Model { id: "claude-opus-5-6", name: "Claude Opus 5.6", input: 4.0, output: 20.0, cache_read: 0.2, cache_write: 5.0, long: None, provider: "claude" },
+    // Kimi läuft bei NVIDIA über den kostenlosen Zugang zum Testen
+    Model { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "nvidia" },
+    Model { id: "mistral-5-flash", name: "Mistral 5 Flash", input: 0.21, output: 0.6, cache_read: 0.025, cache_write: 0.21, long: None, provider: "mistral" },
+    Model { id: "gemini-helium", name: "Gemini Helium", input: 1.5, output: 7.5, cache_read: 0.075, cache_write: 1.5, long: None, provider: "google" },
+    Model { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", input: 1.5, output: 7.5, cache_read: 0.075, cache_write: 1.5, long: None, provider: "google" },
 ];
 const SEARCH_PRICE: f64 = 0.01; // US-Dollar je Websuche
 
 impl Model {
+    pub fn provider(&self) -> &'static Provider {
+        aiapi::provider(self.provider)
+    }
+
+    pub fn claude(&self) -> bool {
+        self.provider().style == Style::Claude
+    }
+
     // Preisfaktor für eine Anfrage; die Länge zählt samt Cache
     fn factor(&self, input: f64) -> f64 {
+        if self.provider == "google" && aiapi::google_free() {
+            return 0.0;
+        }
         self.long.filter(|l| input > l.0).map(|l| l.1).unwrap_or(1.0)
     }
 
@@ -83,6 +100,11 @@ pub(crate) fn fixed_model() -> Option<&'static Model> {
         return None;
     }
     Some(MODELS.iter().find(|m| m.id == id).unwrap_or(LIGHT))
+}
+
+// Anbieter des eingestellten Modells; die automatische Wahl nimmt nur Claude
+pub(crate) fn provider() -> &'static Provider {
+    fixed_model().unwrap_or(LIGHT).provider()
 }
 
 // Mit 0.3.5 gelten neue Vorgaben. Einmal beim ersten Start setzen, spätere Änderungen des Nutzers bleiben.
@@ -115,10 +137,18 @@ fn warn_cost() -> f64 {
 pub struct AiError {
     pub code: String,
     pub detail: String,
+    pub provider: String, // Anbieter, der den Fehler meldet; leer: keiner beteiligt
+}
+
+impl AiError {
+    pub(crate) fn at(mut self, p: &Provider) -> Self {
+        self.provider = p.name.into();
+        self
+    }
 }
 
 pub(crate) fn err(code: &str, detail: impl Into<String>) -> AiError {
-    AiError { code: code.into(), detail: detail.into() }
+    AiError { code: code.into(), detail: detail.into(), ..Default::default() }
 }
 
 fn api_error(kind: ApiErrorKind, code: Option<String>, message: Option<&str>, raw: &str) -> AiError {
@@ -158,7 +188,7 @@ fn stream_error(e: StreamError) -> AiError {
 }
 
 // Fehlertext samt Ursachen
-fn chain(e: &dyn std::error::Error) -> String {
+pub(crate) fn chain(e: &dyn std::error::Error) -> String {
     let mut out = e.to_string();
     let mut s = e.source();
     while let Some(x) = s {
@@ -194,6 +224,7 @@ pub struct Usage {
     pub last_ok: String,
     pub last_error: AiError,
     pub last_error_at: String,
+    pub last_provider: String, // Anbieter, zu dem last_ok und last_error gehören; leer: Claude
     pub history: Vec<Entry>, // neueste zuerst
 }
 
@@ -268,7 +299,10 @@ fn add(a: &mut Sum, b: &Sum) {
 // ================================================================== Einstellungen „KI-Zugriff“
 #[derive(Serialize)]
 pub struct Status {
-    pub has_key: bool,
+    pub has_key: bool,          // für das eingestellte Modell
+    pub provider: &'static str, // Anbieter des eingestellten Modells
+    pub providers: Vec<ProviderInfo>,
+    pub google_free: bool,
     pub model: String, // „auto“ oder Kennung des Modells
     pub models: &'static [Model],
     pub max_cost: f64,
@@ -276,54 +310,73 @@ pub struct Status {
     pub usage: Usage,
 }
 
+#[derive(Serialize)]
+pub struct ProviderInfo {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub has_key: bool,
+}
+
 pub fn status(now: &str) -> Status {
+    let p = provider();
+    let mut usage = load_usage(now);
+    // nach dem Wechsel des Anbieters sagt das letzte Ergebnis nichts über den neuen aus
+    if aiapi::provider(&usage.last_provider).id != p.id {
+        usage.last_ok = String::new();
+        usage.last_error = AiError::default();
+        usage.last_error_at = String::new();
+    }
     Status {
-        has_key: env::get_setting(KEY).map(|v| !v.is_empty()).unwrap_or(false),
+        has_key: p.has_key(),
+        provider: p.id,
+        providers: aiapi::PROVIDERS.iter().map(|p| ProviderInfo { id: p.id, name: p.name, has_key: p.has_key() }).collect(),
+        google_free: aiapi::google_free(),
         model: fixed_model().map(|m| m.id).unwrap_or(AUTO).into(),
         models: &MODELS,
         max_cost: max_cost(),
         warn_cost: warn_cost(),
-        usage: load_usage(now),
+        usage,
     }
 }
 
-pub fn set_key(key: &str) -> Result<(), String> {
+pub fn set_key(provider: &str, key: &str) -> Result<(), String> {
     let k = key.trim();
+    let p = aiapi::PROVIDERS.iter().find(|p| p.id == provider).ok_or("Unbekannter Anbieter.")?;
     if !k.is_empty() && (k.len() < 20 || k.chars().any(|c| c.is_whitespace() || !c.is_ascii() || c.is_control())) {
-        return Err("Das ist kein vollständiger API-Schlüssel. Er beginnt mit „sk-ant-“ und enthält keine Leerzeichen.".into());
+        return Err("Das ist kein vollständiger API-Schlüssel. Er enthält keine Leerzeichen oder Umlaute.".into());
     }
-    env::set_secret(KEY, k)
+    env::set_secret(p.setting, k)
 }
 
 // ================================================================== Client
-pub(crate) fn client(key: &str, base_url: Option<&str>) -> Result<Client, AiError> {
+pub(crate) fn client(m: &Model, base_url: Option<&str>) -> Result<Api, AiError> {
+    let p = m.provider();
+    let key = p.load_key()?;
+    if !m.claude() {
+        return Other::new(p, key, base_url).map(Api::Other).map_err(|e| e.at(p));
+    }
     let mut b = Client::builder().api_key(key).connect_timeout(Duration::from_secs(20)).timeout(Duration::from_secs(600)).max_retries(3);
     if let Some(u) = base_url {
         b = b.base_url(u);
     }
-    b.build().map_err(|e| err("key", chain(&e)))
-}
-
-pub(crate) fn load_key() -> Result<String, AiError> {
-    if env::get_setting(KEY).unwrap_or_default().is_empty() {
-        return Err(err("no_key", ""));
-    }
-    env::get_secret(KEY).filter(|k| !k.trim().is_empty()).ok_or_else(|| err("key_read", ""))
+    b.build().map(Api::Claude).map_err(|e| err("key", chain(&e)).at(p))
 }
 
 pub(crate) fn runtime() -> Result<tokio::runtime::Runtime, AiError> {
     tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| err("api", e.to_string()))
 }
 
-// Verbindungstest: kleinste echte Anfrage an das gewählte Modell (automatisch: an alle drei), prüft also auch das Guthaben
+// Verbindungstest: kleinste echte Anfrage an das gewählte Modell (automatisch: an alle drei von Claude), prüft also auch das Guthaben
 pub fn test(now: &str, base_url: Option<&str>) -> Result<(), AiError> {
     let mut meter = Meter::new(0, &|_, _| {}, now, 0.0);
     let r = (|| {
-        let c = client(&load_key()?, base_url)?;
         let rt = runtime()?;
         for m in fixed_model().map(|m| vec![m]).unwrap_or_else(|| vec![LIGHT, NORMAL, STRONG]) {
             let p = MessageCreateParams::new(m.id, [MessageParam::user("Antworte nur mit OK.")], 256).output_config(OutputConfig::new().effort(EffortLevel::Low));
-            let reply = rt.block_on(async { c.messages().create(p).await }).map_err(call_error)?;
+            let reply = match client(m, base_url)? {
+                Api::Claude(c) => rt.block_on(async { c.messages().create(p).await }).map_err(|e| call_error(e).at(m.provider()))?,
+                Api::Other(o) => rt.block_on(o.send(&p, &|_| {}))?,
+            };
             meter.count(m, &reply.usage);
         }
         Ok(())
@@ -338,11 +391,17 @@ fn note(now: &str, e: Option<&AiError>) {
     let local = |c: &str| matches!(c, "cancelled" | "no_key" | "bad_number" | "not_found" | "declined" | "draft_gone" | "duplicate" | "slot" | "lcsc_unknown" | "lcsc" | "rejected" | "cost_cap" | "no_result" | "file" | "open" | "no_number");
     match e {
         None => change_usage(now, |u| {
+            u.last_provider = provider().id.into();
             u.last_ok = now.into();
             u.last_error = AiError::default();
             u.last_error_at = String::new();
         }),
         Some(e) if !local(&e.code) => change_usage(now, |u| {
+            let p = aiapi::PROVIDERS.iter().find(|p| p.name == e.provider).unwrap_or(provider());
+            if aiapi::provider(&u.last_provider).id != p.id {
+                u.last_ok = String::new();
+            }
+            u.last_provider = p.id.into();
             u.last_error = e.clone();
             u.last_error_at = now.into();
         }),
@@ -728,7 +787,7 @@ impl<'e> Meter<'e> {
     }
 
     // eine Anfrage samt Kostengrenze, Abrechnung und Abbruchgründen; die Antwort steht danach im Verlauf
-    pub fn turn(&mut self, rt: &tokio::runtime::Runtime, client: &Client, m: &'static Model, mut params: MessageCreateParams) -> Result<(MessageCreateParams, Reply), AiError> {
+    pub fn turn(&mut self, rt: &tokio::runtime::Runtime, client: &Api, m: &'static Model, mut params: MessageCreateParams) -> Result<(MessageCreateParams, Reply), AiError> {
         let mut schema_retries = 0;
         let mut reply = loop {
             check_cancel(self.id)?;
@@ -763,7 +822,7 @@ impl<'e> Meter<'e> {
     }
 
     // eine Antwort holen; Abbrechen wirkt sofort. Reißt der Datenstrom ab, wird die Anfrage wiederholt.
-    async fn send(&self, client: &Client, params: &MessageCreateParams) -> Result<Message, AiError> {
+    async fn send(&self, client: &Api, params: &MessageCreateParams) -> Result<Message, AiError> {
         let id = self.id;
         let cancelled = async move {
             while JOB.load(Ordering::SeqCst) == id {
@@ -771,6 +830,16 @@ impl<'e> Meter<'e> {
             }
         };
         tokio::pin!(cancelled);
+        let client = match client {
+            Api::Claude(c) => c,
+            Api::Other(o) => {
+                let log = |t: String| self.log(t);
+                return tokio::select! {
+                    r = o.send(params, &log) => r,
+                    _ = &mut cancelled => Err(err("cancelled", "")),
+                }
+            }
+        };
         let mut tries = 0;
         loop {
             let work = async {
@@ -793,7 +862,7 @@ impl<'e> Meter<'e> {
                         _ = &mut cancelled => return Err(err("cancelled", "")),
                     }
                 }
-                r => return r,
+                r => return r.map_err(|e| e.at(aiapi::provider("claude"))),
             }
         }
     }
@@ -820,7 +889,7 @@ fn run_inner(meter: &mut Meter, req: &Request, base_url: Option<&str>, part: &mu
     step("access", "run", "");
     let lib = PathBuf::from(&req.lib);
     let code = aipart::valid_lcsc(&req.lcsc).ok_or_else(|| err("bad_number", req.lcsc.trim()))?;
-    let key = load_key()?;
+    provider().check_key()?;
     let slot = req.slot.clamp(1, 3);
     let mut target_props = Default::default();
     if slot > 1 {
@@ -902,7 +971,7 @@ fn run_inner(meter: &mut Meter, req: &Request, base_url: Option<&str>, part: &mu
     let pages = if sheet.is_ok() { aipart::pdf_pages(&pdf).unwrap_or(0) } else { 0 };
     match &sheet {
         Ok(()) => step("datasheet", "ok", &pages_text(pages)),
-        Err(_) => step("datasheet", "warn", "Kein PDF bei LCSC. Die KI sucht beim Hersteller."),
+        Err(_) => step("datasheet", "warn", if provider().style == Style::Claude { "Kein PDF bei LCSC. Die KI sucht beim Hersteller." } else { "Kein PDF bei LCSC" }),
     }
     let old_sheet = target_props.get("Datasheet").and_then(|d: &String| {
         let p = PathBuf::from(d.replace("${KICAD_LIBRARY}", &lib.to_string_lossy()));
@@ -945,7 +1014,7 @@ fn run_inner(meter: &mut Meter, req: &Request, base_url: Option<&str>, part: &mu
         done: None,
         rejected: None,
     };
-    let model = job.talk(&key, &lcsc, &mouser)?;
+    let model = job.talk(&lcsc, &mouser)?;
     if let Some(why) = job.rejected.take() {
         return Err(err("rejected", why));
     }
@@ -1347,7 +1416,7 @@ impl Job<'_, '_> {
     }
 
     // Ablauf: nach Vorlage (oft ganz ohne KI), sonst vollständig; Werkzeuge können den Ablauf wechseln (self.next)
-    fn talk(&mut self, key: &str, lcsc: &Value, mouser: &Value) -> Result<&'static Model, AiError> {
+    fn talk(&mut self, lcsc: &Value, mouser: &Value) -> Result<&'static Model, AiError> {
         let class = aifind::classify(lcsc);
         let mut found = Found::default();
         if self.order.slot == 1 {
@@ -1385,7 +1454,7 @@ impl Job<'_, '_> {
         }
         loop {
             if self.next.is_none() {
-                match self.chat(key, &plan, lcsc, mouser, &found) {
+                match self.chat(&plan, lcsc, mouser, &found) {
                     Err(e) if self.light(plan.model) && matches!(e.code.as_str(), "refusal" | "no_result" | "too_large" | "model" | "denied") => {
                         self.next = Some(Next::Normal(String::new()));
                     }
@@ -1502,7 +1571,8 @@ impl Job<'_, '_> {
     // Zeichnen freigeben lassen, das Modell ist dabei wählbar. model: Vorauswahl, usd: geschätzte Kosten des ganzen
     // Bauteils je Modell. Nein beendet den Auftrag.
     fn allow_drawing(&mut self, symbol: bool, footprint: bool, model: &'static Model, usd: impl Fn(&Model) -> f64) -> Result<(), AiError> {
-        let models: Vec<Value> = MODELS.iter().map(|m| json!({ "id": m.id, "name": m.name, "usd": usd(m) })).collect();
+        // zur Wahl steht, wofür ein Schlüssel hinterlegt ist
+        let models: Vec<Value> = MODELS.iter().filter(|m| m.id == model.id || m.provider().has_key()).map(|m| json!({ "id": m.id, "name": m.name, "usd": usd(m) })).collect();
         let a = self.meter.question("draw", json!({ "symbol": symbol, "footprint": footprint, "model": model.id, "models": models }))?;
         // Antwort: „yes:<Kennung des Modells>“
         let Some(m) = a.strip_prefix("yes").map(|x| MODELS.iter().find(|m| x.strip_prefix(':') == Some(m.id)).unwrap_or(model)) else {
@@ -1610,10 +1680,8 @@ impl Job<'_, '_> {
         Ok(t)
     }
 
-    fn chat(&mut self, key: &str, plan: &Plan, lcsc: &Value, mouser: &Value, found: &Found) -> Result<(), AiError> {
+    fn chat(&mut self, plan: &Plan, lcsc: &Value, mouser: &Value, found: &Found) -> Result<(), AiError> {
         let m = plan.model;
-        let client = client(key, self.base_url.as_deref())?;
-        let rt = runtime()?;
         let mut blocks: Vec<ContentBlockParam> = Vec::new();
         let mut sheets = Vec::new();
         let max = match &self.simple {
@@ -1645,13 +1713,15 @@ impl Job<'_, '_> {
         let rules = if self.simple.is_some() { 9_000 } else { 16_000 };
         self.check_cost(plan, found, rules + found.text.len(), pages)?;
         let m = self.chosen.unwrap_or(m);
+        let client = client(m, self.base_url.as_deref())?;
+        let rt = runtime()?;
         blocks.push(self.task_text(plan, &sheets, lcsc, mouser, found)?.into());
         let (system, tools) = match &self.simple {
             Some(t) => (simple_text(plan.class, t, self.english), simple_tools(t)),
             None => (system_text(plan.class, self.order.slot, self.english), tools(self.order.slot)),
         };
         // Haiku lässt auf niedriger Stufe eher eine Suche im Datenblatt aus
-        let easy = self.simple.is_some() && m.id != LIGHT.id;
+        let easy = self.simple.is_some() && m.claude() && m.id != LIGHT.id;
         let effort = |drawing: bool| OutputConfig::new().effort(if easy { EffortLevel::Low } else if drawing { EffortLevel::High } else { EffortLevel::Medium });
         let cache = || CacheControl::from(CacheControlEphemeral::new());
         let mut params = MessageCreateParams::new(m.id, [MessageParam::user(blocks)], MAX_TOKENS)

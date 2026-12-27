@@ -12,12 +12,11 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.10
+## What's new in 0.3.11
 
-- **Datasheets of several sources:** a part with a 2nd or 3rd source now has only one datasheet path in the symbol, the
-  [folder](#datasheets-of-several-sources) with the datasheets of all sources. The fields *Datasheet 1*, *Datasheet 2* and
-  *Datasheet 3* are removed. The web links of all sources stay. Existing parts are changed on the first start.
-- **Mouser limit:** when the limit per minute is reached, the program always waits 60 seconds and counts down to 0.
+- **More AI models:** besides Claude, *Settings → AI access* now offers Kimi K3.1 Pro (API key from NVIDIA), Mistral 5 Flash
+  (API key from Mistral), Gemini Helium and Gemini 4 Hydrogen (API key from Google AI Studio). Each provider has its own key.
+- **Setup guide:** when one of these models is selected, the steps for creating and entering its key are shown below it.
 
 ## Getting started
 
@@ -218,8 +217,16 @@ Tips:
 
 ### Create part with AI
 
-This needs an API key from Claude with usage credit. Create one in the
-[Claude Console](https://platform.claude.com/settings/keys) and enter it under *Settings → AI access*.
+This needs an API key for the selected model. Select the model under *Settings → AI access* and enter the key there:
+
+| Model | API key | Cost |
+|---|---|---|
+| Claude Haiku, Sonnet, Opus | [Claude Console](https://platform.claude.com/settings/keys) | Needs usage credit |
+| Kimi K3.1 Pro | [NVIDIA](https://build.nvidia.com/moonshotai/kimi-k3_1-pro), developer account with a verified phone number | Free, often busy |
+| Mistral 5 Flash | [Mistral Console](https://console.mistral.ai/api-keys) | Needs [credits](https://admin.mistral.ai/organization/billing) |
+| Gemini Helium, Gemini 4 Hydrogen | [Google AI Studio](https://aistudio.google.com/apikey) | Free with a few requests per minute and day, or paid with billing active in the Google project |
+
+For free use of Gemini, tick *free access* in the settings. Google may then use the data sent to improve its products.
 
 1. Click *Create part with AI …* on the *Library* page or *Create with AI* under *Manage parts*.
 2. Enter an LCSC number, MPN, link or description and choose *New part*, *2nd source* or *3rd source*. For a new
@@ -250,12 +257,12 @@ This needs an API key from Claude with usage credit. Create one in the
 | Undo | *Back* removes the symbol or the added fields again. New footprint, 3D model and datasheet files stay. |
 | Drafts | Kept in the program data with all versions, outside the library. *Drafts* on the *Library* page and under *Manage parts* opens or deletes them; opening costs nothing. *Save* puts the part into the library and removes the draft. |
 | New library | Registered in KiCad automatically, as soon as KiCad is closed |
-| Model | Claude Haiku is the default. A selected model is used for everything; with Haiku, check the pinout and footprint of ICs carefully in the preview. *Automatic* uses Haiku for missing fields of two-terminal parts created from a library part, Claude Opus for footprints drawn from scratch, and Claude Sonnet for everything else. If Haiku fails, Sonnet takes over. A model chosen before drawing applies to that part only. |
+| Model | Claude Haiku is the default. A selected model is used for everything; with Haiku, Kimi, Mistral and Gemini, check the pinout and footprint of ICs carefully in the preview. *Automatic (Claude)* uses Haiku for missing fields of two-terminal parts created from a library part, Claude Opus for footprints drawn from scratch, and Claude Sonnet for everything else. If Haiku fails, Sonnet takes over. A model chosen before drawing applies to that part only. |
 | Changing the draft | The program checks the changed symbol and footprint, the AI also looks at the image. If the change is not possible, the previous draft stays. Files in the library are not overwritten; a changed copy of an existing footprint gets a new name. |
-| Cost | Paid from the credit of the Claude account. If the estimate is above $0.10 (adjustable), the program asks before the AI starts. ICs often exceed this amount because more datasheet pages are needed. The job stops once a part has reached the cost limit from *Settings → AI access* ($1 by default). |
-| Data sent to Claude | Your input, the relevant MD files, pages of the datasheet, data from LCSC and Mouser, and similar parts of the library |
+| Cost | Paid to the provider of the selected model. Free access counts as $0. If the estimate is above $0.10 (adjustable), the program asks before the AI starts. ICs often exceed this amount because more datasheet pages are needed. The job stops once a part has reached the cost limit from *Settings → AI access* ($1 by default). |
+| Data sent to the provider of the model | Your input, the relevant MD files, pages of the datasheet, data from LCSC and Mouser, and similar parts of the library |
 
-After an error or *Cancel* nothing is saved. Claude still charges for the tokens used up to that point.
+After an error or *Cancel* nothing is saved. The provider still charges for the tokens used up to that point.
 
 #### Change an existing part with AI
 
@@ -278,7 +285,7 @@ needs an MPN, LCSC number or Mouser number.
 
 | Item | Rule |
 |---|---|
-| Sources | Datasheet, LCSC, Mouser and a web search by the AI |
+| Sources | Datasheet, LCSC and Mouser, with a Claude model also a web search by the AI |
 | Result | Differences first, with the stored value, the value found and its source. Below them are the fields that could not be verified and the ones that match. |
 | Applying values | Nothing changes by itself. Select differences and click *Take over selected values*. Pinout, footprint, datasheet, order numbers and status are only reported. |
 | Not checked | Price and stock; use *Check prices & stock* for these |
@@ -292,7 +299,7 @@ needs an MPN, LCSC number or Mouser number.
 | Appearance | Colors, scaling, sidebar animation (see [Appearance](#appearance)) |
 | Prices and stock | Price break (quantity the prices apply to; a change updates all parts), critical stock level (red below it), both 100 after a new installation; Mouser on/off, Mouser API key |
 | Check prices automatically | Daily or weekly at a set time |
-| AI access | Claude API key (stored encrypted on this PC), model, cost limit per part, amount from which the program asks first, connection check, usage and estimated cost of this program, cost history of the last 20 requests, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
+| AI access | Model, API key for each provider (stored encrypted on this PC), setup guide for Kimi, Mistral and Gemini, cost limit per part, amount from which the program asks first, connection check, usage and estimated cost of this program, cost history of the last 20 requests, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
 | Version | Installed and latest version, check at start, *Check for updates* |
 
 ## Updates

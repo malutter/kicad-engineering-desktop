@@ -1328,6 +1328,9 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 /* Einstellungen → KI-Zugriff */
 .ai-last { min-width: 0; line-height: 1.5; }
 .srow .s-main > .ai-last { flex: 1; }
+.srow .s-main > .ai-guide { flex: 1; min-width: 0; line-height: 1.5; max-width: 780px; }
+.ai-guide ol { margin: 4px 0; padding-left: 20px; }
+.ai-guide li + li { margin-top: 3px; }
 .dialog.ai-histdlg { width: min(980px, calc(100vw - 40px)); }
 .dialog.ai-histdlg .d-extra { padding: 4px 22px; }
 .ai-hist { max-height: calc(100vh - 300px); overflow: auto; }
