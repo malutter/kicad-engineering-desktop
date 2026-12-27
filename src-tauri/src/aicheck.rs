@@ -45,6 +45,7 @@ pub struct Report {
     pub sheet: String,
     pub usd: f64,
     pub seconds: u64,
+    pub blind: bool, // die KI hat nur Text bekommen, keine Bilder
 }
 
 // Preis und Lager ändern sich täglich und haben mit „Preise & Lager prüfen“ eine eigene Abfrage; die übrigen dienen nur dem Programm
@@ -284,6 +285,7 @@ pub(crate) fn run(meter: &mut Meter, q: &Query, base_url: Option<&str>) -> Resul
                                     sheet: sheet.as_ref().filter(|p| p.starts_with(lib)).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| get("Datasheet URL")),
                                     usd: meter.usd(),
                                     seconds: start.elapsed().as_secs(),
+                                    blind: meter.blind,
                                 });
                             }
                             Err(e) => c.error_result(e),

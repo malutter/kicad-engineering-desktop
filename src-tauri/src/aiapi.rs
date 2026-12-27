@@ -1,7 +1,8 @@
-// Bauteil mit KI anlegen, Teil 11: weitere KI-Anbieter neben Claude (NVIDIA, Mistral, Google Gemini).
+// Bauteil mit KI anlegen, Teil 11: weitere KI-Anbieter neben Claude (NVIDIA, Mistral, Google Gemini,
+// OpenRouter und Ollama auf dem eigenen PC).
 // Der Ablauf in ai.rs, aiident.rs, aicheck.rs und aichange.rs bleibt für alle gleich: Er baut die Anfrage im Format der
 // Claude-API, dieses Modul übersetzt sie für den Anbieter und die Antwort zurück. PDF-Seiten gehen an Gemini als PDF,
-// an NVIDIA und Mistral als Bild mit dem ausgelesenen Text. Eine Websuche gibt es bei Claude und bei Gemini
+// an die übrigen als Bild mit dem ausgelesenen Text. Eine Websuche gibt es bei Claude und bei Gemini
 // mit aktiver Abrechnung.
 use crate::ai::{chain, err, AiError};
 use crate::env;
@@ -12,11 +13,14 @@ use base64::Engine;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
 const MAX_TOKENS: u64 = 64_000; // das Nachdenken zählt mit, deshalb immer die volle Länge
+const GEMMA_TOKENS: u64 = 32_000; // mehr gibt Gemma bei OpenRouter nicht aus
+const LOCAL_TOKENS: u64 = 16_000;
+const LOCAL_CONTEXT: (u64, u64) = (16_384, 131_072); // kleinster und größter Kontext für Ollama
 const SIDE: f32 = 1500.0; // längere Seite eines Seitenbilds in Pixeln
 const TEXT_MAX: usize = 12_000; // Zeichen je Seite
 const WAITS: u32 = 6; // so oft wird ein Limit pro Minute abgewartet
@@ -26,7 +30,8 @@ const FREE: &str = "AiGoogleFree"; // „1“: Google-Projekt ohne Abrechnung, d
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub enum Style {
     Claude,
-    OpenAi, // NVIDIA und Mistral
+    OpenAi, // NVIDIA, Mistral und OpenRouter
+    Ollama,
     Google,
 }
 
@@ -38,11 +43,13 @@ pub struct Provider {
     pub style: Style,
 }
 
-pub static PROVIDERS: [Provider; 4] = [
+pub static PROVIDERS: [Provider; 6] = [
     Provider { id: "claude", name: "Claude", setting: "ClaudeApiKey", base: "", style: Style::Claude },
     Provider { id: "nvidia", name: "NVIDIA", setting: "NvidiaApiKey", base: "https://integrate.api.nvidia.com", style: Style::OpenAi },
     Provider { id: "mistral", name: "Mistral", setting: "MistralApiKey", base: "https://api.mistral.ai", style: Style::OpenAi },
     Provider { id: "google", name: "Google", setting: "GoogleApiKey", base: "https://generativelanguage.googleapis.com", style: Style::Google },
+    Provider { id: "openrouter", name: "OpenRouter", setting: "OpenRouterApiKey", base: "https://openrouter.ai/api", style: Style::OpenAi },
+    Provider { id: "ollama", name: "Ollama", setting: "", base: "http://127.0.0.1:11434", style: Style::Ollama },
 ];
 
 pub fn provider(id: &str) -> &'static Provider {
@@ -54,8 +61,13 @@ pub fn google_free() -> bool {
 }
 
 impl Provider {
+    // läuft auf diesem PC und braucht keinen Schlüssel
+    pub fn local(&self) -> bool {
+        self.style == Style::Ollama
+    }
+
     pub fn has_key(&self) -> bool {
-        env::get_setting(self.setting).is_some_and(|v| !v.is_empty())
+        self.local() || env::get_setting(self.setting).is_some_and(|v| !v.is_empty())
     }
 
     pub fn check_key(&self) -> Result<(), AiError> {
@@ -64,6 +76,9 @@ impl Provider {
 
     pub fn load_key(&self) -> Result<String, AiError> {
         self.check_key()?;
+        if self.local() {
+            return Ok(String::new());
+        }
         env::get_secret(self.setting).filter(|k| !k.trim().is_empty()).ok_or_else(|| err("key_read", "").at(self))
     }
 }
@@ -82,6 +97,8 @@ pub(crate) struct Other {
     said: Mutex<Vec<Value>>, // bisherige Antworten im Format des Anbieters; sie gehen samt Denkspur unverändert zurück
     pages: Mutex<HashMap<u64, Vec<Part>>>, // schon umgewandelte PDFs
     web: AtomicBool,                       // Websuche von Google; aus, wenn der Zugang sie nicht hergibt
+    blind: AtomicBool,                     // der Anbieter nimmt gerade keine Bilder an, es geht nur Text mit
+    context: AtomicU64,                    // Ollama: Kontext dieses Gesprächs, er wächst nur
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -102,20 +119,38 @@ impl From<AiError> for Fail {
     }
 }
 
+const NO_IMAGE: &str = "(Bild fehlt: Der Anbieter nimmt gerade keine Bilder an. Was nur in Zeichnungen steht, meldest du als unsicher und rätst es nicht.)";
+const IMAGE_TOKENS: u64 = 1_200; // ein Seitenbild bei Gemma, eher zu viel als zu wenig
 const NO_WEB: &str = "\n\nEine Websuche gibt es in diesem Auftrag nicht. Was weder im Datenblatt noch in den mitgelieferten Daten oder Suchergebnissen steht, meldest du als unsicher oder nicht gefunden. Webadressen verwendest du nur, wenn sie in den Daten stehen.";
 
 impl Other {
     pub fn new(provider: &'static Provider, key: String, base_url: Option<&str>) -> Result<Self, AiError> {
         // NVIDIA schickt bei langen Antworten minutenlang nichts und trennt nach etwa 300 Sekunden selbst
-        let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(20)).read_timeout(Duration::from_secs(330)).build().map_err(|e| err("api", chain(&e)))?;
-        Ok(Other { provider, http, key, base: base_url.unwrap_or(provider.base).trim_end_matches('/').into(), said: Mutex::default(), pages: Mutex::default(), web: AtomicBool::new(provider.style == Style::Google && !google_free()) })
+        let b = reqwest::Client::builder().connect_timeout(Duration::from_secs(20));
+        // Auf dem eigenen PC kann schon das Lesen der Anfrage viele Minuten dauern
+        let b = if provider.local() { b.no_proxy().read_timeout(Duration::from_secs(1800)) } else { b.read_timeout(Duration::from_secs(330)) };
+        let http = b.build().map_err(|e| err("api", chain(&e)))?;
+        let web = AtomicBool::new(provider.style == Style::Google && !google_free());
+        Ok(Other { provider, http, key, base: base_url.unwrap_or(provider.base).trim_end_matches('/').into(), said: Mutex::default(), pages: Mutex::default(), web, blind: AtomicBool::new(false), context: AtomicU64::new(0) })
+    }
+
+    // Hat die KI in diesem Gespräch nur Text bekommen?
+    pub fn blind(&self) -> bool {
+        self.blind.load(Ordering::SeqCst)
     }
 
     // eine Antwort holen; wartet Limits pro Minute ab und wiederholt abgebrochene Anfragen
     pub async fn send(&self, params: &MessageCreateParams, log: &dyn Fn(String)) -> Result<Message, AiError> {
         let p = serde_json::to_value(params).map_err(|e| err("api", e.to_string()))?;
         let model = p["model"].as_str().unwrap_or("").to_string();
-        let build = || if self.provider.style == Style::Google { self.google_body(&p) } else { self.openai_body(&p) }.to_string();
+        let build = || {
+            match self.provider.style {
+                Style::Google => self.google_body(&p),
+                Style::Ollama => self.ollama_body(&p),
+                _ => self.openai_body(&p),
+            }
+            .to_string()
+        };
         let mut body = build();
         let (mut waits, mut tries) = (0, 0);
         loop {
@@ -129,6 +164,13 @@ impl Other {
                 }
                 Err(f) => f,
             };
+            // Die Inhaltsprüfung von NVIDIA scheitert vor allem an Bildern: noch einmal nur mit Text
+            if f.error.code == "screening" && !self.blind() && body.contains("\"image_url\"") {
+                self.blind.store(true, Ordering::SeqCst);
+                log(format!("{} nimmt gerade keine Bilder an, neuer Versuch nur mit Text", self.provider.name));
+                body = build();
+                continue;
+            }
             // Ohne aktive Abrechnung lehnt Google Anfragen mit Websuche ab. Beim Limit pro Minute erst einmal warten.
             let refused = match f.error.code.as_str() {
                 "api" | "denied" | "quota" => true,
@@ -164,10 +206,20 @@ impl Other {
     }
 
     async fn once(&self, model: &str, body: &str) -> Result<(Value, Message, Vec<String>), Fail> {
-        let google = self.provider.style == Style::Google;
-        let url = if google { format!("{}/v1beta/models/{}:streamGenerateContent?alt=sse", self.base, model) } else { format!("{}/v1/chat/completions", self.base) };
+        let (google, local) = (self.provider.style == Style::Google, self.provider.local());
+        let url = match self.provider.style {
+            Style::Google => format!("{}/v1beta/models/{}:streamGenerateContent?alt=sse", self.base, model),
+            Style::Ollama => format!("{}/api/chat", self.base),
+            _ => format!("{}/v1/chat/completions", self.base),
+        };
         let q = self.http.post(url).header("content-type", "application/json").header("accept", "text/event-stream");
-        let mut r = self.auth(q).body(body.to_string()).send().await.map_err(net)?;
+        let mut r = self.auth(q).body(body.to_string()).send().await.map_err(|e| {
+            let mut f = net(e);
+            if local && f.error.code == "offline" {
+                f.error.code = "local_off".into();
+            }
+            f
+        })?;
         // NVIDIA: Die Anfrage wartet noch, das Ergebnis wird mit ihrer Nummer abgeholt
         let mut polls = 0;
         while r.status().as_u16() == 202 {
@@ -180,20 +232,22 @@ impl Other {
         let status = r.status().as_u16();
         if status != 200 {
             let after = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
-            return Err(failure(status, after, &r.text().await.unwrap_or_default()));
+            let text = r.text().await.unwrap_or_default();
+            return Err(if local { local_failure(status, &text) } else { failure(status, after, &text) });
         }
         let stream = r.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|t| t.contains("event-stream"));
         let mut events = Vec::new();
-        if stream {
+        if stream || local {
+            let read = |line: &[u8]| if local { local_event(line) } else { event(line) };
             let mut buf: Vec<u8> = Vec::new();
             while let Some(c) = r.chunk().await.map_err(net)? {
                 buf.extend_from_slice(&c);
                 while let Some(i) = buf.iter().position(|b| *b == b'\n') {
                     let line: Vec<u8> = buf.drain(..=i).collect();
-                    events.extend(event(&line)?);
+                    events.extend(read(&line)?);
                 }
             }
-            events.extend(event(&buf)?);
+            events.extend(read(&buf)?);
         } else {
             let t = r.text().await.map_err(net)?;
             events.push(serde_json::from_str(&t).map_err(|_| err("incomplete", short(&t)))?);
@@ -209,7 +263,11 @@ impl Other {
     }
 
     fn auth(&self, q: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
-        if self.provider.style == Style::Google { q.header("x-goog-api-key", &self.key) } else { q.bearer_auth(&self.key) }
+        match self.provider.style {
+            Style::Google => q.header("x-goog-api-key", &self.key),
+            Style::Ollama => q,
+            _ => q.bearer_auth(&self.key),
+        }
     }
 
     // Websuche: höchstens so viele Suchen, None: nicht verlangt oder nicht möglich
@@ -233,6 +291,7 @@ impl Other {
         for p in parts {
             match p {
                 Part::Text(t) => out.push(json!({ "type": "text", "text": t })),
+                Part::Image(..) if self.blind() => out.push(json!({ "type": "text", "text": NO_IMAGE })),
                 Part::Image(kind, d) => {
                     let url = format!("data:{};base64,{}", kind, d);
                     out.push(json!({ "type": "image_url", "image_url": { "url": url } }));
@@ -245,6 +304,7 @@ impl Other {
 
     fn openai_body(&self, p: &Value) -> Value {
         let nvidia = self.provider.id == "nvidia";
+        let router = self.provider.id == "openrouter";
         let said = self.said.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut said = said.into_iter();
         let mut msgs = vec![json!({ "role": "system", "content": system(p, None) })];
@@ -263,8 +323,8 @@ impl Other {
                 let all = self.openai_parts(result_parts(&b));
                 if all.iter().all(|x| x["type"] == "text") {
                     msgs.push(json!({ "role": "tool", "tool_call_id": id, "content": texts(&all) }));
-                } else if nvidia {
-                    // Bilder nimmt NVIDIA nur in Nachrichten des Nutzers an
+                } else if self.provider.id != "mistral" {
+                    // Bilder nehmen die übrigen nur in Nachrichten des Nutzers sicher an
                     msgs.push(json!({ "role": "tool", "tool_call_id": id, "content": "Das Ergebnis steht in der nächsten Nachricht." }));
                     rest.extend(all);
                 } else {
@@ -281,10 +341,12 @@ impl Other {
         }
         let tools: Vec<Value> = own_tools(p).map(|t| json!({ "type": "function", "function": { "name": t["name"], "description": t["description"], "parameters": t["input_schema"] } })).collect();
         let model = p["model"].as_str().unwrap_or("");
-        let mut b = json!({ "model": model, "messages": msgs, "max_tokens": MAX_TOKENS, "stream": true });
+        let mut b = json!({ "model": model, "messages": msgs, "max_tokens": if router { GEMMA_TOKENS } else { MAX_TOKENS }, "stream": true });
         if model.starts_with("qwen/") {
             // Qwen kennt keine Stufen, das Nachdenken lässt sich nur abschalten
             b["chat_template_kwargs"] = json!({ "enable_thinking": effort(p) != "low" });
+        } else if router {
+            b["reasoning"] = json!({ "enabled": effort(p) != "low" });
         } else {
             // Kimi bleibt möglichst auf der niedrigen Stufe, sonst trennt NVIDIA die Verbindung häufiger
             b["reasoning_effort"] = match effort(p) {
@@ -298,6 +360,60 @@ impl Other {
         }
         if !tools.is_empty() {
             b["tools"] = json!(tools);
+        }
+        b
+    }
+
+    // Ollama: dieselbe Anfrage in der eigenen Schreibweise, denn nur dort lässt sich der Kontext einstellen. Sonst wären es
+    // auf den meisten PCs 4.096 Token, und Ollama ließe den Anfang der Anfrage stillschweigend weg.
+    fn ollama_body(&self, p: &Value) -> Value {
+        let o = self.openai_body(p);
+        let mut names: HashMap<String, Value> = HashMap::new();
+        let mut size = o["tools"].to_string().chars().count() as u64 / 3;
+        let mut msgs = Vec::new();
+        for m in list(&o["messages"]) {
+            let parts = blocks(&m["content"]);
+            let text = texts(&parts);
+            let images: Vec<&str> = parts.iter().filter_map(|x| x["image_url"]["url"].as_str()).filter_map(|u| u.split_once(";base64,")).map(|x| x.1).collect();
+            size += text.chars().count() as u64 / 3 + images.len() as u64 * IMAGE_TOKENS;
+            let mut n = json!({ "role": m["role"], "content": text });
+            if !images.is_empty() {
+                n["images"] = json!(images);
+            }
+            if let Some(t) = m["reasoning_content"].as_str() {
+                n["thinking"] = json!(t);
+            }
+            let calls: Vec<Value> = list(&m["tool_calls"])
+                .iter()
+                .map(|c| {
+                    let f = &c["function"];
+                    names.insert(c["id"].as_str().unwrap_or("").into(), f["name"].clone());
+                    let args: Value = f["arguments"].as_str().and_then(|a| serde_json::from_str(a).ok()).unwrap_or_else(|| json!({}));
+                    json!({ "id": c["id"], "function": { "name": f["name"], "arguments": args } })
+                })
+                .collect();
+            if !calls.is_empty() {
+                size += json!(calls).to_string().chars().count() as u64 / 3;
+                n["tool_calls"] = json!(calls);
+            }
+            if let Some(id) = m["tool_call_id"].as_str() {
+                n["tool_call_id"] = json!(id);
+                n["tool_name"] = names.get(id).cloned().unwrap_or_default();
+            }
+            msgs.push(n);
+        }
+        // Bei jeder Änderung lädt Ollama das Modell neu, deshalb nur in großen Schritten wachsen
+        let mut context = self.context.load(Ordering::SeqCst).max(LOCAL_CONTEXT.0);
+        while context < size + LOCAL_TOKENS && context < LOCAL_CONTEXT.1 {
+            context *= 2;
+        }
+        self.context.store(context, Ordering::SeqCst);
+        let mut b = json!({
+            "model": o["model"], "messages": msgs, "stream": true, "think": effort(p) != "low", "truncate": false, "shift": false,
+            "keep_alive": "10m", "options": { "num_ctx": context, "num_predict": LOCAL_TOKENS },
+        });
+        if o["tools"].is_array() {
+            b["tools"] = o["tools"].clone();
         }
         b
     }
@@ -515,6 +631,26 @@ fn event(line: &[u8]) -> Result<Option<Value>, Fail> {
     Ok(Some(v))
 }
 
+// eine Zeile von Ollama, umgesetzt in die Form der anderen Dienste
+fn local_event(line: &[u8]) -> Result<Option<Value>, Fail> {
+    let t = String::from_utf8_lossy(line);
+    let t = t.trim();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    let v: Value = serde_json::from_str(t).map_err(|_| err("incomplete", short(t)))?;
+    if v["error"].is_string() {
+        return Err(local_failure(500, t));
+    }
+    let m = &v["message"];
+    let mut e = json!({ "choices": [{ "delta": { "content": m["content"], "reasoning_content": m["thinking"], "tool_calls": m["tool_calls"] } }] });
+    if v["done"] == true {
+        e["choices"][0]["finish_reason"] = json!(v["done_reason"].as_str().filter(|r| !r.is_empty()).unwrap_or("stop"));
+        e["usage"] = json!({ "prompt_tokens": v["prompt_eval_count"], "completion_tokens": v["eval_count"], "prompt_tokens_details": { "cached_tokens": v["prompt_eval_cached_count"] } });
+    }
+    Ok(Some(e))
+}
+
 #[derive(Default)]
 struct Call {
     index: u64,
@@ -528,6 +664,7 @@ fn openai_reply(events: &[Value], turn: usize) -> Result<Reply, Fail> {
     let mut think: Option<Map<String, Value>> = None; // Mistral: Denkspur als eigener Baustein
     let mut think_text = String::new();
     let mut calls: Vec<Call> = Vec::new();
+    let mut details: Vec<Value> = Vec::new(); // OpenRouter: Denkspur in Bausteinen, geht unverändert zurück
     let mut used = Value::Null;
     for e in events {
         if e["usage"].is_object() {
@@ -539,6 +676,7 @@ fn openai_reply(events: &[Value], turn: usize) -> Result<Reply, Fail> {
         }
         let d = if c["delta"].is_object() { &c["delta"] } else { &c["message"] };
         reasoning.push_str(d["reasoning_content"].as_str().or(d["reasoning"].as_str()).unwrap_or(""));
+        details.extend(list(&d["reasoning_details"]).iter().cloned());
         match &d["content"] {
             Value::String(t) => text.push_str(t),
             Value::Array(a) => {
@@ -555,7 +693,7 @@ fn openai_reply(events: &[Value], turn: usize) -> Result<Reply, Fail> {
             _ => {}
         }
         for t in list(&d["tool_calls"]) {
-            let (index, id) = (t["index"].as_u64().unwrap_or(0), t["id"].as_str().filter(|i| *i != "null").unwrap_or(""));
+            let (index, id) = (t["index"].as_u64().or(t["function"]["index"].as_u64()).unwrap_or(0), t["id"].as_str().filter(|i| *i != "null").unwrap_or(""));
             // manche Dienste nummerieren mehrere Aufrufe nicht, dann unterscheidet sie die Kennung
             let i = calls.iter().rposition(|c| c.index == index && (id.is_empty() || c.id.is_empty() || c.id == id)).unwrap_or_else(|| {
                 calls.push(Call { index, ..Default::default() });
@@ -610,7 +748,9 @@ fn openai_reply(events: &[Value], turn: usize) -> Result<Reply, Fail> {
         None if text.is_empty() && raw_calls.is_empty() => json!("(leer)"), // ganz leere Nachrichten lehnen die Dienste ab
         None => json!(text),
     };
-    if !reasoning.is_empty() {
+    if !details.is_empty() {
+        raw["reasoning_details"] = json!(details);
+    } else if !reasoning.is_empty() {
         raw["reasoning_content"] = json!(reasoning);
     }
     if !raw_calls.is_empty() {
@@ -711,6 +851,22 @@ fn net(e: reqwest::Error) -> Fail {
     err(code, chain(&e)).into()
 }
 
+// Ollama nennt den Grund nur im Text
+fn local_failure(status: u16, body: &str) -> Fail {
+    let mut f = failure(status, None, body);
+    let low = body.to_lowercase();
+    f.wait = None;
+    f.error.code = match status {
+        404 => "local_model",
+        _ if low.contains("memory") => "local_memory",
+        413 => "too_large",
+        _ if low.contains("context length") || low.contains("available context") => "too_large",
+        _ => "api",
+    }
+    .into();
+    f
+}
+
 fn failure(status: u16, after: Option<u64>, body: &str) -> Fail {
     let v: Value = serde_json::from_str(body).unwrap_or_default();
     let v = if v.is_array() { v[0].clone() } else { v };
@@ -721,6 +877,8 @@ fn failure(status: u16, after: Option<u64>, body: &str) -> Fail {
     let details = list(&e["details"]);
     let daily = details.iter().flat_map(|d| list(&d["violations"])).any(|x| x["quotaId"].as_str().is_some_and(|q| q.contains("PerDay")));
     let code = match status {
+        _ if low.contains("content safety screening") => "screening",
+        404 if low.contains("data policy") => "policy",
         401 => "key",
         400 if low.contains("api_key_invalid") || low.contains("api key not valid") => "key",
         402 => "credit",
@@ -728,7 +886,7 @@ fn failure(status: u16, after: Option<u64>, body: &str) -> Fail {
         404 | 410 => "model",
         413 => "too_large",
         400 | 422 if low.contains("context length") || low.contains("maximum context") || low.contains("exceeds the maximum number of tokens") || low.contains("too large") => "too_large",
-        429 if daily => "quota",
+        429 if daily || low.contains("per-day") => "quota",
         429 => "rate",
         408 | 504 => "timeout",
         500..=599 => "overloaded",
@@ -1035,6 +1193,77 @@ mod tests {
         assert!(rx.recv().unwrap().0.starts_with("GET /v1/status/ab-1 "));
     }
 
+    // NVIDIA: Die Inhaltsprüfung scheitert an Bildern, dann geht nur der Text mit
+    #[test]
+    fn goes_on_with_text_when_pictures_are_refused() {
+        let ok = sse(&[choice(json!({ "content": "ok" }), Some("stop"))]);
+        for (status, body) in [(503, r#"{"error":{"message":"content safety screening is temporarily unavailable"}}"#), (422, r#"{"error":{"message":"input rejected by content safety screening"}}"#)] {
+            let (url, rx) = server(vec![(status, "", body.into()), (200, SSE, ok.clone()), (status, "", body.into())]);
+            let o = api("nvidia", &url);
+            let (r, log) = send(&o, &params("nvidia/nemotron-3.5-super-vl-120b-a12b"));
+            assert_eq!((r.unwrap().text().as_str(), log.len(), o.blind()), ("ok", 1, true));
+            assert_eq!(images(&rx.recv().unwrap().1["messages"][1]["content"]), 2);
+            let b = rx.recv().unwrap().1;
+            let t = b["messages"][1]["content"].as_str().unwrap();
+            assert!(t.contains("Pin 1 GND") && t.contains("Bild fehlt"));
+            // ohne Bilder gibt es keinen weiteren Versuch
+            let e = send(&o, &params("nvidia/nemotron-3.5-super-vl-120b-a12b")).0.err().unwrap();
+            assert_eq!((e.code.as_str(), e.provider.as_str()), ("screening", "NVIDIA"));
+        }
+    }
+
+    #[test]
+    fn openrouter_keeps_the_reasoning_blocks() {
+        let first = ": OPENROUTER PROCESSING\n\n".to_string() + &sse(&[
+            choice(json!({ "reasoning": "Ich", "reasoning_details": [{ "type": "reasoning.text", "text": "Ich", "index": 0 }] }), None),
+            choice(json!({ "reasoning_details": [{ "type": "reasoning.encrypted", "data": "SIG", "index": 1 }], "tool_calls": [{ "index": 0, "id": "c1", "function": { "name": "read_symbol", "arguments": "{\"symbol\":\"A\"}" } }] }), Some("tool_calls")),
+        ]);
+        let (url, rx) = server(vec![(200, SSE, first), (200, SSE, sse(&[choice(json!({ "content": "ok" }), Some("stop"))]))]);
+        let o = api("openrouter", &url);
+        let p = params("google/gemma-4-31b-it:free");
+        let m = send(&o, &p).0.unwrap();
+        assert_eq!(send(&o, &p.add_message(m.clone()).add_message(results(&m))).0.unwrap().text(), "ok");
+        let b = rx.recv().unwrap().1;
+        assert_eq!((b["reasoning"]["enabled"].as_bool(), b["max_tokens"].as_u64()), (Some(true), Some(32_000)));
+        assert!(b.get("reasoning_effort").is_none() && b.get("stream_options").is_none());
+        let b = rx.recv().unwrap().1;
+        assert_eq!(b["messages"][2]["reasoning_details"][1]["data"], "SIG");
+        assert!(b["messages"][2].get("reasoning_content").is_none());
+        assert_eq!((b["messages"][3]["role"].as_str(), images(&b["messages"][4]["content"])), (Some("tool"), 2));
+    }
+
+    #[test]
+    fn ollama_runs_without_a_key() {
+        let line = |v: Value| format!("{}\n", v);
+        let call = |s: &str| json!({ "function": { "name": "read_symbol", "arguments": { "symbol": s } } });
+        let first = line(json!({ "message": { "role": "assistant", "content": "", "thinking": "Hm" }, "done": false }))
+            + &line(json!({ "message": { "role": "assistant", "content": "", "tool_calls": [{ "id": "a", "function": { "index": 0, "name": "read_symbol", "arguments": { "symbol": "A" } } }, { "id": "b", "function": { "index": 1, "name": "read_symbol", "arguments": { "symbol": "B" } } }] }, "done": false }))
+            + &line(json!({ "message": { "role": "assistant", "content": "" }, "done": true, "done_reason": "stop", "prompt_eval_count": 900, "eval_count": 30 }));
+        let last = line(json!({ "message": { "role": "assistant", "content": "ok" }, "done": true, "done_reason": "stop" }));
+        let nd = "content-type: application/x-ndjson\r\n";
+        let (url, rx) = server(vec![(200, nd, first), (200, nd, last), (404, "", r#"{"error":"model 'gemma4:12b' not found"}"#.into()), (500, "", r#"{"error":"model requires more system memory (9.1 GiB) than is available (4.0 GiB)"}"#.into())]);
+        let o = Other::new(provider("ollama"), String::new(), Some(&url)).unwrap();
+        let p = params("gemma4:12b");
+        let m = send(&o, &p).0.unwrap();
+        assert_eq!((m.stop_reason.as_ref().unwrap().as_str(), m.tool_uses().count(), m.usage.input_tokens), ("tool_use", 2, 900));
+        assert_eq!(send(&o, &p.clone().add_message(m.clone()).add_message(results(&m))).0.unwrap().text(), "ok");
+
+        let (head, b) = rx.recv().unwrap();
+        assert!(head.starts_with("POST /api/chat ") && !head.to_lowercase().contains("authorization"));
+        assert_eq!((b["truncate"].as_bool(), b["think"].as_bool(), b["options"]["num_ctx"].as_u64()), (Some(false), Some(true), Some(32_768)));
+        assert_eq!(b["messages"][1]["images"].as_array().unwrap().len(), 2);
+        assert!(b["messages"][1]["content"].as_str().unwrap().contains("Pin 1 GND"));
+        let b = rx.recv().unwrap().1;
+        assert_eq!((&b["messages"][2]["thinking"], &b["messages"][2]["tool_calls"][1]["function"]), (&json!("Hm"), &call("B")["function"]));
+        assert_eq!((b["messages"][4]["tool_name"].as_str(), b["messages"][4]["content"].as_str()), (Some("read_symbol"), Some("Fehler:\nSymbol fehlt")));
+        assert_eq!(send(&o, &p).0.err().unwrap().code, "local_model");
+        assert_eq!(send(&o, &p).0.err().unwrap().code, "local_memory");
+        // nichts nimmt an: Ollama läuft nicht
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let o = Other::new(provider("ollama"), String::new(), Some(&format!("http://{}", free))).unwrap();
+        assert_eq!(send(&o, &p).0.err().unwrap().code, "local_off");
+    }
+
     #[test]
     fn errors_get_the_right_code() {
         for (status, body, code) in [
@@ -1045,6 +1274,8 @@ mod tests {
             (403, r#"{"title":"Forbidden"}"#, "denied"),
             (404, "404 page not found", "model"),
             (429, r#"{"error":{"message":"x","details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]},{"retryDelay":"9s"}]}}"#, "quota"),
+            (429, r#"{"error":{"message":"Rate limit exceeded: free-models-per-day. Add 10 credits","code":429}}"#, "quota"),
+            (404, r#"{"error":{"message":"No endpoints found matching your data policy (Free model training)","code":404}}"#, "policy"),
             (503, "", "overloaded"),
         ] {
             let f = failure(status, None, body);

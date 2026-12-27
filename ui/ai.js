@@ -16,7 +16,7 @@ const AI_PROVIDERS = {
       ['Dort auf „Generate API Key“ klicken und den Schlüssel kopieren.'],
       ...AI_ENTER,
     ],
-    note: 'Der kostenlose Zugang ist oft ausgelastet. Eine Antwort kann einige Minuten dauern oder abbrechen, das Programm versucht es dann einmal neu.',
+    note: 'Der kostenlose Zugang ist oft ausgelastet. Eine Antwort kann einige Minuten dauern oder abbrechen, das Programm versucht es dann einmal neu. Seit Dezember 2026 lehnt NVIDIA viele Anfragen mit Bildern ab. Das Programm versucht es dann nur mit dem Text des Datenblatts.',
   },
   mistral: {
     name: 'Mistral', key: 'https://console.mistral.ai/api-keys', bill: ['Abrechnung öffnen', 'https://admin.mistral.ai/organization/billing'], hint: '', pay: 'Bezahlt wird über das Guthaben des Kontos bei Mistral.',
@@ -35,6 +35,23 @@ const AI_PROVIDERS = {
     ],
     note: 'Kostenlos sind nur wenige Anfragen pro Minute und Tag möglich, ein Bauteil braucht mehrere. Beim Limit pro Minute wartet das Programm. Im kostenlosen Zugang darf Google die gesendeten Daten zur Verbesserung seiner Produkte verwenden.',
   },
+  openrouter: {
+    name: 'OpenRouter', key: 'https://openrouter.ai/settings/keys', hint: 'sk-or-…', pay: 'Gemma 4 ist dort kostenlos, mit einem Limit pro Tag.',
+    guide: [
+      ['Bei OpenRouter ein kostenloses Konto anlegen. Guthaben ist nicht nötig.', 'API-Schlüssel bei OpenRouter öffnen', 'https://openrouter.ai/settings/keys'],
+      ['Dort einen neuen Schlüssel anlegen und gleich kopieren.'],
+      ...AI_ENTER,
+    ],
+    note: 'Kostenlos sind 20 Anfragen pro Minute und 50 pro Tag, ein Bauteil braucht mehrere. Der kostenlose Zugang verlangt je nach Anbieter, dass er die gesendeten Daten verwenden darf. Das lässt sich in den Datenschutz-Einstellungen von OpenRouter erlauben oder sperren.',
+  },
+  ollama: {
+    name: 'Ollama', local: true, hint: '', pay: '',
+    guide: [
+      ['Ollama installieren und starten.', 'Ollama herunterladen', 'https://ollama.com/download'],
+      ['In der Eingabeaufforderung das Modell laden:'],
+      ['Mit „Verbindung prüfen“ testen. Beim ersten Mal lädt Ollama das Modell in den Speicher.'],
+    ],
+  },
 };
 
 // Abweichungen einzelner Modelle von ihrem Anbieter; price: Hinweis neben der Auswahl
@@ -47,14 +64,23 @@ const AI_MODELS = {
   'nvidia/nemotron-3.5-super-vl-120b-a12b': {
     key: 'https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b',
     guide: nvidiaGuide('Nemotron 3.5 Super VL', 'https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b'),
-    note: 'Nemotron antwortet meist schneller als Kimi, liest Datenblätter aber weniger genau. Es eignet sich eher für einfache Bauteile als für ICs.',
+    note: 'Nemotron antwortet meist schneller als Kimi, liest Datenblätter aber weniger genau. Es eignet sich eher für einfache Bauteile als für ICs. Seit Dezember 2026 lehnt NVIDIA viele Anfragen mit Bildern ab. Das Programm versucht es dann nur mit dem Text des Datenblatts.',
   },
   'qwen/qwen4-35b-a3b': {
     key: 'https://build.nvidia.com/qwen/qwen4-35b-a3b', price: 'nicht kostenlos bei NVIDIA, Kosten werden nicht gezählt',
     guide: nvidiaGuide('Qwen4 35B', 'https://build.nvidia.com/qwen/qwen4-35b-a3b', 'Bei NVIDIA anmelden. Auf der Seite des Modells steht, ob es für das Konto verfügbar ist.'),
-    note: 'NVIDIA bietet für Qwen4 keinen kostenlosen Zugang an, nur einen über Partner. Meldet die Prüfung „Kein Zugriff“ oder „Das Modell ist nicht verfügbar“, ist das Modell für dieses Konto nicht freigeschaltet.',
+    note: 'NVIDIA bietet für Qwen4 keinen kostenlosen Zugang an, nur einen über Partner. Meldet die Prüfung „Kein Zugriff“ oder „Das Modell ist nicht verfügbar“, ist das Modell für dieses Konto nicht freigeschaltet. Seit Dezember 2026 lehnt NVIDIA viele Anfragen mit Bildern ab. Das Programm versucht es dann nur mit dem Text des Datenblatts.',
   },
+  'gemma4:12b': { cmd: 'ollama pull gemma4:12b', note: 'Der Download hat etwa 8 GB. Empfohlen ist eine Grafikkarte mit mindestens 12 GB Speicher. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
+  'gemma4:31b': { cmd: 'ollama pull gemma4:31b', note: 'Der Download hat etwa 20 GB. Empfohlen ist eine Grafikkarte mit mindestens 24 GB Speicher. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
 };
+// Übersicht „Kostenlos nutzen“: [Modell, Weg, Grenze, Eignung]
+const AI_FREE = [
+  ['google/gemma-4-31b-it:free', 'Gemma 4 über OpenRouter', '20 Anfragen pro Minute und 50 pro Tag, ein Bauteil braucht mehrere', 'Schneller Einstieg: Konto ohne Guthaben anlegen, Schlüssel eintragen, fertig.'],
+  ['gemma4:12b', 'Gemma 4 auf dem eigenen PC mit Ollama', 'keine Limits, Download 8 bis 20 GB, braucht eine gute Grafikkarte', 'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.'],
+  ['gemini-helium', 'Gemini über Google AI Studio', 'wenige Anfragen pro Minute und Tag', 'Laut Google dürfen Programme für Nutzer im EWR, in der Schweiz und in Großbritannien nur den bezahlten Zugang verwenden. Ob das auch mit eigenem Schlüssel gilt, ist unklar.'],
+  ['nvidia/nemotron-3.5-super-vl-120b-a12b', 'Nemotron und Kimi bei NVIDIA', 'nur zum Testen gedacht, oft ausgelastet', 'Derzeit unzuverlässig: NVIDIA lehnt viele Anfragen mit Bildern ab, dann fehlen die Zeichnungen aus dem Datenblatt.'],
+];
 const AI_TEST_MAX = 120; // Sekunden, wie TEST_MAX in src-tauri/src/ai.rs
 
 // Fehlercode -> [Titel, Hinweis, Knöpfe], {P} steht für den Anbieter; Knöpfe: settings (KI-Zugriff öffnen), billing (Abrechnung öffnen), show (vorhandenes Bauteil zeigen)
@@ -73,6 +99,12 @@ const AI_ERRORS = {
   api: ['{P} meldet einen Fehler', 'Die Anfrage konnte nicht verarbeitet werden. Die Meldung steht unten.', []],
   timeout: ['Keine Antwort von {P}', 'Die Verbindung wurde wegen Zeitüberschreitung beendet. Bitte erneut versuchen.', []],
   busy: ['{P} ist gerade ausgelastet', 'Innerhalb von 2 Minuten kam keine Antwort. Ob der Schlüssel funktioniert, ist damit noch offen. Bitte später erneut versuchen oder ein anderes Modell wählen.', []],
+  screening: ['Die Inhaltsprüfung von {P} blockiert die Anfrage', '{P} prüft Anfragen auf unerlaubte Inhalte. Diese Prüfung ist gestört oder hat die Anfrage fälschlich abgelehnt. Am Schlüssel und an deiner Eingabe liegt es nicht. Bitte in den Einstellungen ein Modell eines anderen Anbieters wählen.', ['settings']],
+  policy: ['Der Datenschutz im Konto sperrt das Modell', 'Die Datenschutz-Einstellungen im Konto bei {P} lassen den kostenlosen Zugang nicht zu. Sie lassen sich unter openrouter.ai/settings/privacy ändern.', ['settings']],
+  local_off: ['Ollama läuft nicht', 'Auf diesem PC antwortet Ollama nicht. Bitte Ollama installieren oder starten und erneut versuchen.', ['settings']],
+  local_model: ['Das Modell ist noch nicht geladen', 'Ollama kennt das Modell auf diesem PC nicht. Der Befehl zum Laden steht in den Einstellungen unter „KI-Zugriff“.', ['settings']],
+  local_memory: ['Der Speicher reicht für das Modell nicht', 'Bitte andere Programme schließen oder ein kleineres Modell wählen.', ['settings']],
+  local_slow: ['Ollama braucht zu lange', 'Innerhalb von 2 Minuten kam keine Antwort. Vielleicht wird das Modell noch in den Speicher geladen, dann bitte noch einmal prüfen. Kommt wieder nichts, ist der PC für dieses Modell zu langsam.', []],
   incomplete: ['Unvollständige Antwort von {P}', 'Die Verbindung wurde beendet, bevor die Antwort fertig war. Bitte erneut versuchen oder ein anderes Modell wählen.', ['settings']],
   offline: ['Keine Verbindung zu {P}', 'Bitte die Internetverbindung, Firewall und Proxy prüfen.', []],
   cancelled: ['Abgebrochen', 'Die Neuanlage wurde abgebrochen.', []],
@@ -741,6 +773,7 @@ const AiPart = {
       <div class="ai-rsum"><span class="pill ${diff.length ? 'warn' : 'ok'}">${esc(diff.length === 1 ? '1 Abweichung' : `${diff.length} Abweichungen`)}</span><span class="pill info">${esc(`${open.length} nicht prüfbar`)}</span><span class="pill ok">${esc(`${ok.length} stimmen überein`)}</span>
         ${r.sheet ? `<button class="btn small" id="aiSheet">${icon('datasheet')}<span>Datenblatt öffnen</span></button>` : ''}</div>
       ${r.summary ? `<div class="ai-rep selectable" data-no-i18n>${esc(r.summary)}</div>` : ''}
+      ${r.blind ? `<div class="ai-chk warn">${icon('alert')}<span>Die KI kannte nur den Text des Datenblatts, die Zeichnungen fehlten. Bitte Gehäuse und Maße mit dem Datenblatt vergleichen.</span></div>` : ''}
       ${diff.length ? `<div class="ai-h">Abweichungen</div><table class="ai-tab ai-rtab"><thead><tr><th></th><th>Merkmal</th><th>Gespeichert</th><th>Gefunden</th><th>Quelle</th></tr></thead><tbody>${diff.map((x, i) => `<tr><td>${free(x) ? `<input type="checkbox" data-i="${i}" title="Gefundenen Wert übernehmen">` : x.taken ? icon('check') : ''}</td><td>${name(x.name)}</td><td class="selectable" data-no-i18n>${esc(x.stored)}</td><td class="selectable" data-no-i18n><b>${esc(x.found)}</b></td><td class="selectable" data-no-i18n>${why(x)}</td></tr>`).join('')}</tbody></table>` : ''}
       ${open.length ? `<div class="ai-h">Nicht prüfbar</div><table class="ai-tab"><tbody>${open.map(x => `<tr><td>${name(x.name)}</td><td class="selectable" data-no-i18n>${esc(x.stored)}</td><td data-no-i18n>${why(x)}</td></tr>`).join('')}</tbody></table>` : ''}
       ${ok.length ? `<details class="ai-pins"><summary>${esc(`Übereinstimmungen (${ok.length})`)}</summary><table class="ai-tab"><tbody>${ok.map(x => `<tr><td>${name(x.name)}</td><td class="selectable" data-no-i18n>${esc(x.stored)}</td><td data-no-i18n>${why(x)}</td></tr>`).join('')}</tbody></table></details>` : ''}
@@ -882,10 +915,10 @@ const AiPart = {
       const sel = h(`<select class="field s-in">${opts(true)}${opt('auto', 'Automatisch (Claude)')}${opts(false)}</select>`);
       sel.onchange = async () => { await Settings.set('AiModel', sel.value); status(`Modell für die Neuanlage: ${sel.selectedOptions[0].textContent}`); draw(); };
       const m = s.models.find(x => x.id === s.model);
-      const gratis = s.provider === 'nvidia' || s.provider === 'google' && s.google_free;
+      const gratis = ['nvidia', 'openrouter', 'ollama'].includes(s.provider) || s.provider === 'google' && s.google_free;
       const free = h(`<label class="check"><input type="checkbox"${s.google_free ? ' checked' : ''}><span>kostenloser Zugang, im Google-Projekt ist keine Abrechnung aktiv</span></label>`);
       $('input', free).onchange = async e => { await Settings.set('AiGoogleFree', e.target.checked ? '1' : '0'); draw(); };
-      const price = p.price ? p.price : !m ? 'Haiku für fehlende Felder, Opus für selbst gezeichnete Footprints, sonst Sonnet' : gratis ? 'kostenloser Zugang, Kosten werden nicht gezählt'
+      const price = p.price ? p.price : !m ? 'Haiku für fehlende Felder, Opus für selbst gezeichnete Footprints, sonst Sonnet' : p.local ? 'läuft auf diesem PC, kostenlos' : gratis ? 'kostenloser Zugang, Kosten werden nicht gezählt'
         : `$${m.input} / $${m.output} je Million Token Eingabe / Ausgabe${m.long ? `, über ${nf0.format(m.long[0])} Token je Anfrage das ${m.long[1]}-Fache` : ''}`;
       const cap = h(`<input class="field s-in" value="${esc(String(s.max_cost))}" inputmode="decimal" spellcheck="false" autocomplete="off">`);
       cap.addEventListener('keydown', e => { if (e.key === 'Enter') cap.blur(); });
@@ -913,11 +946,12 @@ const AiPart = {
         group(
           srow('Status:', run ? [h('<span class="pill info">wird geprüft …</span>'), h('<span class="muted small" id="aiTestInfo"></span>')]
             : [h(`<span class="pill ${cls}">${esc(text)}</span>`), ...(when && s.has_key ? [say(`Stand: ${when}`)] : []), ...(when && s.has_key && !err && s.usage.last_secs ? [say(s.usage.last_secs === 1 ? 'Antwort nach 1 Sekunde' : `Antwort nach ${s.usage.last_secs} Sekunden`)] : [])], test),
-          srow('API-Schlüssel:', say(s.has_key ? 'hinterlegt, verschlüsselt auf diesem PC' : 'nicht hinterlegt'), btn('key', 'API-Schlüssel …', () => this.editKey(s.provider, s.has_key, draw))),
+          p.local ? srow('API-Schlüssel:', say('nicht nötig')) : srow('API-Schlüssel:', say(s.has_key ? 'hinterlegt, verschlüsselt auf diesem PC' : 'nicht hinterlegt'), btn('key', 'API-Schlüssel …', () => this.editKey(s.provider, s.has_key, draw))),
         ),
         group(
           wide(srow('Modell:', [sel, say(price)])),
           ...(s.provider === 'google' ? [wide(srow('Abrechnung:', free))] : []),
+          wide(srow('Kostenlos:', h(`<a href="#" id="aiFree">${esc('Kostenlose Modelle vergleichen …')}</a>`))),
           ...(p.guide ? [wide(srow('So geht’s:', this.guide(p)))] : []),
           wide(srow('Kostengrenze:', [cap, say('US-Dollar pro Bauteil')])),
           wide(srow('Nachfragen ab:', [warn, say('US-Dollar geschätzt pro Bauteil, vor dem Start der KI')])),
@@ -927,6 +961,7 @@ const AiPart = {
           srow(s.usage.since ? 'Insgesamt:' : 'Verbrauch:', [amount(s.usage.total.usd), say(s.usage.since ? `${cost(s.usage.total)} · seit ${s.usage.since}` : 'noch keine Anfragen')], btn('history', 'Kostenhistorie …', () => this.showHistory(s.usage.history || []))),
         ),
       );
+      $('#aiFree', box).onclick = e => { e.preventDefault(); this.showFree(s.model); };
       if (run) { sel.disabled = true; this.testInfo(); }
       if (err && !run) {
         const b = this.errorBody(err);
@@ -934,6 +969,7 @@ const AiPart = {
       }
       box.appendChild(h(`<div class="hint-text">${paras(gratis ? '' : `Die Beträge sind aus den Token dieses Programms geschätzt. Das Guthaben selbst zeigt nur die Abrechnung bei ${p.name}, ein API-Schlüssel kann es nicht abfragen.`,
         `Sobald ein Bauteil ${this.usd(s.max_cost)} gekostet hat, bricht der Auftrag ab. Braucht das Programm die KI, gehen deine Eingabe, Seiten des Datenblatts, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek an ${p.name}, beim Ändern das Bauteil selbst.`,
+        p.local ? 'Ollama läuft auf diesem PC, diese Daten verlassen ihn nicht.' : '',
         !claude ? `${m.name} übernimmt damit alle Aufgaben, auch ICs und das Zeichnen. Bitte Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.`
           : s.model === 'auto' ? 'Anfragen an Claude Opus 5.6 bewahrt Anthropic 30 Tage auf.' : /opus-5-6/.test(s.model) ? 'Für dieses Modell bewahrt Anthropic Anfragen 30 Tage auf.' : /haiku/.test(s.model) ? 'Claude Haiku übernimmt damit auch ICs und das Zeichnen. Bitte dort Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.' : '',
         claude ? '' : s.provider !== 'google' ? 'Eine Websuche gibt es mit diesem Modell nicht.' : s.google_free ? 'Eine Websuche gibt es im kostenlosen Zugang nicht.'
@@ -969,9 +1005,25 @@ const AiPart = {
     if (a.dataset.t !== text) { a.dataset.t = text; a.textContent = text; }
     b.textContent = time;
   },
+  // Übersicht der kostenlosen Wege
+  async showFree(model) {
+    const el = h(`<div class="ai-hist"><table class="ai-tab ai-free"><thead><tr><th>Weg</th><th>Grenze</th><th>Hinweis</th><th></th></tr></thead>
+      <tbody>${AI_FREE.map(([id, name, limit, fit]) => `<tr><td><b>${esc(name)}</b></td><td>${esc(limit)}</td><td>${esc(fit)}</td><td>${id === model ? '<span class="pill info">ausgewählt</span>' : `<button class="btn" data-id="${esc(id)}"><span>Auswählen</span></button>`}</td></tr>`).join('')}</tbody></table>
+      <div class="hint-text">${paras('Jeder Nutzer trägt seinen eigenen Schlüssel ein. Nach dem Auswählen zeigt der Bereich „KI-Zugriff“ die Schritte dazu.', 'Kostenlose Modelle lesen Datenblätter weniger zuverlässig als die großen bezahlten. Bitte Pinbelegung und Footprint vor dem Speichern immer mit dem Datenblatt vergleichen.')}</div></div>`);
+    $$('button[data-id]', el).forEach(b => {
+      b.onclick = async () => {
+        await Settings.set('AiModel', b.dataset.id);
+        if (b.dataset.id.startsWith('gemini')) await Settings.set('AiGoogleFree', '1');
+        const w = b.closest('.backdrop'), x = w && $('.d-buttons .btn', w);
+        if (x) x.click();
+        this.redraw();
+      };
+    });
+    dialog({ title: 'Kostenlos nutzen', text: 'Diese Modelle legen Bauteile ohne Kosten an.', extra: el, wide: true, cls: 'ai-histdlg', buttons: [{ label: 'Schließen', value: true, primary: true }] });
+  },
   // Kurzanleitung zum gewählten Modell
   guide(p) {
-    return h(`<div class="ai-guide"><ol>${p.guide.map(([t, l, u]) => `<li><span>${esc(t)}</span>${l ? ` <a href="#" data-href="${esc(u)}">${esc(l)}</a>` : ''}</li>`).join('')}</ol>${p.note ? `<div class="muted small">${esc(p.note)}</div>` : ''}</div>`);
+    return h(`<div class="ai-guide"><ol>${p.guide.map(([t, l, u]) => `<li><span>${esc(t)}</span>${l ? ` <a href="#" data-href="${esc(u)}">${esc(l)}</a>` : ''}${p.cmd && /:$/.test(t) ? `<br><code class="mono selectable" data-no-i18n>${esc(p.cmd)}</code>` : ''}</li>`).join('')}</ol>${p.note ? `<div class="muted small">${esc(p.note)}</div>` : ''}</div>`);
   },
   async editKey(id, has, done) {
     const p = this.chosen(this.status);

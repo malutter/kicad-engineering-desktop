@@ -12,13 +12,12 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.12
+## What's new in 0.3.13
 
-- **Two more models:** Nemotron 3.5 Super VL and Qwen4 35B can be selected under *Settings → AI access* and use the same
-  NVIDIA key as Kimi. NVIDIA offers Nemotron for free, but not Qwen4.
-- **Connection check:** for every model, it now shows how long it has been waiting, can be cancelled and stops after
-  2 minutes without a reply.
-- **Web search with Gemini:** with billing active in the Google project, Gemini can search the web, as Claude does.
+- **Free models:** Gemma 4 can be used through OpenRouter or on your own PC with Ollama. *Settings → AI access → Compare free
+  models …* lists all free options with their limits, see [Free use](#free-use).
+- **NVIDIA:** if the content screening of NVIDIA rejects the datasheet images, the program tries again with only the text and
+  marks this in the result. If that fails too, the message names the cause.
 
 ## Getting started
 
@@ -219,7 +218,7 @@ Tips:
 
 ### Create part with AI
 
-This needs an API key for the selected model. Select the model under *Settings → AI access* and enter the key there:
+This needs an API key for the selected model, except for models that run on your own PC. Select the model under *Settings → AI access* and enter the key there:
 
 | Model | API key | Cost |
 |---|---|---|
@@ -227,6 +226,8 @@ This needs an API key for the selected model. Select the model under *Settings �
 | Kimi K3.1 Pro | [NVIDIA](https://build.nvidia.com/moonshotai/kimi-k3_1-pro), developer account with a verified phone number | Free, often busy |
 | Nemotron 3.5 Super VL | [NVIDIA](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b), same key as for Kimi | Free, usually faster than Kimi but less accurate with datasheets |
 | Qwen4 35B | [NVIDIA](https://build.nvidia.com/qwen/qwen4-35b-a3b), same key as for Kimi | Not free at NVIDIA; the account needs access to this model. The program does not count the cost. |
+| Gemma 4 31B (OpenRouter) | [OpenRouter](https://openrouter.ai/settings/keys) | Free, 50 requests per day |
+| Gemma 4 12B or 31B (Ollama) | None, runs on your own PC | Free, no limits |
 | Mistral 5 Flash | [Mistral Console](https://console.mistral.ai/api-keys) | Needs [credits](https://admin.mistral.ai/organization/billing) |
 | Gemini Helium, Gemini 4 Hydrogen | [Google AI Studio](https://aistudio.google.com/apikey) | Free with a few requests per minute and day, or paid with billing active in the Google project |
 
@@ -235,6 +236,22 @@ For free use of Gemini, tick *free access* in the settings. Google may then use 
 Claude and Gemini can search the web. With Gemini, this needs active billing in the Google project: 5,000 searches per
 month are free, after that 1,000 searches cost $14. The program does not count this cost. If Google rejects the web
 search, the program continues without it.
+
+#### Free use
+
+*Settings → AI access → Compare free models …* shows this overview and selects a model. Every user enters their own key.
+
+| Option | Limits | Notes |
+|---|---|---|
+| Gemma 4 through [OpenRouter](https://openrouter.ai/google/gemma-4-31b-it:free) | 20 requests per minute and 50 per day; one part needs several | Quick start: create an account without credits and enter the key. Depending on the provider, free access requires that it may use the data sent. |
+| Gemma 4 on your own PC with [Ollama](https://ollama.com/download) | None | No account and no key. Install Ollama and run `ollama pull gemma4:12b` (about 8 GB, graphics card with 12 GB of memory recommended) or `ollama pull gemma4:31b` (about 20 GB, 24 GB recommended). Datasheets and input stay on the PC. |
+| Gemini through [Google AI Studio](https://aistudio.google.com/apikey) | A few requests per minute and day | According to the [terms of Google](https://ai.google.dev/gemini-api/terms), programs for users in the EEA, Switzerland and the UK may only use paid access. Whether this also applies with your own key is unclear. |
+| Nemotron and Kimi at [NVIDIA](https://build.nvidia.com/) | For testing only, often busy | Since December 2026, NVIDIA has rejected many requests with images. The AI then only gets the text of the datasheet, without drawings. |
+
+Free models read datasheets less reliably than the large paid ones. Always compare pinout and footprint with the datasheet
+before saving.
+
+#### Create a part
 
 1. Click *Create part with AI …* on the *Library* page or *Create with AI* under *Manage parts*.
 2. Enter an LCSC number, MPN, link or description and choose *New part*, *2nd source* or *3rd source*. For a new
@@ -307,7 +324,7 @@ needs an MPN, LCSC number or Mouser number.
 | Appearance | Colors, scaling, sidebar animation (see [Appearance](#appearance)) |
 | Prices and stock | Price break (quantity the prices apply to; a change updates all parts), critical stock level (red below it), both 100 after a new installation; Mouser on/off, Mouser API key |
 | Check prices automatically | Daily or weekly at a set time |
-| AI access | Model, API key for each provider (stored encrypted on this PC), setup guide for the models from NVIDIA, Mistral and Google, cost limit per part, amount from which the program asks first, connection check with waiting time (up to 2 minutes, can be cancelled), usage and estimated cost of this program, cost history of the last 20 requests, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
+| AI access | Model, API key for each provider (stored encrypted on this PC), setup guide for the models from other providers, comparison of the free models, cost limit per part, amount from which the program asks first, connection check with waiting time (up to 2 minutes, can be cancelled), usage and estimated cost of this program, cost history of the last 20 requests, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
 | Version | Installed and latest version, check at start, *Check for updates* |
 
 ## Updates

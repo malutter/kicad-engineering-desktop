@@ -52,7 +52,7 @@ pub struct Model {
 }
 
 // Reihenfolge wie in den Einstellungen
-pub const MODELS: [Model; 9] = [
+pub const MODELS: [Model; 12] = [
     Model { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125, long: Some((100_000.0, 5.0)), provider: "claude" },
     Model { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", input: 2.0, output: 10.0, cache_read: 0.1, cache_write: 2.5, long: None, provider: "claude" },
     Model { id: "claude-opus-5-6", name: "Claude Opus 5.6", input: 4.0, output: 20.0, cache_read: 0.2, cache_write: 5.0, long: None, provider: "claude" },
@@ -63,6 +63,10 @@ pub const MODELS: [Model; 9] = [
     Model { id: "mistral-5-flash", name: "Mistral 5 Flash", input: 0.21, output: 0.6, cache_read: 0.025, cache_write: 0.21, long: None, provider: "mistral" },
     Model { id: "gemini-helium", name: "Gemini Helium", input: 1.5, output: 7.5, cache_read: 0.075, cache_write: 1.5, long: None, provider: "google" },
     Model { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", input: 1.5, output: 7.5, cache_read: 0.075, cache_write: 1.5, long: None, provider: "google" },
+    // kostenlos: Gemma 4 bei OpenRouter und auf dem eigenen PC
+    Model { id: "google/gemma-4-31b-it:free", name: "Gemma 4 31B (OpenRouter)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "openrouter" },
+    Model { id: "gemma4:12b", name: "Gemma 4 12B (Ollama)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
+    Model { id: "gemma4:31b", name: "Gemma 4 31B (Ollama)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
 ];
 const QWEN: &str = "qwen/qwen4-35b-a3b";
 const SEARCH_PRICE: f64 = 0.01; // US-Dollar je Websuche mit Claude; bei Gemini sind 5.000 im Monat frei, sie zählen nicht mit
@@ -351,7 +355,7 @@ pub fn status(now: &str) -> Status {
 
 pub fn set_key(provider: &str, key: &str) -> Result<(), String> {
     let k = key.trim();
-    let p = aiapi::PROVIDERS.iter().find(|p| p.id == provider).ok_or("Unbekannter Anbieter.")?;
+    let p = aiapi::PROVIDERS.iter().find(|p| p.id == provider && !p.local()).ok_or("Unbekannter Anbieter.")?;
     if !k.is_empty() && (k.len() < 20 || k.chars().any(|c| c.is_whitespace() || !c.is_ascii() || c.is_control())) {
         return Err("Das ist kein vollständiger API-Schlüssel. Er enthält keine Leerzeichen oder Umlaute.".into());
     }
@@ -427,7 +431,7 @@ pub(crate) fn ask(m: &Model, api: &Api, id: u64, limit: Duration, log: &dyn Fn(S
         tokio::select! {
             r = reply => r,
             _ = cancelled => Err(err("cancelled", "")),
-            _ = tokio::time::sleep(limit) => Err(err("busy", "").at(m.provider())),
+            _ = tokio::time::sleep(limit) => Err(err(if m.provider().local() { "local_slow" } else { "busy" }, "").at(m.provider())),
         }
     })
 }
@@ -589,7 +593,10 @@ pub fn change(draft: u64, wish: &str, now: &str, base_url: Option<&str>, emit: E
     // auch ein erfolgloser Versuch zählt zu den Kosten des Bauteils
     cur.ctx.usd = meter.usd();
     o.ctx.usd = meter.usd();
-    let new = r?;
+    let mut new = r?;
+    if meter.blind {
+        warn_blind(&mut new);
+    }
     // Die Änderung baut auf dem angezeigten Stand auf. Alle anderen Stände bleiben erhalten.
     o.drafts.push((new, Some(o.current)));
     o.current = o.drafts.len() - 1;
@@ -688,7 +695,10 @@ pub fn run(req: Request, base_url: Option<&str>, emit: Emit) -> Result<Outcome, 
         _ => "new",
     };
     meter.finish(kind, &part, r.as_ref().err());
-    let (draft, mut ctx) = r?;
+    let (mut draft, mut ctx) = r?;
+    if meter.blind {
+        warn_blind(&mut draft);
+    }
     change_usage(&req.now, |u| {
         u.this_month.parts += 1;
         u.total.parts += 1;
@@ -698,6 +708,18 @@ pub fn run(req: Request, base_url: Option<&str>, emit: Emit) -> Result<Outcome, 
     let out = outcome(&o);
     *open_draft() = Some(o);
     Ok(out)
+}
+
+// Hinweis im Prüfergebnis, wenn die KI keine Bilder bekommen hat
+fn warn_blind(d: &mut Draft) {
+    let text = if d.pins.len() > 2 {
+        "Die KI kannte nur den Text des Datenblatts, die Zeichnungen fehlten. Bitte Pinbelegung und Maße genau vergleichen oder das Bauteil mit Gemini oder Claude neu anlegen."
+    } else {
+        "Die KI kannte nur den Text des Datenblatts, die Zeichnungen fehlten. Bitte Gehäuse und Maße mit dem Datenblatt vergleichen."
+    };
+    if !d.checks.iter().any(|c| c.text == text) {
+        d.checks.push(aipart::Check { state: "warn".into(), text: text.into() });
+    }
 }
 
 // gemeintes Bauteil zu einer freien Eingabe finden; ein offener Entwurf bleibt davon unberührt
@@ -738,6 +760,7 @@ pub(crate) struct Meter<'e> {
     spent: Sum,
     pub allowed: f64,        // bis zu diesen Kosten wird nicht mehr nachgefragt
     pub used: Vec<&'static str>, // eingesetzte Modelle
+    pub blind: bool,         // ein Anbieter hat keine Bilder angenommen, die KI kannte nur den Text
 }
 
 pub(crate) struct Reply {
@@ -748,7 +771,7 @@ pub(crate) struct Reply {
 impl<'e> Meter<'e> {
     fn new(id: u64, emit: Emit<'e>, now: &str, before: f64) -> Self {
         let before = if before.is_finite() { before.max(0.0) } else { 0.0 };
-        Meter { id, emit, now: now.into(), before, spent: Sum::default(), allowed: warn_cost().max(before), used: Vec::new() }
+        Meter { id, emit, now: now.into(), before, spent: Sum::default(), allowed: warn_cost().max(before), used: Vec::new(), blind: false }
     }
 
     // Kosten des Bauteils bisher
@@ -853,6 +876,7 @@ impl<'e> Meter<'e> {
             }
             let reply = rt.block_on(self.send(client, &params))?;
             self.count(m, &reply.usage);
+            self.blind |= matches!(client, Api::Other(o) if o.blind());
             if let Some(c) = &reply.container {
                 params = params.container(c.id.clone());
             }
@@ -1622,7 +1646,7 @@ impl Job<'_, '_> {
     // Bauteils je Modell. Nein beendet den Auftrag.
     fn allow_drawing(&mut self, symbol: bool, footprint: bool, model: &'static Model, usd: impl Fn(&Model) -> f64) -> Result<(), AiError> {
         // zur Wahl steht, wofür ein Schlüssel hinterlegt ist
-        let models: Vec<Value> = MODELS.iter().filter(|m| m.id == model.id || m.provider().has_key() && m.id != QWEN).map(|m| json!({ "id": m.id, "name": m.name, "usd": usd(m) })).collect();
+        let models: Vec<Value> = MODELS.iter().filter(|m| m.id == model.id || m.provider().has_key() && !m.provider().local() && m.id != QWEN).map(|m| json!({ "id": m.id, "name": m.name, "usd": usd(m) })).collect();
         let a = self.meter.question("draw", json!({ "symbol": symbol, "footprint": footprint, "model": model.id, "models": models }))?;
         // Antwort: „yes:<Kennung des Modells>“
         let Some(m) = a.strip_prefix("yes").map(|x| MODELS.iter().find(|m| x.strip_prefix(':') == Some(m.id)).unwrap_or(model)) else {
