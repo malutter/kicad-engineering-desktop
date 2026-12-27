@@ -47,9 +47,9 @@ const AI_PROVIDERS = {
   ollama: {
     name: 'Ollama', local: true, hint: '', pay: '',
     guide: [
-      ['Ollama installieren und starten.', 'Ollama herunterladen', 'https://ollama.com/download'],
+      ['Ollama installieren. Das Programm startet es bei Bedarf selbst, ohne Fenster.', 'Ollama herunterladen', 'https://ollama.com/download'],
       ['In der Eingabeaufforderung das Modell laden:'],
-      ['Mit „Verbindung prüfen“ testen. Beim ersten Mal lädt Ollama das Modell in den Speicher.'],
+      ['Mit „Verbindung prüfen“ testen. Ollama lädt das Modell dabei in den Speicher, das kann einige Minuten dauern.'],
     ],
   },
 };
@@ -72,16 +72,21 @@ const AI_MODELS = {
     note: 'NVIDIA bietet für Qwen4 keinen kostenlosen Zugang an, nur einen über Partner. Meldet die Prüfung „Kein Zugriff“ oder „Das Modell ist nicht verfügbar“, ist das Modell für dieses Konto nicht freigeschaltet. Seit Dezember 2026 lehnt NVIDIA viele Anfragen mit Bildern ab. Das Programm versucht es dann nur mit dem Text des Datenblatts.',
   },
   'gemma4:12b': { cmd: 'ollama pull gemma4:12b', note: 'Der Download hat etwa 8 GB. Empfohlen ist eine Grafikkarte mit mindestens 12 GB Speicher. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
+  'ministral-3:14b': { cmd: 'ollama pull ministral-3:14b', note: 'Der Download hat etwa 9 GB. Empfohlen ist eine Grafikkarte mit mindestens 16 GB Speicher. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
+  'qwen3-vl:8b': { cmd: 'ollama pull qwen3-vl:8b', note: 'Der Download hat etwa 6 GB. Empfohlen ist eine Grafikkarte mit mindestens 12 GB Speicher. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
   'gemma4:31b': { cmd: 'ollama pull gemma4:31b', note: 'Der Download hat etwa 20 GB. Empfohlen ist eine Grafikkarte mit mindestens 24 GB Speicher. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
 };
 // Übersicht „Kostenlos nutzen“: [Modell, Weg, Grenze, Eignung]
 const AI_FREE = [
   ['google/gemma-4-31b-it:free', 'Gemma 4 über OpenRouter', '20 Anfragen pro Minute und 50 pro Tag, ein Bauteil braucht mehrere', 'Schneller Einstieg: Konto ohne Guthaben anlegen, Schlüssel eintragen, fertig.'],
   ['gemma4:12b', 'Gemma 4 auf dem eigenen PC mit Ollama', 'keine Limits, Download 8 bis 20 GB, braucht eine gute Grafikkarte', 'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.'],
+  ['ministral-3:14b', 'Ministral 3 14B auf dem eigenen PC mit Ollama', 'keine Limits, Download etwa 9 GB, Grafikkarte mit 16 GB empfohlen', 'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.'],
+  ['qwen3-vl:8b', 'Qwen3-VL 8B auf dem eigenen PC mit Ollama', 'keine Limits, Download etwa 6 GB, Grafikkarte mit 12 GB empfohlen', 'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.'],
   ['gemini-helium', 'Gemini über Google AI Studio', 'wenige Anfragen pro Minute und Tag', 'Laut Google dürfen Programme für Nutzer im EWR, in der Schweiz und in Großbritannien nur den bezahlten Zugang verwenden. Ob das auch mit eigenem Schlüssel gilt, ist unklar.'],
   ['nvidia/nemotron-3.5-super-vl-120b-a12b', 'Nemotron und Kimi bei NVIDIA', 'nur zum Testen gedacht, oft ausgelastet', 'Derzeit unzuverlässig: NVIDIA lehnt viele Anfragen mit Bildern ab, dann fehlen die Zeichnungen aus dem Datenblatt.'],
 ];
-const AI_TEST_MAX = 120; // Sekunden, wie TEST_MAX in src-tauri/src/ai.rs
+const AI_TEST_MAX = 120, AI_TEST_LOCAL = 300; // Sekunden, wie TEST_MAX und TEST_LOCAL in src-tauri/src/ai.rs
+const AI_FILES = ['pdf', 'png', 'jpg', 'jpeg', 'txt', 'md', 'csv'], AI_FILES_MAX = 8; // eigene Dateien, wie in src-tauri/src/aiown.rs
 
 // Fehlercode -> [Titel, Hinweis, Knöpfe], {P} steht für den Anbieter; Knöpfe: settings (KI-Zugriff öffnen), billing (Abrechnung öffnen), show (vorhandenes Bauteil zeigen)
 const AI_ERRORS = {
@@ -102,10 +107,12 @@ const AI_ERRORS = {
   busy: ['{P} ist gerade ausgelastet', 'Innerhalb von 2 Minuten kam keine Antwort. Ob der Schlüssel funktioniert, ist damit noch offen. Bitte später erneut versuchen oder ein anderes Modell wählen.', []],
   screening: ['Die Inhaltsprüfung von {P} blockiert die Anfrage', '{P} prüft Anfragen auf unerlaubte Inhalte. Diese Prüfung ist gestört oder hat die Anfrage fälschlich abgelehnt. Am Schlüssel und an deiner Eingabe liegt es nicht. Bitte in den Einstellungen ein Modell eines anderen Anbieters wählen.', ['settings']],
   policy: ['Der Datenschutz im Konto sperrt das Modell', 'Die Datenschutz-Einstellungen im Konto bei {P} lassen den kostenlosen Zugang nicht zu. Sie lassen sich unter openrouter.ai/settings/privacy ändern.', ['settings']],
-  local_off: ['Ollama läuft nicht', 'Auf diesem PC antwortet Ollama nicht. Bitte Ollama installieren oder starten und erneut versuchen.', ['settings']],
+  local_missing: ['Ollama ist nicht installiert', 'Das Programm findet Ollama auf diesem PC nicht. Der Link zum Herunterladen steht in den Einstellungen unter „KI-Zugriff“.', ['settings']],
+  local_off: ['Ollama lässt sich nicht starten', 'Das Programm hat Ollama im Hintergrund gestartet, aber keine Antwort bekommen. Bitte Ollama einmal selbst öffnen und erneut versuchen.', ['settings']],
+  bad_call: ['Die Antwort der KI war nicht lesbar', 'Das Modell hat seine Angaben in einem fehlerhaften Format geschickt, auch beim zweiten Versuch. Bitte erneut versuchen oder ein anderes Modell wählen.', ['settings']],
   local_model: ['Das Modell ist noch nicht geladen', 'Ollama kennt das Modell auf diesem PC nicht. Der Befehl zum Laden steht in den Einstellungen unter „KI-Zugriff“.', ['settings']],
   local_memory: ['Der Speicher reicht für das Modell nicht', 'Bitte andere Programme schließen oder ein kleineres Modell wählen.', ['settings']],
-  local_slow: ['Ollama braucht zu lange', 'Innerhalb von 2 Minuten kam keine Antwort. Vielleicht wird das Modell noch in den Speicher geladen, dann bitte noch einmal prüfen. Kommt wieder nichts, ist der PC für dieses Modell zu langsam.', []],
+  local_slow: ['Ollama braucht zu lange', 'Innerhalb von 5 Minuten kam keine Antwort. Vielleicht wird das Modell noch in den Speicher geladen, dann bitte noch einmal prüfen. Kommt wieder nichts, ist der PC für dieses Modell zu langsam.', []],
   incomplete: ['Unvollständige Antwort von {P}', 'Die Verbindung wurde beendet, bevor die Antwort fertig war. Bitte erneut versuchen oder ein anderes Modell wählen.', ['settings']],
   offline: ['Keine Verbindung zu {P}', 'Bitte die Internetverbindung, Firewall und Proxy prüfen.', []],
   cancelled: ['Abgebrochen', 'Die Neuanlage wurde abgebrochen.', []],
@@ -178,7 +185,7 @@ const AiPart = {
   async open(p, into) {
     if (!await this.ready()) return;
     await this.loadDrafts();
-    this.form = { text: '', slot: 1, part: p || null, into: into || '' };
+    this.form = { text: '', slot: 1, part: p || null, into: into || '', files: [] };
     this.frame('Bauteil mit KI anlegen');
     this.showForm();
   },
@@ -263,6 +270,7 @@ const AiPart = {
       <div class="ai-l"><span>Art:</span><div class="seg" id="aiSlot"><button data-n="1">Neuanlage</button><button data-n="2">2. Quelle</button><button data-n="3">3. Quelle</button></div></div>
       <label class="ai-l" id="aiIntoRow"><span>Bibliothek:</span><select class="field" id="aiInto"><option value="">Passend zur Kategorie</option>${LibDesk.symLibs().map(l => `<option data-no-i18n${l === f.into ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
       <div class="ai-pick" id="aiPick"><label class="ai-l"><span>Vorhandenes Bauteil:</span><input class="field" id="aiFind" placeholder="Name, Wert, MPN oder LCSC-Nummer suchen" spellcheck="false" autocomplete="off"></label><div class="ai-list" id="aiList" role="listbox"></div></div>
+      <div class="ai-l ai-own"><span>Eigene Dateien:</span><div><div class="ai-files" id="aiFiles"></div><button class="btn" id="aiAdd">${icon('plus')}<span>Dateien hinzufügen …</span></button><div class="muted small" id="aiOwnHint">${esc(this.ownHint())}</div></div></div>
       <div class="info-box" id="aiInfo"></div>
       <div class="warn-text small ai-err" id="aiErr"></div></div>`);
     const no = $('#aiNo', el), find = $('#aiFind', el), list = $('#aiList', el), err = $('#aiErr', el);
@@ -314,6 +322,7 @@ const AiPart = {
       if (Tools.running) { err.textContent = 'Im Reiter Werkzeuge läuft gerade eine Aufgabe. Bitte warten, bis sie fertig ist.'; return; }
       this.identify();
     };
+    $('#aiAdd', el).onclick = async () => this.addFiles(await invoke('pick_files', { title: 'Dateien für die KI wählen', filter: 'PDF, Bilder und Text', exts: AI_FILES }));
     $$('#aiSlot button', el).forEach(b => b.onclick = () => setSlot(Number(b.dataset.n)));
     find.addEventListener('input', rows);
     no.addEventListener('input', () => { err.textContent = ''; label(); });
@@ -321,7 +330,41 @@ const AiPart = {
     [no, find].forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); start(); } }));
     this.show('form', 'Symbol, Footprint und Felder nach den Angaben des Herstellers', el, [...(this.drafts.length ? [{ label: `Entwürfe (${this.drafts.length}) …`, left: true, fn: () => this.showDrafts() }] : []), { label: 'Bauteil suchen', primary: true, fn: start }, { label: 'Abbrechen', fn: () => this.close() }]);
     setSlot(f.slot);
+    this.drawFiles();
     no.focus(); no.select();
+  },
+  // Eigene Dateien für die KI, per Auswahl oder Ziehen und Ablegen
+  ownHint() {
+    const p = this.provider();
+    return p.local ? 'PDF, Bilder oder Text, zum Beispiel Datenblatt oder Maßzeichnung, auch per Ziehen und Ablegen. Mit Ollama bleiben die Dateien auf diesem PC. In die Bibliothek kommen sie nicht.'
+      : `PDF, Bilder oder Text, zum Beispiel Datenblatt oder Maßzeichnung, auch per Ziehen und Ablegen. Die KI bekommt sie über ${p.name}. In die Bibliothek kommen sie nicht.`;
+  },
+  async addFiles(paths) {
+    const f = this.form, full = `Es sind höchstens ${AI_FILES_MAX} eigene Dateien möglich.`;
+    const add = (paths || []).filter(p => !f.files.some(x => x.path.toLowerCase() === p.toLowerCase()));
+    if (!add.length) return;
+    $('#aiAdd', this.win).disabled = true;
+    let got = [], bad = [];
+    try { got = await invoke('ai_files', { paths: add }); } catch (e) { bad.push(String(e)); }
+    if (this.form !== f || this.view !== 'form') return;
+    $('#aiAdd', this.win).disabled = false;
+    got.forEach(x => {
+      if (x.error) bad.push(`${x.name}: ${I18N.tr(x.error)}`);
+      else if (f.files.length < AI_FILES_MAX) f.files.push(x);
+      else if (!bad.includes(I18N.tr(full))) bad.push(I18N.tr(full));
+    });
+    $('#aiErr', this.win).textContent = bad.join(' ');
+    this.drawFiles();
+  },
+  drawFiles() {
+    const f = this.form, box = $('#aiFiles', this.win);
+    box.innerHTML = '';
+    f.files.forEach(x => {
+      const n = h(`<div class="ai-file">${icon('file')}<span class="ai-fn" data-no-i18n title="${esc(x.path)}">${esc(x.name)}</span><span class="muted small">${esc([x.pages ? (x.pages === 1 ? '1 Seite' : `${x.pages} Seiten`) : '', sizeText(x.size)].filter(Boolean).join(' · '))}</span><button class="icon-btn" title="Datei entfernen">${icon('x')}</button></div>`);
+      $('button', n).onclick = () => { f.files = f.files.filter(y => y !== x); this.drawFiles(); };
+      box.appendChild(n);
+    });
+    $('#aiAdd', this.win).disabled = f.files.length >= AI_FILES_MAX;
   },
 
   // ------------------------------------------------------------ Ablauf
@@ -405,7 +448,7 @@ const AiPart = {
     this.wish = ''; this.wishError = null;
     const x = await this.work(AI_STEPS, this.runSub(), before, () => invoke('ai_start', { req: {
       lib: App.lib, lcsc: this.pick.lcsc, slot: f.slot, library: f.slot === 1 ? '' : f.part.library, symbol: f.slot === 1 ? '' : f.part.symbol, into: f.slot === 1 ? f.into || '' : '',
-      qty: Tools.priceQty(), before, now: fmtDate(Date.now()), lang: this.lang(),
+      qty: Tools.priceQty(), before, now: fmtDate(Date.now()), lang: this.lang(), files: f.files.map(x => x.path),
     } }));
     if (!x) return;
     if (x.bad) { if (x.bad.code === 'cancelled') { this.showForm(); status('Neuanlage mit KI abgebrochen, nichts gespeichert'); } else this.showError(x.bad); return; }
@@ -545,9 +588,13 @@ const AiPart = {
         'Vor dem Speichern siehst du wie immer die Vorschau.',
       ], [{ label: 'Von der KI erstellen lassen', primary: true, fn: () => answer('yes:' + $('#aiDraw', this.win).value) }, stop],
       `<label class="ai-l ai-dm"><span>KI-Modell:</span><select class="field" id="aiDraw">${a.models.map(m => `<option value="${esc(m.id)}"${m.id === a.model ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
-      <div class="muted small ai-c">Die Auswahl gilt nur für dieses Bauteil, die Einstellung bleibt unverändert.</div><div class="muted small ai-c" id="aiDrawUsd"></div>`);
+      <div class="muted small ai-c">Die Auswahl gilt nur für dieses Bauteil, die Einstellung bleibt unverändert.</div><div class="muted small ai-c" id="aiDrawUsd"></div><div class="muted small ai-c" id="aiDrawTo"></div>`);
       const sel = $('#aiDraw', this.win);
-      const upd = () => { $('#aiDrawUsd', this.win).textContent = `Geschätzte Kosten für dieses Bauteil: etwa ${this.usd(a.models.find(m => m.id === sel.value).usd)}`; };
+      const upd = () => { $('#aiDrawUsd', this.win).textContent = `Geschätzte Kosten für dieses Bauteil: etwa ${this.usd(a.models.find(m => m.id === sel.value).usd)}`;
+        // Mit Ollama blieb bisher alles auf diesem PC
+        const to = AI_PROVIDERS[(this.status.models.find(m => m.id === sel.value) || {}).provider];
+        $('#aiDrawTo', this.win).textContent = this.provider().local && to && !to.local ? `Mit diesem Modell gehen Datenblatt, Eingabe und eigene Dateien an ${to.name}.` : '';
+      };
       sel.onchange = upd;
       upd();
     } else {
@@ -700,7 +747,7 @@ const AiPart = {
   async openDrafts() {
     if (!await this.ready(true)) return;
     await this.loadDrafts();
-    this.form = { text: '', slot: 1, part: null, into: '' };
+    this.form = { text: '', slot: 1, part: null, into: '', files: [] };
     this.frame('Bauteil mit KI anlegen');
     this.showDrafts();
   },
@@ -728,7 +775,7 @@ const AiPart = {
     if (this.win !== w) return;
     if (bad) { this.view = 'drafts'; msg.warn('Der Entwurf lässt sich nicht öffnen:\n' + bad.detail); return; }
     const d = r.draft;
-    this.form = { text: r.lcsc, slot: d.slot, part: d.slot === 1 ? null : { library: d.library, symbol: d.symbol }, into: '' };
+    this.form = { text: r.lcsc, slot: d.slot, part: d.slot === 1 ? null : { library: d.library, symbol: d.symbol }, into: '', files: [] };
     this.pick = { lcsc: r.lcsc };
     this.wish = ''; this.wishError = null;
     this.result = r;
@@ -878,7 +925,7 @@ const AiPart = {
       ${(d.uncertain || []).length ? `<div class="ai-h">Unsichere Werte, bitte prüfen</div>${d.uncertain.map(t => `<div class="ai-chk warn">${icon('alert')}<span data-no-i18n>${esc(t)}</span></div>`).join('')}` : ''}
       ${hints.map(t => `<div class="info-box">${esc(t)}</div>`).join('')}</div></div>`);
     this.show('done', this.runSub(), el, [
-      ...(d.existing ? [] : [{ label: 'Weiteres Bauteil', left: true, fn: () => { this.form = { text: '', slot: 1, part: null, into: this.form.into }; this.showForm(); } }]),
+      ...(d.existing ? [] : [{ label: 'Weiteres Bauteil', left: true, fn: () => { this.form = { text: '', slot: 1, part: null, into: this.form.into, files: [] }; this.showForm(); } }]),
       { label: 'Bauteil zeigen', primary: true, fn: () => { this.close(); this.showPart(s.library + ':' + s.symbol); } },
       { label: 'Schließen', fn: () => this.close() },
     ]);
@@ -909,7 +956,7 @@ const AiPart = {
       const when = err ? s.usage.last_error_at : s.usage.last_ok;
       const run = this.testing;
       const test = run ? btn('x', 'Abbrechen', () => { test.disabled = true; invoke('ai_test_cancel'); })
-        : btn('refresh', 'Verbindung prüfen', () => this.test(this.modelName(s), p.name));
+        : btn('refresh', 'Verbindung prüfen', () => this.test(this.modelName(s), p.name, p.local ? AI_TEST_LOCAL : AI_TEST_MAX));
       test.disabled = !run && !s.has_key;
       const opt = (id, name) => `<option value="${esc(id)}"${id === s.model ? ' selected' : ''}>${esc(name)}</option>`;
       const opts = own => s.models.filter(m => (m.provider === 'claude') === own).map(m => opt(m.id, m.name)).join('');
@@ -969,9 +1016,10 @@ const AiPart = {
         box.appendChild(group(wide(srow('Letzter Fehler:', h(`<div class="ai-last">${b.html}</div>`)))));
       }
       box.appendChild(h(`<div class="hint-text">${paras(gratis ? '' : `Die Beträge sind aus den Token dieses Programms geschätzt. Das Guthaben selbst zeigt nur die Abrechnung bei ${p.name}, ein API-Schlüssel kann es nicht abfragen.`,
-        `Sobald ein Bauteil ${this.usd(s.max_cost)} gekostet hat, bricht der Auftrag ab. Braucht das Programm die KI, gehen deine Eingabe, Seiten des Datenblatts, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek an ${p.name}, beim Ändern das Bauteil selbst.`,
+        `Sobald ein Bauteil ${this.usd(s.max_cost)} gekostet hat, bricht der Auftrag ab. Braucht das Programm die KI, gehen deine Eingabe, Seiten des Datenblatts, eigene Dateien, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek an ${p.name}, beim Ändern das Bauteil selbst.`,
         p.local ? 'Ollama läuft auf diesem PC, diese Daten verlassen ihn nicht.' : '',
-        p.local ? 'Nach jedem Auftrag und jeder Prüfung wird der Grafikspeicher wieder freigegeben.' : '',
+        p.local ? 'Antwortet Ollama nicht, startet das Programm es unsichtbar im Hintergrund. Danach läuft es weiter, damit auch andere Programme es nutzen können.' : '',
+        p.local ? 'Das Modell belegt nur während eines Auftrags oder einer Prüfung Speicher. Danach, bei Abbruch und während einer Rückfrage an dich wird es entladen.' : '',
         !claude ? `${m.name} übernimmt damit alle Aufgaben, auch ICs und das Zeichnen. Bitte Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.`
           : s.model === 'auto' ? 'Anfragen an Claude Opus 5.6 bewahrt Anthropic 30 Tage auf.' : /opus-5-6/.test(s.model) ? 'Für dieses Modell bewahrt Anthropic Anfragen 30 Tage auf.' : /haiku/.test(s.model) ? 'Claude Haiku übernimmt damit auch ICs und das Zeichnen. Bitte dort Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.' : '',
         claude ? '' : s.provider !== 'google' ? 'Eine Websuche gibt es mit diesem Modell nicht.' : s.google_free ? 'Eine Websuche gibt es im kostenlosen Zugang nicht.'
@@ -981,9 +1029,9 @@ const AiPart = {
     await draw();
   },
   // Verbindung prüfen; läuft weiter, wenn die Seite gewechselt wird
-  async test(model, name) {
+  async test(model, name, max) {
     if (this.testing) return;
-    const run = this.testing = { start: Date.now(), model, text: '' };
+    const run = this.testing = { start: Date.now(), model, max, text: '' };
     const timer = setInterval(() => this.testInfo(), 500);
     this.redraw();
     let error = null, secs = 0;
@@ -1000,8 +1048,8 @@ const AiPart = {
     const el = $('#aiTestInfo'), run = this.testing;
     if (!el || !run) return;
     const t = n => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
-    const secs = Math.min(AI_TEST_MAX, Math.floor((Date.now() - run.start) / 1000));
-    const text = run.text || `Warte auf Antwort von ${run.model}`, time = `${t(secs)} von höchstens ${t(AI_TEST_MAX)} Minuten`;
+    const secs = Math.min(run.max, Math.floor((Date.now() - run.start) / 1000));
+    const text = run.text || `Warte auf Antwort von ${run.model}`, time = `${t(secs)} von höchstens ${t(run.max)} Minuten`;
     if (!el.firstChild) el.innerHTML = '<span></span><br><span></span>';
     const [a, , b] = el.children;
     if (a.dataset.t !== text) { a.dataset.t = text; a.textContent = text; }

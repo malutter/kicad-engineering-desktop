@@ -4,7 +4,7 @@
 use crate::ai::{self, err, AiError, Meter};
 use crate::aifind::{dense, short_footprint};
 use crate::aipart::{self, arg, children, head, second_arg, Check, Draft, Order, PartSpec, PinRow, Row, Source};
-use crate::{aidraw, aimd, library};
+use crate::{aidraw, aimd, aiown, library};
 use anthropic::types::messages::{
     Base64ImageSourceMediaType, CacheControl, CacheControlEphemeral, ContentBlockParam, EffortLevel, ImageBlockParam, MessageCreateParams, MessageParam, OutputConfig, StopReason, TextBlockParam, ToolResultBlockParam, ToolResultBlockParamContentItem,
     ToolUnion, ToolUseBlock,
@@ -414,7 +414,7 @@ pub fn open(lib: &Path, library: &str, symbol: &str, stage: &Path) -> Result<(Dr
     let code = aipart::valid_lcsc(&get("LCSC"));
     let sheet_url = web(ds).or_else(|| web(get("Datasheet URL"))).or_else(|| code.as_ref().map(|c| format!("https://www.lcsc.com/datasheet/{}.pdf", c))).unwrap_or_default();
     let facts = aipart::Facts { lcsc: code.unwrap_or_default(), model: get("MPN"), maker: get("Manufacturer"), ..Default::default() };
-    let o = Order { lib: lib.into(), facts, slot: 1, target: (library.into(), symbol.into()), new_library: None, sheet, sheet_url, stage: stage.into() };
+    let o = Order { lib: lib.into(), facts, slot: 1, target: (library.into(), symbol.into()), new_library: None, sheet, sheet_url, stage: stage.into(), own: Vec::new() };
     let (s, f) = aipart::render(&o, library, symbol, &fp_ref(&d), &mut d.checks)?;
     d.symbol_svg = s;
     d.footprint_svg = f;
@@ -703,6 +703,7 @@ pub fn run(meter: &mut Meter, ctx: &mut Context, old: &Draft, wish: &str, base_u
         Some(_) => format!("\nDatenblatt: {} Seiten, mit search_datasheet durchsuchbar, als „new“ mit read_datasheet_pages lesbar.\n", ctx.sheet_pages),
         None => "\nEs ist kein Datenblatt geladen.\n".into(),
     });
+    text.push_str(&aiown::list(&ctx.order.own));
     if !old.changes.is_empty() {
         let done: Vec<&str> = old.changes.iter().map(|c| c.name.as_str()).collect();
         text.push_str(&format!("\nSchon umgesetzte Wünsche:\n- {}\n", done.join("\n- ")));
@@ -719,7 +720,7 @@ pub fn run(meter: &mut Meter, ctx: &mut Context, old: &Draft, wish: &str, base_u
     let rt = ai::runtime()?;
     let mut params = MessageCreateParams::new(m.id, [MessageParam::user(blocks)], ai::MAX_TOKENS)
         .system(vec![TextBlockParam::new(system).cache_control(cache())])
-        .tools(tools())
+        .tools(tools().into_iter().chain(aiown::tools(&ctx.order.own)).collect::<Vec<_>>())
         .output_config(OutputConfig::new().effort(EffortLevel::Medium))
         .cache_control(cache());
     meter.step("ai", "run", m.name);
@@ -765,13 +766,14 @@ struct State {
 impl State {
     fn call(&mut self, meter: &Meter, ctx: &Context, old: &Draft, fp: &str, wish: &str, c: &ToolUseBlock) -> Result<ToolResultBlockParam, AiError> {
         let o = &ctx.order;
-        if let Some(r) = ai::look(meter, &o.lib, &ctx.texts, c) {
+        if let Some(r) = ai::look(meter, o, &ctx.texts, c) {
             return Ok(match r {
                 Ok(t) => c.result(t),
                 Err(e) => c.error_result(e),
             });
         }
         Ok(match c.name.as_str() {
+            "read_own_file" if !o.own.is_empty() => aiown::read(meter, c, &o.own),
             "read_datasheet_pages" => match &o.sheet {
                 Some(p) => ai::read_pages(meter, c, p, ctx.sheet_pages),
                 None => c.error_result("Es ist kein Datenblatt geladen."),
@@ -850,7 +852,7 @@ mod tests {
             aipart::write_new(&dest, FOOTPRINT.as_bytes()).unwrap();
         }
         let d = Draft { slot: 1, library: "Regler".into(), symbol: "REG".into(), footprint: "SOT".into(), block: BLOCK.into(), stage, files: if own { vec![(st, dest)] } else { Vec::new() }, fields: props(&symbol_nodes(BLOCK).1), ..Default::default() };
-        let o = Order { lib, facts: Default::default(), slot: 1, target: Default::default(), new_library: None, sheet: None, sheet_url: String::new(), stage: base.join("neu") };
+        let o = Order { lib, facts: Default::default(), slot: 1, target: Default::default(), new_library: None, sheet: None, sheet_url: String::new(), stage: base.join("neu"), own: Vec::new() };
         (o, d)
     }
 

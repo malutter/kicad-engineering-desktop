@@ -652,10 +652,18 @@ const App = {
   async initDrop() {
     const hint = $('#dropHint');
     const ok = paths => (paths || []).find(p => /\.(kicad_sch|kicad_pro)$/i.test(p));
-    await listen('tauri://drag-enter', e => { hint.hidden = !ok(e.payload && e.payload.paths); });
+    // Ist die Eingabe von „Bauteil mit KI anlegen“ offen, gehören die Dateien dorthin
+    const own = () => AiPart.view === 'form' && $('#modalLayer').lastElementChild === AiPart.win;
+    const text = hint.firstElementChild.lastChild, bom = text.textContent;
+    await listen('tauri://drag-enter', e => {
+      const paths = e.payload && e.payload.paths || [];
+      text.textContent = own() ? 'Dateien hier ablegen, die KI wertet sie für das Bauteil aus' : bom;
+      hint.hidden = own() ? !paths.length : !ok(paths);
+    });
     await listen('tauri://drag-leave', () => { hint.hidden = true; });
     await listen('tauri://drag-drop', e => {
       hint.hidden = true;
+      if (own()) { AiPart.addFiles(e.payload && e.payload.paths); return; }
       const f = ok(e.payload && e.payload.paths);
       if (f) Tools.takeBom(f);
     });

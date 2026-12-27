@@ -12,6 +12,7 @@ mod aidraw;
 mod aifind;
 mod aiident;
 mod aimd;
+mod aiown;
 mod aipart;
 mod airules;
 mod aisource;
@@ -24,6 +25,7 @@ mod kicadedit;
 mod libedit;
 mod library;
 mod lifecycle;
+mod ollama;
 mod runner;
 mod sidebuttons;
 
@@ -634,6 +636,12 @@ async fn ai_start(app: AppHandle, req: ai::Request) -> Result<ai::Outcome, ai::A
     blocking(run).await.map_err(ai_failed)?
 }
 
+// eigene Dateien für die KI: Angaben zu jeder Datei und ob sie sich verwenden lässt
+#[tauri::command]
+async fn ai_files(paths: Vec<String>) -> Result<Vec<aiown::Info>, String> {
+    blocking(move || paths.iter().map(|p| aiown::inspect(Path::new(p))).collect()).await
+}
+
 // Eingabe des Nutzers -> mögliche Bauteile, auszuwählen vor ai_start
 #[tauri::command]
 async fn ai_identify(app: AppHandle, req: aiident::Query) -> Result<aiident::Found, ai::AiError> {
@@ -925,6 +933,12 @@ async fn pick_file(window: WebviewWindow, title: String, filter: String, exts: V
         d = d.set_directory(st);
     }
     d.pick_file().map(|p| s(&p))
+}
+
+#[tauri::command]
+async fn pick_files(window: WebviewWindow, title: String, filter: String, exts: Vec<String>) -> Vec<String> {
+    let d = rfd::FileDialog::new().set_title(&title).set_parent(&window).add_filter(&filter, exts.as_slice());
+    d.pick_files().unwrap_or_default().iter().map(|p| s(p)).collect()
 }
 
 #[tauri::command]
@@ -1309,6 +1323,7 @@ fn main() {
             libraries_not_in_kicad,
             pick_folder,
             pick_file,
+            pick_files,
             pick_save,
             run_tool,
             stop_tool,
@@ -1332,6 +1347,7 @@ fn main() {
             ai_test,
             ai_test_cancel,
             ai_start,
+            ai_files,
             ai_identify,
             ai_change,
             ai_check,

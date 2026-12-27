@@ -1,11 +1,11 @@
 // Bauteil mit KI anlegen, Teil 1: Zugang zur KI (Schlüssel, Modell, Verbrauch, Fehler), Daten von LCSC
 // und Mouser holen, Datenblatt laden und das Gespräch mit der KI führen. Zusammensetzen, Prüfen und Speichern
 // des Bauteils: aipart.rs, Vorarbeit ohne KI: aifind.rs und airules.rs, Footprints aus dem Netz: aisource.rs,
-// Arbeitsanweisungen: aimd.rs, andere Anbieter als Claude: aiapi.rs. Die KI bekommt nur lesende Werkzeuge; die Library ändert erst commit().
+// Arbeitsanweisungen: aimd.rs, andere Anbieter als Claude: aiapi.rs, eigene Dateien des Nutzers: aiown.rs. Die KI bekommt nur lesende Werkzeuge; die Library ändert erst commit().
 use crate::aiapi::{self, Api, Other, Provider, Style};
 use crate::aifind::{self, Class, Found, Simple};
 use crate::aipart::{self, Draft, Facts, Order, PartSpec, SourceSpec};
-use crate::{aichange, aicheck, aidraft, aiident, aidraw, aimd, aisource};
+use crate::{aichange, aicheck, aidraft, aiident, aidraw, aimd, aiown, aisource};
 use crate::env;
 use crate::extra;
 use crate::libedit;
@@ -16,6 +16,7 @@ use anthropic::types::messages::{
 use anthropic::{ApiErrorKind, CallError, Client, StreamError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -52,7 +53,7 @@ pub struct Model {
 }
 
 // Reihenfolge wie in den Einstellungen
-pub const MODELS: [Model; 12] = [
+pub const MODELS: [Model; 14] = [
     Model { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125, long: Some((100_000.0, 5.0)), provider: "claude" },
     Model { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", input: 2.0, output: 10.0, cache_read: 0.1, cache_write: 2.5, long: None, provider: "claude" },
     Model { id: "claude-opus-5-6", name: "Claude Opus 5.6", input: 4.0, output: 20.0, cache_read: 0.2, cache_write: 5.0, long: None, provider: "claude" },
@@ -63,9 +64,11 @@ pub const MODELS: [Model; 12] = [
     Model { id: "mistral-5-flash", name: "Mistral 5 Flash", input: 0.21, output: 0.6, cache_read: 0.025, cache_write: 0.21, long: None, provider: "mistral" },
     Model { id: "gemini-helium", name: "Gemini Helium", input: 1.5, output: 7.5, cache_read: 0.075, cache_write: 1.5, long: None, provider: "google" },
     Model { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", input: 1.5, output: 7.5, cache_read: 0.075, cache_write: 1.5, long: None, provider: "google" },
-    // kostenlos: Gemma 4 bei OpenRouter und auf dem eigenen PC
+    // kostenlos: Gemma 4 bei OpenRouter, die übrigen auf dem eigenen PC
     Model { id: "google/gemma-4-31b-it:free", name: "Gemma 4 31B (OpenRouter)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "openrouter" },
     Model { id: "gemma4:12b", name: "Gemma 4 12B (Ollama)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
+    Model { id: "ministral-3:14b", name: "Ministral 3 14B (Ollama)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
+    Model { id: "qwen3-vl:8b", name: "Qwen3-VL 8B (Ollama)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
     Model { id: "gemma4:31b", name: "Gemma 4 31B (Ollama)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
 ];
 const QWEN: &str = "qwen/qwen4-35b-a3b";
@@ -384,6 +387,7 @@ pub(crate) fn runtime() -> Result<tokio::runtime::Runtime, AiError> {
 // Er hat eine eigene Nummer, damit Abbrechen keinen laufenden Auftrag trifft. Ergebnis: Dauer in Sekunden
 static TEST: AtomicU64 = AtomicU64::new(0);
 const TEST_MAX: Duration = Duration::from_secs(120); // wie AI_TEST_MAX in ui/ai.js
+const TEST_LOCAL: Duration = Duration::from_secs(300); // Ollama startet erst und lädt das Modell; wie AI_TEST_LOCAL in ui/ai.js
 
 pub(crate) fn start_test() -> u64 {
     TEST.fetch_add(1, Ordering::SeqCst) + 1
@@ -409,7 +413,7 @@ pub fn test(now: &str, base_url: Option<&str>, emit: Emit) -> Result<u64, AiErro
             emit("ai-test", json!({ "model": m.name, "text": "" }));
             let api = client(m, base_url)?;
             meter.hold(&api, m);
-            let reply = ask(m, &api, id, TEST_MAX.saturating_sub(start.elapsed()), &|t| emit("ai-test", json!({ "model": m.name, "text": t })))?;
+            let reply = ask(m, &api, id, if m.provider().local() { TEST_LOCAL } else { TEST_MAX }.saturating_sub(start.elapsed()), &|t| emit("ai-test", json!({ "model": m.name, "text": t })))?;
             meter.count(m, &reply.usage);
         }
         Ok(start.elapsed().as_secs().max(1))
@@ -489,6 +493,7 @@ pub struct Request {
     pub before: f64,  // Kosten der Bauteilsuche davor
     pub now: String,  // TT.MM.JJJJ HH:MM
     pub lang: String, // de | en: Sprache der Texte für den Nutzer
+    pub files: Vec<String>, // eigene Dateien des Nutzers für die KI
 }
 
 #[derive(Serialize)]
@@ -773,7 +778,7 @@ pub(crate) struct Meter<'e> {
     pub allowed: f64,        // bis zu diesen Kosten wird nicht mehr nachgefragt
     pub used: Vec<&'static str>, // eingesetzte Modelle
     pub blind: bool,         // ein Anbieter hat keine Bilder angenommen, die KI kannte nur den Text
-    held: Vec<aiapi::Hold>,  // Modelle auf diesem PC, am Ende des Auftrags wird ihr Speicher frei
+    held: RefCell<Vec<aiapi::Hold>>, // Modelle auf diesem PC; ihr Speicher wird am Ende des Auftrags und bei Rückfragen frei
 }
 
 pub(crate) struct Reply {
@@ -782,9 +787,9 @@ pub(crate) struct Reply {
 }
 
 impl<'e> Meter<'e> {
-    fn new(id: u64, emit: Emit<'e>, now: &str, before: f64) -> Self {
+    pub(crate) fn new(id: u64, emit: Emit<'e>, now: &str, before: f64) -> Self {
         let before = if before.is_finite() { before.max(0.0) } else { 0.0 };
-        Meter { id, emit, now: now.into(), before, spent: Sum::default(), allowed: warn_cost().max(before), used: Vec::new(), blind: false, held: Vec::new() }
+        Meter { id, emit, now: now.into(), before, spent: Sum::default(), allowed: warn_cost().max(before), used: Vec::new(), blind: false, held: RefCell::default() }
     }
 
     // Kosten des Bauteils bisher
@@ -804,10 +809,11 @@ impl<'e> Meter<'e> {
         self.emit("ai-progress", json!({ "id": self.id, "step": "ai", "state": "log", "text": text.into(), "usd": self.usd() }));
     }
 
-    fn hold(&mut self, client: &Api, m: &Model) {
+    fn hold(&self, client: &Api, m: &Model) {
         if let Api::Other(o) = client {
-            if !self.held.iter().any(|h| h.is(m.id)) {
-                self.held.extend(o.hold(m.id));
+            let mut held = self.held.borrow_mut();
+            if !held.iter().any(|h| h.is(m.id)) {
+                held.extend(o.hold(m.id));
             }
         }
     }
@@ -846,6 +852,8 @@ impl<'e> Meter<'e> {
     // Antwort des Nutzers auf eine Rückfrage
     fn wait_answer(&self, event: &str, data: Value) -> Result<String, AiError> {
         *ANSWER.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        // Solange der Nutzer überlegt, belegt kein Modell Speicher; die nächste Anfrage lädt es wieder
+        self.held.borrow_mut().clear();
         self.emit(event, data);
         loop {
             check_cancel(self.id)?;
@@ -882,7 +890,6 @@ impl<'e> Meter<'e> {
 
     // eine Anfrage samt Kostengrenze, Abrechnung und Abbruchgründen; die Antwort steht danach im Verlauf
     pub fn turn(&mut self, rt: &tokio::runtime::Runtime, client: &Api, m: &'static Model, mut params: MessageCreateParams) -> Result<(MessageCreateParams, Reply), AiError> {
-        self.hold(client, m);
         let mut schema_retries = 0;
         let mut reply = loop {
             check_cancel(self.id)?;
@@ -896,6 +903,7 @@ impl<'e> Meter<'e> {
                 }
                 self.allowed = self.usd() * 2.0;
             }
+            self.hold(client, m);
             let reply = rt.block_on(self.send(client, &params))?;
             self.count(m, &reply.usage);
             self.blind |= matches!(client, Api::Other(o) if o.blind());
@@ -1061,6 +1069,7 @@ fn run_inner(meter: &mut Meter, req: &Request, base_url: Option<&str>, part: &mu
     step("datasheet", "run", "");
     let dir = work_dir().join(id.to_string());
     fs::create_dir_all(&dir).map_err(|e| err("file", format!("{}: {}", dir.display(), e)))?;
+    let own = aiown::take(&req.files, &dir.join("own")).map_err(|e| err("file", e))?;
     let pdf = dir.join("datasheet.pdf");
     let sheet = download_pdf(&format!("https://www.lcsc.com/datasheet/{}.pdf", code), &txt("pdfUrl"), &pdf);
     check_cancel(id)?;
@@ -1089,6 +1098,7 @@ fn run_inner(meter: &mut Meter, req: &Request, base_url: Option<&str>, part: &mu
             sheet: sheet.is_ok().then_some(pdf),
             sheet_url: format!("https://www.lcsc.com/datasheet/{}.pdf", code),
             stage: dir.join("stage"),
+            own,
         },
         dir,
         sheet_pages: pages,
@@ -1421,8 +1431,8 @@ fn tools(slot: u8) -> Vec<ToolUnion> {
 }
 
 // Lesewerkzeuge für Library, KiCad und Datenblatt; None: ein anderes Werkzeug
-pub(crate) fn look(meter: &Meter, lib: &Path, texts: &[String], c: &ToolUseBlock) -> Option<Result<String, String>> {
-    let v = &c.input;
+pub(crate) fn look(meter: &Meter, order: &Order, texts: &[String], c: &ToolUseBlock) -> Option<Result<String, String>> {
+    let (v, lib) = (&c.input, order.lib.as_path());
     let g = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
     let full = v["full"].as_bool() == Some(true);
     let short = |t: String, f: fn(&str) -> String| if full { aifind::dense(&t) } else { f(&t) };
@@ -1455,6 +1465,10 @@ pub(crate) fn look(meter: &Meter, lib: &Path, texts: &[String], c: &ToolUseBlock
         "search_datasheet" => {
             meter.log(format!("Sucht im Datenblatt: {}", g("query")));
             Ok(aifind::search_text(texts, &g("query")))
+        }
+        "search_own_files" if !order.own.is_empty() => {
+            meter.log(format!("Sucht in den eigenen Dateien: {}", g("query")));
+            Ok(aiown::search(&order.own, &g("query")))
         }
         _ => return None,
     })
@@ -1526,7 +1540,8 @@ impl Job<'_, '_> {
         if let Some(t) = &template {
             self.log(format!("Vorlage: {}", t.symbol));
             self.simple = template.clone();
-            if t.fields.is_empty() && t.pins.is_empty() && t.name.is_some() {
+            // Eigene Dateien soll die KI in jedem Fall ansehen
+            if t.fields.is_empty() && t.pins.is_empty() && t.name.is_some() && self.order.own.is_empty() {
                 self.log("Alle Felder stehen fest, keine KI nötig");
                 match self.prepare(PartSpec::default()) {
                     Ok(d) => {
@@ -1804,18 +1819,24 @@ impl Job<'_, '_> {
                 }
             }
         }
-        // Freigaben zuerst, sie stehen im Text an die KI
         let pages = if blocks.is_empty() { 0 } else { (max.iter().sum::<usize>() + 1).min(self.sheet_pages) };
+        let own = aiown::attach(&self.order.own, aiown::room(&blocks), m.provider().local(), &self.package, &self.order.facts.model);
+        // Freigaben zuerst, sie stehen im Text an die KI
         let rules = if self.simple.is_some() { 9_000 } else { 16_000 };
-        self.check_cost(plan, found, rules + found.text.len(), pages)?;
+        self.check_cost(plan, found, rules + found.text.len() + own.chars, pages + own.pages)?;
         let m = self.chosen.unwrap_or(m);
+        for f in &self.order.own {
+            self.log(format!("Eigene Datei: {}", f.name));
+        }
+        blocks.extend(own.blocks);
         let client = client(m, self.base_url.as_deref())?;
         let rt = runtime()?;
-        blocks.push(self.task_text(plan, &sheets, lcsc, mouser, found)?.into());
-        let (system, tools) = match &self.simple {
+        blocks.push(format!("{}{}", self.task_text(plan, &sheets, lcsc, mouser, found)?, own.text).into());
+        let (system, mut tools) = match &self.simple {
             Some(t) => (simple_text(plan.class, t, self.english), simple_tools(t)),
             None => (system_text(plan.class, self.order.slot, self.english), tools(self.order.slot)),
         };
+        tools.extend(aiown::tools(&self.order.own));
         // Haiku lässt auf niedriger Stufe eher eine Suche im Datenblatt aus
         let easy = self.simple.is_some() && m.claude() && m.id != LIGHT.id;
         let effort = |drawing: bool| OutputConfig::new().effort(if easy { EffortLevel::Low } else if drawing { EffortLevel::High } else { EffortLevel::Medium });
@@ -1874,13 +1895,14 @@ impl Job<'_, '_> {
     fn call(&mut self, c: &ToolUseBlock, lcsc: &Value, class: Option<Class>, m: &'static Model) -> Result<ToolResultBlockParam, AiError> {
         let v = &c.input;
         let g = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
-        if let Some(r) = look(self.meter, &self.order.lib, &self.texts, c) {
+        if let Some(r) = look(self.meter, &self.order, &self.texts, c) {
             return Ok(match r {
                 Ok(t) => c.result(t),
                 Err(e) => c.error_result(e),
             });
         }
         let r: Result<String, String> = match c.name.as_str() {
+            "read_own_file" if !self.order.own.is_empty() => return Ok(aiown::read(self.meter, c, &self.order.own)),
             "read_datasheet_pages" => return Ok(self.pages(c, v)),
             "download_datasheet" => {
                 self.log("Lädt das Datenblatt des Herstellers");
@@ -2125,7 +2147,7 @@ pub(crate) fn pdf_block(data: &[u8], title: &str) -> DocumentBlockParam {
 }
 
 // Seiten a bis b; ist der Auszug zu groß, wird er halbiert. Ergebnis: Daten und letzte Seite
-fn part_of_pdf(p: &Path, a: usize, b: usize) -> Result<(Vec<u8>, usize), String> {
+pub(crate) fn part_of_pdf(p: &Path, a: usize, b: usize) -> Result<(Vec<u8>, usize), String> {
     let mut b = b;
     loop {
         let d = aipart::pdf_extract(p, &(a..=b).collect::<Vec<_>>())?;

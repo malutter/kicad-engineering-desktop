@@ -4,7 +4,7 @@
 use crate::ai::{self, err, AiError, Open, Outcome};
 #[cfg(not(test))]
 use crate::env;
-use crate::{aichange, aifind, aipart};
+use crate::{aichange, aifind, aiown, aipart};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -36,6 +36,7 @@ struct Stored {
     new_library: Option<String>,
     sheet: Option<PathBuf>,
     sheet_url: String,
+    own: Vec<aiown::OwnFile>,
     stage: PathBuf,
     sheet_pages: usize,
     model: String,
@@ -118,6 +119,7 @@ pub(crate) fn store(o: &Open, work: &Path, at: &str) -> Result<String, String> {
         new_library: c.order.new_library.clone(),
         sheet: c.order.sheet.clone(),
         sheet_url: c.order.sheet_url.clone(),
+        own: c.order.own.clone(),
         stage: c.order.stage.clone(),
         sheet_pages: c.sheet_pages,
         model: c.model.id.into(),
@@ -155,7 +157,7 @@ pub(crate) fn restore(id: &str, lib: &Path, work: &Path, job: u64) -> Result<Ope
     let at = |p: &Path| moved(p, &[(&s.work, work), (&s.lib, lib)]);
     let model = |id: &str| ai::MODELS.iter().find(|m| m.id == id);
     let sheet = s.sheet.as_deref().map(at).filter(|p| p.is_file());
-    let order = aipart::Order { lib: lib.into(), facts: s.facts.clone(), slot: s.slot, target: s.target.clone(), new_library: s.new_library.clone(), sheet_url: s.sheet_url.clone(), stage: at(&s.stage), sheet };
+    let order = aipart::Order { lib: lib.into(), facts: s.facts.clone(), slot: s.slot, target: s.target.clone(), new_library: s.new_library.clone(), sheet_url: s.sheet_url.clone(), stage: at(&s.stage), own: aiown::restore(&s.own, at), sheet };
     let ctx = aichange::Context {
         texts: order.sheet.as_ref().map(|p| aifind::page_texts(p)).unwrap_or_default(),
         order,
@@ -219,7 +221,9 @@ mod tests {
             stage: stage.clone(),
             ..Default::default()
         };
-        let order = Order { lib: lib.clone(), facts: Default::default(), slot: 1, target: Default::default(), new_library: Some("Widerstand".into()), sheet: Some(work.join("7").join("datasheet.pdf")), sheet_url: "https://x".into(), stage };
+        fs::write(base.join("Notiz.txt"), "Pin 1 ist GND").unwrap();
+        let own = aiown::take(&[base.join("Notiz.txt").to_string_lossy().to_string()], &work.join("7").join("own")).unwrap();
+        let order = Order { lib: lib.clone(), facts: Default::default(), slot: 1, target: Default::default(), new_library: Some("Widerstand".into()), sheet: Some(work.join("7").join("datasheet.pdf")), sheet_url: "https://x".into(), stage, own };
         let ctx = aichange::Context { order, sheet_pages: 1, texts: Vec::new(), model: ai::NORMAL, chosen: None, english: false, usd: 0.25, seconds: 9 };
         let mut second = d.clone();
         second.changes.push(row("höher", "2,54 mm höher"));
@@ -235,6 +239,7 @@ mod tests {
         let r = restore(&id, &lib, &again, 8).unwrap();
         assert_eq!((r.id, r.current, r.drafts.len(), r.saved.as_deref()), (8, 1, 2, Some(id.as_str())));
         assert!(r.ctx.order.sheet.as_ref().unwrap().starts_with(&again));
+        assert!(r.ctx.order.own[0].path.starts_with(&again) && r.ctx.order.own[0].texts[0].contains("GND"));
         assert_eq!(r.drafts[1].0.changes.len(), 1);
         // erneut aufheben ersetzt denselben Entwurf
         assert_eq!(store(&r, &again, "26.12.2026 08:00").unwrap(), id);

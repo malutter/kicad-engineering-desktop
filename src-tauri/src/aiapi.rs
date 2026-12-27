@@ -5,7 +5,7 @@
 // an die übrigen als Bild mit dem ausgelesenen Text. Eine Websuche gibt es bei Claude und bei Gemini
 // mit aktiver Abrechnung.
 use crate::ai::{chain, err, AiError};
-use crate::env;
+use crate::{env, ollama};
 use anthropic::types::messages::{Message, MessageCreateParams};
 use anthropic::{Client, Unvalidated};
 use base64::engine::general_purpose::STANDARD;
@@ -122,8 +122,21 @@ impl From<AiError> for Fail {
 }
 
 const NO_IMAGE: &str = "(Bild fehlt: Der Anbieter nimmt gerade keine Bilder an. Was nur in Zeichnungen steht, meldest du als unsicher und rätst es nicht.)";
-const IMAGE_TOKENS: u64 = 1_200; // ein Seitenbild bei Gemma, eher zu viel als zu wenig
 const NO_WEB: &str = "\n\nEine Websuche gibt es in diesem Auftrag nicht. Was weder im Datenblatt noch in den mitgelieferten Daten oder Suchergebnissen steht, meldest du als unsicher oder nicht gefunden. Webadressen verwendest du nur, wenn sie in den Daten stehen.";
+
+// Token für ein Seitenbild bei Ollama, eher zu viel als zu wenig
+fn image_tokens(model: &str) -> u64 {
+    match model.split(':').next() {
+        Some("ministral-3") => 2_300,
+        Some("qwen3-vl") => 1_800,
+        _ => 1_200,
+    }
+}
+
+// Modelle bei Ollama ohne Denkmodus lehnen „think“ ab
+fn thinks(model: &str) -> bool {
+    !model.starts_with("ministral-3")
+}
 
 impl Other {
     pub fn new(provider: &'static Provider, key: String, base_url: Option<&str>) -> Result<Self, AiError> {
@@ -158,10 +171,14 @@ impl Other {
             }
             .to_string()
         };
+        if self.provider.local() && self.base == self.provider.base {
+            ollama::ensure(ollama::PORT, None, log).await.map_err(|e| e.at(self.provider))?;
+        }
         let mut body = build();
         let (mut waits, mut tries) = (0, 0);
+        let mut form: Option<String> = None; // Werkzeug, dessen Eingabe im festen Format verlangt ist
         loop {
-            let f = match self.once(&model, &body).await {
+            let f = match self.once(&model, &body, form.as_deref()).await {
                 Ok((raw, message, searched)) => {
                     if !searched.is_empty() {
                         log(format!("Im Web gesucht: {}", searched.join(", ")));
@@ -171,6 +188,15 @@ impl Other {
                 }
                 Err(f) => f,
             };
+            // Ollama konnte den Werkzeugaufruf nicht lesen: dieselbe Eingabe noch einmal, diesmal in einem fest vorgegebenen Format
+            if f.error.code == "bad_call" && form.is_none() {
+                if let Some((name, b)) = called(&f.error.detail).and_then(|n| self.ollama_form(&p, &n).map(|b| (n, b))) {
+                    log("Die Abgabe der KI war nicht lesbar, neuer Versuch in einem festen Format".into());
+                    body = b.to_string();
+                    form = Some(name);
+                    continue;
+                }
+            }
             // Die Inhaltsprüfung von NVIDIA scheitert vor allem an Bildern: noch einmal nur mit Text
             if f.error.code == "screening" && !self.blind() && body.contains("\"image_url\"") {
                 self.blind.store(true, Ordering::SeqCst);
@@ -193,6 +219,7 @@ impl Other {
             let again = match f.error.code.as_str() {
                 "overloaded" => 2,
                 "timeout" | "incomplete" => 1,
+                "bad_call" if form.is_none() => 1,
                 _ => 0,
             };
             // Den gemeinsamen Zugang nutzen viele, mehr Anfragen helfen nicht: Pausen länger werden lassen
@@ -218,7 +245,7 @@ impl Other {
         }
     }
 
-    async fn once(&self, model: &str, body: &str) -> Result<(Value, Message, Vec<String>), Fail> {
+    async fn once(&self, model: &str, body: &str, form: Option<&str>) -> Result<(Value, Message, Vec<String>), Fail> {
         let (google, local) = (self.provider.style == Style::Google, self.provider.local());
         let url = match self.provider.style {
             Style::Google => format!("{}/v1beta/models/{}:streamGenerateContent?alt=sse", self.base, model),
@@ -264,6 +291,9 @@ impl Other {
         } else {
             let t = r.text().await.map_err(net)?;
             events.push(serde_json::from_str(&t).map_err(|_| err("incomplete", short(&t)))?);
+        }
+        if let Some(name) = form {
+            events = vec![as_call(&events, name)?];
         }
         let turn = self.said.lock().unwrap_or_else(|e| e.into_inner()).len();
         let (raw, content, stop, usage) = if google { google_reply(&events, turn)? } else { openai_reply(&events, turn)? };
@@ -388,7 +418,7 @@ impl Other {
             let parts = blocks(&m["content"]);
             let text = texts(&parts);
             let images: Vec<&str> = parts.iter().filter_map(|x| x["image_url"]["url"].as_str()).filter_map(|u| u.split_once(";base64,")).map(|x| x.1).collect();
-            size += text.chars().count() as u64 / 3 + images.len() as u64 * IMAGE_TOKENS;
+            size += text.chars().count() as u64 / 3 + images.len() as u64 * image_tokens(o["model"].as_str().unwrap_or(""));
             let mut n = json!({ "role": m["role"], "content": text });
             if !images.is_empty() {
                 n["images"] = json!(images);
@@ -422,13 +452,30 @@ impl Other {
         }
         self.context.store(context, Ordering::SeqCst);
         let mut b = json!({
-            "model": o["model"], "messages": msgs, "stream": true, "think": effort(p) != "low", "truncate": false, "shift": false,
+            "model": o["model"], "messages": msgs, "stream": true, "think": effort(p) != "low" && thinks(o["model"].as_str().unwrap_or("")), "truncate": false, "shift": false,
             "keep_alive": KEEP, "options": { "num_ctx": context, "num_predict": LOCAL_TOKENS },
         });
         if o["tools"].is_array() {
             b["tools"] = o["tools"].clone();
         }
         b
+    }
+
+    // Eingabe eines Werkzeugs im festen Format: Ollama lässt dann nur Text zu, der zum Schema passt. Ohne Werkzeuge in der
+    // Anfrage läuft auch die Stelle in Ollama nicht mit, die richtige Aufrufe mit vielen Texten ablehnt (Gemma 4, Ollama 0.40.26).
+    fn ollama_form(&self, p: &Value, name: &str) -> Option<Value> {
+        let t = own_tools(p).find(|t| t["name"] == name)?;
+        let mut b = self.ollama_body(p);
+        b.as_object_mut()?.remove("tools");
+        b["format"] = t["input_schema"].clone();
+        b["think"] = json!(false);
+        let text = format!(
+            "Dein Aufruf von {name} war nicht lesbar. Werkzeuge stehen für diese Antwort nicht zur Verfügung. Antworte jetzt nur mit der vollständigen Eingabe für {name} als JSON, ohne weiteren Text.\n\n{name}: {}\n\nSchema der Eingabe:\n{}",
+            t["description"].as_str().unwrap_or(""),
+            t["input_schema"]
+        );
+        b["messages"].as_array_mut()?.push(json!({ "role": "user", "content": text }));
+        Some(b)
     }
 
     fn google_body(&self, p: &Value) -> Value {
@@ -664,6 +711,26 @@ fn local_event(line: &[u8]) -> Result<Option<Value>, Fail> {
     Ok(Some(e))
 }
 
+// Werkzeug, dessen Aufruf Ollama nicht lesen konnte
+fn called(detail: &str) -> Option<String> {
+    detail.split_once("in call to tool \"")?.1.split_once('"').map(|x| x.0.to_string())
+}
+
+// Antwort im festen Format als Aufruf des Werkzeugs, so wie ihn die übrigen Schritte erwarten
+fn as_call(events: &[Value], name: &str) -> Result<Value, Fail> {
+    let mut last = events.last().cloned().unwrap_or_default();
+    let choice = |e: &Value| e["choices"][0].clone();
+    match choice(&last)["finish_reason"].as_str() {
+        None => return Err(err("incomplete", "").into()),
+        Some("length") => return Err(err("no_result", "max_tokens").into()),
+        _ => {}
+    }
+    let text: String = events.iter().filter_map(|e| choice(e)["delta"]["content"].as_str().map(String::from)).collect();
+    let input = serde_json::from_str::<Value>(text.trim()).ok().filter(Value::is_object).ok_or_else(|| err("bad_call", short(&text)))?;
+    last["choices"][0]["delta"] = json!({ "content": "", "tool_calls": [{ "function": { "name": name, "arguments": input } }] });
+    Ok(last)
+}
+
 #[derive(Default)]
 struct Call {
     index: u64,
@@ -849,7 +916,8 @@ fn google_reply(events: &[Value], turn: usize) -> Result<Reply, Fail> {
 
 // ================================================================== Ollama: Speicher freigeben
 // Ollama behält ein Modell nach der letzten Anfrage im Grafikspeicher. Solange ein Auftrag läuft, spart das Zeit. Mit dem
-// Ende des letzten Auftrags, auch nach Abbruch oder Fehler, wird das Modell entladen. Der Server von Ollama läuft weiter.
+// Ende des letzten Auftrags, auch nach Abbruch oder Fehler, wird das Modell entladen. Ollama selbst läuft weiter,
+// andere Programme können es nutzen.
 struct Loaded {
     base: String,
     model: String,
@@ -974,6 +1042,8 @@ fn local_failure(status: u16, body: &str) -> Fail {
     f.wait = None;
     f.error.code = match status {
         404 => "local_model",
+        // Der Text kann Angaben aus dem Aufruf enthalten, deshalb vor den übrigen prüfen
+        500 if ["in call to tool", "invalid character", "unexpected end of json input", "expected 'call:' prefix", "expected '{' in tool call", "error parsing tool call"].iter().any(|x| low.contains(x)) || low.contains("tool '") && low.contains("' not found") => "bad_call",
         _ if low.contains("memory") => "local_memory",
         413 => "too_large",
         _ if low.contains("context length") || low.contains("available context") => "too_large",
@@ -1383,6 +1453,59 @@ mod tests {
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let o = Other::new(provider("ollama"), String::new(), Some(&format!("http://{}", free))).unwrap();
         assert_eq!(send(&o, &p).0.err().unwrap().code, "local_off");
+    }
+
+    // C4748917 mit Gemma 4 12B: Ollama konnte den Aufruf nicht lesen und verwarf die ganze Antwort
+    #[test]
+    fn an_unreadable_call_is_repeated_in_a_fixed_format() {
+        let bad = r#"{"error":"invalid arguments in call to tool \"read_symbol\": invalid character 'v' looking for beginning of object key string\nrepair failed to produce valid JSON arguments"}"#;
+        let nd = "content-type: application/x-ndjson\r\n";
+        let part = |t: &str, end: Option<&str>| format!("{}\n", json!({ "message": { "role": "assistant", "content": t }, "done": end.is_some(), "done_reason": end, "eval_count": 7 }));
+        // Der Fehler kommt mitten in der Antwort, nach dem Nachdenken
+        let first = format!("{}\n{}\n", json!({ "message": { "role": "assistant", "content": "", "thinking": "Hm" }, "done": false }), bad);
+        let (url, rx) = server(vec![
+            (200, nd, first),
+            (200, nd, part("{\"symbol\":", None) + &part(" \"A, B\"}", Some("stop"))),
+            (200, nd, part("ok", Some("stop"))),
+            (500, "", bad.into()),
+            (200, nd, part("{\"symbol\": \"A", Some("length"))),
+            (500, "", bad.into()),
+            (200, nd, part("Nein", Some("stop"))),
+        ]);
+        let o = Other::new(provider("ollama"), String::new(), Some(&url)).unwrap();
+        let p = params("gemma4:12b");
+        let (m, log) = send(&o, &p);
+        let m = m.unwrap();
+        assert_eq!(log.len(), 1);
+        let c = m.tool_uses().next().unwrap();
+        assert_eq!((m.stop_reason.as_ref().unwrap().as_str(), c.name.as_str(), c.input["symbol"].as_str()), ("tool_use", "read_symbol", Some("A, B")));
+        assert!(rx.recv().unwrap().1["tools"].is_array());
+        let b = rx.recv().unwrap().1;
+        assert!(b.get("tools").is_none() && b["think"] == false);
+        assert_eq!(b["format"]["required"][0], "symbol");
+        assert!(b["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("read_symbol"));
+        // Danach geht es wie nach einem gewöhnlichen Aufruf weiter, wieder mit Werkzeugen
+        assert_eq!(send(&o, &p.clone().add_message(m.clone()).add_message(results(&m))).0.unwrap().text(), "ok");
+        let b = rx.recv().unwrap().1;
+        assert!(b["tools"].is_array() && b.get("format").is_none());
+        assert_eq!(b["messages"][2]["tool_calls"][0]["function"], json!({ "name": "read_symbol", "arguments": { "symbol": "A, B" } }));
+        // abgeschnitten ist kein Formatfehler
+        let e = send(&o, &p).0.err().unwrap();
+        assert_eq!((e.code.as_str(), e.detail.as_str()), ("no_result", "max_tokens"));
+        assert_eq!(send(&o, &p).0.err().unwrap().code, "bad_call");
+        // ohne Namen des Werkzeugs
+        assert_eq!(local_failure(500, r#"{"error":"invalid character '}' after object key"}"#).error.code, "bad_call");
+        assert_eq!(local_failure(400, r#"{"error":"invalid character"}"#).error.code, "api");
+    }
+
+    #[test]
+    fn ollama_models_get_what_they_support() {
+        let o = Other::new(provider("ollama"), String::new(), None).unwrap();
+        let body = |m: &str| o.ollama_body(&serde_json::to_value(params(m)).unwrap());
+        for (m, think) in [("gemma4:12b", true), ("qwen3-vl:8b", true), ("ministral-3:14b", false)] {
+            assert!(crate::ai::MODELS.iter().any(|x| x.id == m && x.provider == "ollama"), "{}", m);
+            assert_eq!(body(m)["think"], think, "{}", m);
+        }
     }
 
     // OpenRouter: Das Modell ist ausgelastet, nicht das Limit des Kontos erreicht

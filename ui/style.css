@@ -1234,6 +1234,14 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 .ai-report .ai-rtab th:first-child, .ai-report .ai-rtab td:first-child { width: 28px; }
 
 .ai-eg { margin-top: -8px; }
+.ai-own { align-items: start; }
+.ai-own > span { padding-top: 7px; }
+.ai-own > div { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.ai-files { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.ai-files:empty { display: none; }
+.ai-file { display: flex; align-items: center; gap: 8px; padding: 3px 4px 3px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+.ai-file .ai-fn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-file .muted { flex: none; }
 
 /* gefundene Bauteile zur Bestätigung */
 .ai-cands, .ai-cl { display: flex; flex-direction: column; gap: 8px; }

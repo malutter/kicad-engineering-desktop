@@ -679,6 +679,7 @@ pub struct Order {
     pub sheet: Option<PathBuf>,     // geladenes Datenblatt
     pub sheet_url: String,
     pub stage: PathBuf,
+    pub own: Vec<crate::aiown::OwnFile>, // eigene Dateien des Nutzers für die KI, kommen nicht in die Library
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]

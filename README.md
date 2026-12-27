@@ -12,14 +12,14 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.14
+## What's new in 0.3.15
 
-- **Ollama:** the program frees the graphics memory as soon as a job or a connection check ends, even if it was cancelled
-  or failed.
-- **OpenRouter:** if the free model is busy, the program says so and no longer reports that your limit has been reached. The
-  connection check then ends right away.
-- **Cost history:** up to 500 requests in a scrollable list.
-- **Sidebar animation:** no flickering while the window is being resized.
+- **Ollama starts by itself:** if Ollama does not respond, the program starts it in the background without a window. It
+  keeps running afterwards so that other programs can use it. A model only uses memory while it works on a job.
+- **New models for Ollama:** Ministral 3 14B and Qwen3-VL 8B.
+- **Your own files:** give the AI PDFs, images or text files when you create a part.
+- **Gemma 4 with Ollama:** if Ollama cannot read the finished part data, the program requests it again in a fixed format
+  instead of stopping with an error.
 
 ## Getting started
 
@@ -229,7 +229,7 @@ This needs an API key for the selected model, except for models that run on your
 | Nemotron 3.5 Super VL | [NVIDIA](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b), same key as for Kimi | Free, usually faster than Kimi but less accurate with datasheets |
 | Qwen4 35B | [NVIDIA](https://build.nvidia.com/qwen/qwen4-35b-a3b), same key as for Kimi | Not free at NVIDIA; the account needs access to this model. The program does not count the cost. |
 | Gemma 4 31B (OpenRouter) | [OpenRouter](https://openrouter.ai/settings/keys) | Free, 50 requests per day |
-| Gemma 4 12B or 31B (Ollama) | None, runs on your own PC | Free, no limits |
+| Gemma 4 12B or 31B, Ministral 3 14B, Qwen3-VL 8B (Ollama) | None, runs on your own PC | Free, no limits |
 | Mistral 5 Flash | [Mistral Console](https://console.mistral.ai/api-keys) | Needs [credits](https://admin.mistral.ai/organization/billing) |
 | Gemini Helium, Gemini 4 Hydrogen | [Google AI Studio](https://aistudio.google.com/apikey) | Free with a few requests per minute and day, or paid with billing active in the Google project |
 
@@ -247,15 +247,17 @@ search, the program continues without it.
 |---|---|---|
 | Gemma 4 through [OpenRouter](https://openrouter.ai/google/gemma-4-31b-it:free) | 20 requests per minute and 50 per day; one part needs several | Quick start: create an account without credits and enter the key. Depending on the provider, free access requires that it may use the data sent. |
 | Gemma 4 on your own PC with [Ollama](https://ollama.com/download) | None | No account and no key. Install Ollama and run `ollama pull gemma4:12b` (about 8 GB, graphics card with 12 GB of memory recommended) or `ollama pull gemma4:31b` (about 20 GB, 24 GB recommended). Datasheets and input stay on the PC. |
+| [Ministral 3 14B](https://ollama.com/library/ministral-3:14b) or [Qwen3-VL 8B](https://ollama.com/library/qwen3-vl:8b) on your own PC with Ollama | None | As above, with `ollama pull ministral-3:14b` (about 9 GB, graphics card with 16 GB of memory recommended) or `ollama pull qwen3-vl:8b` (about 6 GB, 12 GB recommended). |
 | Gemini through [Google AI Studio](https://aistudio.google.com/apikey) | A few requests per minute and day | According to the [terms of Google](https://ai.google.dev/gemini-api/terms), programs for users in the EEA, Switzerland and the UK may only use paid access. Whether this also applies with your own key is unclear. |
 | Nemotron and Kimi at [NVIDIA](https://build.nvidia.com/) | For testing only, often busy | Since December 2026, NVIDIA has rejected many requests with images. The AI then only gets the text of the datasheet, without drawings. |
 
 At OpenRouter, many users share the free access to Gemma 4. If it is busy, a job waits and tries again; the connection
 check ends right away and reports it.
 
-With Ollama, the model stays in the graphics memory only while a job is running. If the program waits longer than 2 minutes
-for your answer to a question, Ollama frees the memory earlier and loads the model again afterwards. The Ollama server
-itself is neither started nor stopped by the program.
+If Ollama does not respond, the program starts its server in the background, without a window and without a tray
+icon. The program does not close Ollama, so other programs can keep using it. The model only uses graphics memory and
+RAM while a job or a connection check is running. The program unloads it afterwards, and also while it waits for your
+answer to a question. Loading the model again takes a moment.
 
 Free models read datasheets less reliably than the large paid ones. Always compare pinout and footprint with the datasheet
 before saving.
@@ -266,6 +268,7 @@ before saving.
 2. Enter an LCSC number, MPN, link or description and choose *New part*, *2nd source* or *3rd source*. For a new
    part you can also choose the library. For a further source, leave the first field empty and click the existing part:
    the AI looks for alternatives with matching values, package and pinout. A 3rd source needs a 2nd source first.
+   Under *Your own files* you can add documents for the AI, also by drag and drop.
 3. Confirm the part that was found. If the input is not unique, the window lists the parts that match with
    manufacturer, package, stock and price. Parts already in the library are marked.
 4. The window shows each step, the time and the cost so far. If no library fits, the program asks which one to use or
@@ -281,6 +284,7 @@ before saving.
 |---|---|
 | Finding the part | An LCSC number or a complete MPN is looked up directly at LCSC without AI. For everything else, the AI searches the parts catalog of JLCPCB. Every suggestion is checked at LCSC before it is shown. |
 | Symbol | Copied from a part of the same kind in the library, also from another package size. With three or more pins, the pinout is checked against the datasheet. If there is no such part, the full process with the AI runs. |
+| Your own files | Up to 8 files: PDF (up to 50 MB), PNG or JPG (up to 3.7 MB), TXT, MD or CSV (up to 1 MB). Short files go to the AI completely. From longer ones it gets the first and the most relevant pages and reads others when needed. If a file contradicts the datasheet, the datasheet applies and the preview mentions it. The files are not added to the library; a draft keeps copies until it is saved or deleted. |
 | Fields and names | The program fills in what LCSC and Mouser provide. The AI adds missing values from the datasheet. |
 | Footprint | Searched in this order: own library, installed KiCad, KiCad libraries online, EasyEDA/LCSC, drawn by the AI from the datasheet |
 | EasyEDA/LCSC | The program asks for every part. The footprint is converted, compared with the datasheet by the AI and marked in the preview. Source and links ([lceda.cn](https://lceda.cn/), [easyeda.com](https://easyeda.com)) are stored in the footprint. The license note of EasyEDA expressly permits use only within EasyEDA and does not mention KiCad. There is no 3D model from this source. |
@@ -294,7 +298,7 @@ before saving.
 | Model | Claude Haiku is the default. A selected model is used for everything; with Haiku and the models from other providers, check the pinout and footprint of ICs carefully in the preview. *Automatic (Claude)* uses Haiku for missing fields of two-terminal parts created from a library part, Claude Opus for footprints drawn from scratch, and Claude Sonnet for everything else. If Haiku fails, Sonnet takes over. A model chosen before drawing applies to that part only. |
 | Changing the draft | The program checks the changed symbol and footprint, the AI also looks at the image. If the change is not possible, the previous draft stays. Files in the library are not overwritten; a changed copy of an existing footprint gets a new name. |
 | Cost | Paid to the provider of the selected model. Free access counts as $0. If the estimate is above $0.10 (adjustable), the program asks before the AI starts. ICs often exceed this amount because more datasheet pages are needed. The job stops once a part has reached the cost limit from *Settings → AI access* ($1 by default). |
-| Data sent to the provider of the model | Your input, the relevant MD files, pages of the datasheet, data from LCSC and Mouser, and similar parts of the library |
+| Data sent to the provider of the model | Your input, the relevant MD files, pages of the datasheet, your own files, data from LCSC and Mouser, and similar parts of the library |
 
 After an error or *Cancel* nothing is saved. The provider still charges for the tokens used up to that point.
 
@@ -333,7 +337,7 @@ needs an MPN, LCSC number or Mouser number.
 | Appearance | Colors, scaling, sidebar animation (see [Appearance](#appearance)) |
 | Prices and stock | Price break (quantity the prices apply to; a change updates all parts), critical stock level (red below it), both 100 after a new installation; Mouser on/off, Mouser API key |
 | Check prices automatically | Daily or weekly at a set time |
-| AI access | Model, API key for each provider (stored encrypted on this PC), setup guide for the models from other providers, comparison of the free models, cost limit per part, amount from which the program asks first, connection check with waiting time (up to 2 minutes, can be cancelled), usage and estimated cost of this program, cost history of up to 500 requests, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
+| AI access | Model, API key for each provider (stored encrypted on this PC), setup guide for the models from other providers, comparison of the free models, cost limit per part, amount from which the program asks first, connection check with waiting time (up to 2 minutes, with Ollama up to 5 minutes, can be cancelled), usage and estimated cost of this program, cost history of up to 500 requests, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
 | Version | Installed and latest version, check at start, *Check for updates* |
 
 ## Updates
