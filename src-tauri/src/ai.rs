@@ -20,7 +20,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const SET_MODEL: &str = "AiModel";
 const SET_COST: &str = "AiMaxCost";
@@ -52,17 +52,20 @@ pub struct Model {
 }
 
 // Reihenfolge wie in den Einstellungen
-pub const MODELS: [Model; 7] = [
+pub const MODELS: [Model; 9] = [
     Model { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125, long: Some((100_000.0, 5.0)), provider: "claude" },
     Model { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", input: 2.0, output: 10.0, cache_read: 0.1, cache_write: 2.5, long: None, provider: "claude" },
     Model { id: "claude-opus-5-6", name: "Claude Opus 5.6", input: 4.0, output: 20.0, cache_read: 0.2, cache_write: 5.0, long: None, provider: "claude" },
-    // Kimi läuft bei NVIDIA über den kostenlosen Zugang zum Testen
+    // Kimi und Nemotron laufen bei NVIDIA über den kostenlosen Zugang zum Testen. Qwen4 bietet NVIDIA nur über Partner an, Preise dafür nennt es nicht.
     Model { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "nvidia" },
+    Model { id: "nvidia/nemotron-3.5-super-vl-120b-a12b", name: "Nemotron 3.5 Super VL", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "nvidia" },
+    Model { id: QWEN, name: "Qwen4 35B", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "nvidia" },
     Model { id: "mistral-5-flash", name: "Mistral 5 Flash", input: 0.21, output: 0.6, cache_read: 0.025, cache_write: 0.21, long: None, provider: "mistral" },
     Model { id: "gemini-helium", name: "Gemini Helium", input: 1.5, output: 7.5, cache_read: 0.075, cache_write: 1.5, long: None, provider: "google" },
     Model { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", input: 1.5, output: 7.5, cache_read: 0.075, cache_write: 1.5, long: None, provider: "google" },
 ];
-const SEARCH_PRICE: f64 = 0.01; // US-Dollar je Websuche
+const QWEN: &str = "qwen/qwen4-35b-a3b";
+const SEARCH_PRICE: f64 = 0.01; // US-Dollar je Websuche mit Claude; bei Gemini sind 5.000 im Monat frei, sie zählen nicht mit
 
 impl Model {
     pub fn provider(&self) -> &'static Provider {
@@ -100,6 +103,11 @@ pub(crate) fn fixed_model() -> Option<&'static Model> {
         return None;
     }
     Some(MODELS.iter().find(|m| m.id == id).unwrap_or(LIGHT))
+}
+
+// Einstellung: Kennung des Modells oder „auto“
+fn setting() -> &'static str {
+    fixed_model().map(|m| m.id).unwrap_or(AUTO)
 }
 
 // Anbieter des eingestellten Modells; die automatische Wahl nimmt nur Claude
@@ -225,6 +233,8 @@ pub struct Usage {
     pub last_error: AiError,
     pub last_error_at: String,
     pub last_provider: String, // Anbieter, zu dem last_ok und last_error gehören; leer: Claude
+    pub last_model: String,    // Einstellung des Modells dazu; leer: vor 0.3.12 gespeichert
+    pub last_secs: u64,        // Dauer der letzten Verbindungsprüfung, 0: das letzte Ergebnis stammt nicht von ihr
     pub history: Vec<Entry>, // neueste zuerst
 }
 
@@ -282,7 +292,7 @@ fn cost_of(m: &Model, u: &anthropic::types::messages::Usage) -> Sum {
         input: (inp + read + write) as u64,
         output: out as u64,
         searches,
-        usd: (inp * m.input + out * m.output + read * m.cache_read + write * m.cache_write) * m.factor(inp + read + write) / 1e6 + searches as f64 * SEARCH_PRICE,
+        usd: (inp * m.input + out * m.output + read * m.cache_read + write * m.cache_write) * m.factor(inp + read + write) / 1e6 + if m.claude() { searches as f64 * SEARCH_PRICE } else { 0.0 },
         parts: 0,
     }
 }
@@ -320,8 +330,8 @@ pub struct ProviderInfo {
 pub fn status(now: &str) -> Status {
     let p = provider();
     let mut usage = load_usage(now);
-    // nach dem Wechsel des Anbieters sagt das letzte Ergebnis nichts über den neuen aus
-    if aiapi::provider(&usage.last_provider).id != p.id {
+    // nach dem Wechsel des Modells sagt das letzte Ergebnis nichts über das neue aus
+    if aiapi::provider(&usage.last_provider).id != p.id || !usage.last_model.is_empty() && usage.last_model != setting() {
         usage.last_ok = String::new();
         usage.last_error = AiError::default();
         usage.last_error_at = String::new();
@@ -331,7 +341,7 @@ pub fn status(now: &str) -> Status {
         provider: p.id,
         providers: aiapi::PROVIDERS.iter().map(|p| ProviderInfo { id: p.id, name: p.name, has_key: p.has_key() }).collect(),
         google_free: aiapi::google_free(),
-        model: fixed_model().map(|m| m.id).unwrap_or(AUTO).into(),
+        model: setting().into(),
         models: &MODELS,
         max_cost: max_cost(),
         warn_cost: warn_cost(),
@@ -366,24 +376,60 @@ pub(crate) fn runtime() -> Result<tokio::runtime::Runtime, AiError> {
     tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| err("api", e.to_string()))
 }
 
-// Verbindungstest: kleinste echte Anfrage an das gewählte Modell (automatisch: an alle drei von Claude), prüft also auch das Guthaben
-pub fn test(now: &str, base_url: Option<&str>) -> Result<(), AiError> {
-    let mut meter = Meter::new(0, &|_, _| {}, now, 0.0);
+// Verbindungstest: kleinste echte Anfrage an das gewählte Modell (automatisch: an alle drei von Claude), prüft also auch das Guthaben.
+// Er hat eine eigene Nummer, damit Abbrechen keinen laufenden Auftrag trifft. Ergebnis: Dauer in Sekunden
+static TEST: AtomicU64 = AtomicU64::new(0);
+const TEST_MAX: Duration = Duration::from_secs(120); // wie AI_TEST_MAX in ui/ai.js
+
+pub(crate) fn start_test() -> u64 {
+    TEST.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+pub fn cancel_test() {
+    TEST.fetch_add(1, Ordering::SeqCst);
+}
+
+pub fn test(now: &str, base_url: Option<&str>, emit: Emit) -> Result<u64, AiError> {
+    let id = start_test();
+    let start = Instant::now();
+    let mut meter = Meter::new(0, emit, now, 0.0);
     let r = (|| {
-        let rt = runtime()?;
         for m in fixed_model().map(|m| vec![m]).unwrap_or_else(|| vec![LIGHT, NORMAL, STRONG]) {
-            let p = MessageCreateParams::new(m.id, [MessageParam::user("Antworte nur mit OK.")], 256).output_config(OutputConfig::new().effort(EffortLevel::Low));
-            let reply = match client(m, base_url)? {
-                Api::Claude(c) => rt.block_on(async { c.messages().create(p).await }).map_err(|e| call_error(e).at(m.provider()))?,
-                Api::Other(o) => rt.block_on(o.send(&p, &|_| {}))?,
-            };
+            emit("ai-test", json!({ "model": m.name, "text": "" }));
+            let reply = ask(m, &client(m, base_url)?, id, TEST_MAX.saturating_sub(start.elapsed()), &|t| emit("ai-test", json!({ "model": m.name, "text": t })))?;
             meter.count(m, &reply.usage);
         }
-        Ok(())
+        Ok(start.elapsed().as_secs().max(1))
     })();
     note(now, r.as_ref().err());
+    if let Ok(secs) = &r {
+        change_usage(now, |u| u.last_secs = *secs);
+    }
     meter.finish("test", "", r.as_ref().err());
     r
+}
+
+// Testanfrage mit Zeitgrenze
+pub(crate) fn ask(m: &Model, api: &Api, id: u64, limit: Duration, log: &dyn Fn(String)) -> Result<Message, AiError> {
+    let p = MessageCreateParams::new(m.id, [MessageParam::user("Antworte nur mit OK.")], 256).output_config(OutputConfig::new().effort(EffortLevel::Low));
+    let reply = async {
+        match api {
+            Api::Claude(c) => c.messages().create(p).await.map_err(|e| call_error(e).at(m.provider())),
+            Api::Other(o) => o.send(&p, log).await,
+        }
+    };
+    let cancelled = async {
+        while TEST.load(Ordering::SeqCst) == id {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    runtime()?.block_on(async {
+        tokio::select! {
+            r = reply => r,
+            _ = cancelled => Err(err("cancelled", "")),
+            _ = tokio::time::sleep(limit) => Err(err("busy", "").at(m.provider())),
+        }
+    })
 }
 
 // Ergebnis der letzten Verbindung merken
@@ -392,16 +438,20 @@ fn note(now: &str, e: Option<&AiError>) {
     match e {
         None => change_usage(now, |u| {
             u.last_provider = provider().id.into();
+            u.last_model = setting().into();
+            u.last_secs = 0;
             u.last_ok = now.into();
             u.last_error = AiError::default();
             u.last_error_at = String::new();
         }),
         Some(e) if !local(&e.code) => change_usage(now, |u| {
             let p = aiapi::PROVIDERS.iter().find(|p| p.name == e.provider).unwrap_or(provider());
-            if aiapi::provider(&u.last_provider).id != p.id {
+            if aiapi::provider(&u.last_provider).id != p.id || u.last_model != setting() {
                 u.last_ok = String::new();
             }
             u.last_provider = p.id.into();
+            u.last_model = setting().into();
+            u.last_secs = 0;
             u.last_error = e.clone();
             u.last_error_at = now.into();
         }),
@@ -1572,7 +1622,7 @@ impl Job<'_, '_> {
     // Bauteils je Modell. Nein beendet den Auftrag.
     fn allow_drawing(&mut self, symbol: bool, footprint: bool, model: &'static Model, usd: impl Fn(&Model) -> f64) -> Result<(), AiError> {
         // zur Wahl steht, wofür ein Schlüssel hinterlegt ist
-        let models: Vec<Value> = MODELS.iter().filter(|m| m.id == model.id || m.provider().has_key()).map(|m| json!({ "id": m.id, "name": m.name, "usd": usd(m) })).collect();
+        let models: Vec<Value> = MODELS.iter().filter(|m| m.id == model.id || m.provider().has_key() && m.id != QWEN).map(|m| json!({ "id": m.id, "name": m.name, "usd": usd(m) })).collect();
         let a = self.meter.question("draw", json!({ "symbol": symbol, "footprint": footprint, "model": model.id, "models": models }))?;
         // Antwort: „yes:<Kennung des Modells>“
         let Some(m) = a.strip_prefix("yes").map(|x| MODELS.iter().find(|m| x.strip_prefix(':') == Some(m.id)).unwrap_or(model)) else {

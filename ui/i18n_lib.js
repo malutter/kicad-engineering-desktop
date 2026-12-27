@@ -465,7 +465,7 @@ I18N.build({
   'KiCad ist geöffnet. Das Bauteil erscheint dort nach dem Neuladen der Bibliotheken oder einem Neustart von KiCad.': 'KiCad is open. The part appears there after reloading the libraries or restarting KiCad.',
   // Einstellungen
   'KI-Zugriff': 'AI access', 'Verbunden': 'Connected', 'Noch nicht geprüft': 'Not checked yet',
-  'Verbindung prüfen': 'Check connection', 'Die Verbindung zu {0} funktioniert': 'The connection to {0} works', 'API-Schlüssel:': 'API key:', 'API-Schlüssel …': 'API key …',
+  'Verbindung prüfen': 'Check connection', 'API-Schlüssel:': 'API key:', 'API-Schlüssel …': 'API key …',
   'hinterlegt, verschlüsselt auf diesem PC': 'stored, encrypted on this PC', 'nicht hinterlegt': 'not stored', 'Modell:': 'Model:',
   '{0} je Million Token Eingabe / Ausgabe': '{0} per million tokens input / output', 'Modell für die Neuanlage: {0}': 'Model for creating parts: {0}',
   'Auswählen …': 'Choose …', 'Zurücksetzen': 'Reset',
@@ -641,7 +641,7 @@ I18N.build({
   'Limits öffnen': 'Open limits',
   'kostenloser Zugang, Kosten werden nicht gezählt': 'free access, no costs are counted',
   'kostenloser Zugang, im Google-Projekt ist keine Abrechnung aktiv': 'free access, billing is not active in the Google project',
-  '{0} übernimmt damit alle Aufgaben, auch ICs und das Zeichnen. Bitte Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen. Eine Websuche gibt es nur mit Claude.': '{0} then handles all tasks, including ICs and drawing. Please compare pinout and footprint in the preview with the datasheet especially carefully. A web search is only available with Claude.',
+  '{0} übernimmt damit alle Aufgaben, auch ICs und das Zeichnen. Bitte Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.': '{0} then handles all tasks, including ICs and drawing. Please compare pinout and footprint in the preview with the datasheet especially carefully.',
   'API-Schlüssel von {0}': 'API key from {0}',
   'Mit dem Schlüssel legt die KI Bauteile an und ändert sie. {0}': 'With this key, the AI creates and changes parts. {0}',
   'Bezahlt wird über das Nutzungsguthaben des Kontos bei Claude.': 'Payment uses the credit balance of the Claude account.',
@@ -675,4 +675,28 @@ I18N.build({
   'Für heute nimmt {0} keine weiteren Anfragen für dieses Modell an. Bitte morgen erneut versuchen oder in den Einstellungen ein anderes Modell wählen.': '{0} accepts no more requests for this model today. Please try again tomorrow or choose another model in the settings.',
   'Unvollständige Antwort von {0}': 'Incomplete reply from {0}',
   'Die Verbindung wurde beendet, bevor die Antwort fertig war. Bitte erneut versuchen oder ein anderes Modell wählen.': 'The connection ended before the reply was complete. Please try again or choose another model.',
+});
+
+// Ergänzungen 0.3.12: weitere Modelle bei NVIDIA, Verbindungsprüfung und Websuche mit Gemini
+I18N.build({
+  '{0} bei NVIDIA öffnen': 'Open {0} at NVIDIA',
+  'Ein Schlüssel von NVIDIA gilt für alle Modelle von NVIDIA. Ist schon einer hinterlegt, reicht „Verbindung prüfen“.': 'One NVIDIA key works for all NVIDIA models. If a key is already stored, “Check connection” is enough.',
+  'Bei NVIDIA anmelden. Auf der Seite des Modells steht, ob es für das Konto verfügbar ist.': 'Sign in to NVIDIA. The page of the model shows whether it is available for the account.',
+  'nicht kostenlos bei NVIDIA, Kosten werden nicht gezählt': 'not free at NVIDIA, costs are not counted',
+  'Nemotron antwortet meist schneller als Kimi, liest Datenblätter aber weniger genau. Es eignet sich eher für einfache Bauteile als für ICs.': 'Nemotron usually replies faster than Kimi but reads datasheets less accurately. It suits simple parts better than ICs.',
+  'NVIDIA bietet für Qwen4 keinen kostenlosen Zugang an, nur einen über Partner. Meldet die Prüfung „Kein Zugriff“ oder „Das Modell ist nicht verfügbar“, ist das Modell für dieses Konto nicht freigeschaltet.': 'NVIDIA offers no free access to Qwen4, only access through partners. If the check reports “No access” or “The model is not available”, the model is not enabled for this account.',
+  '{0} ist gerade ausgelastet': '{0} is busy at the moment',
+  'Innerhalb von 2 Minuten kam keine Antwort. Ob der Schlüssel funktioniert, ist damit noch offen. Bitte später erneut versuchen oder ein anderes Modell wählen.': 'There was no reply within 2 minutes. This does not show whether the key works. Please try again later or choose another model.',
+  'Warte auf Antwort von {0}': 'Waiting for a reply from {0}',
+  '{0} von höchstens {1} Minuten': '{0} of at most {1} minutes',
+  'Antwort nach 1 Sekunde': 'Reply after 1 second',
+  'Antwort nach {0} Sekunden': 'Reply after {0} seconds',
+  'Die Verbindung zu {0} funktioniert, Antwort nach 1 Sekunde': 'The connection to {0} works, reply after 1 second',
+  'Die Verbindung zu {0} funktioniert, Antwort nach {1} Sekunden': 'The connection to {0} works, reply after {1} seconds',
+  'Prüfung der Verbindung abgebrochen': 'Connection check cancelled',
+  'Eine Websuche gibt es mit diesem Modell nicht.': 'A web search is not available with this model.',
+  'Eine Websuche gibt es im kostenlosen Zugang nicht.': 'A web search is not available with free access.',
+  'Die Websuche braucht eine aktive Abrechnung im Google-Projekt. 5.000 Suchen im Monat sind frei, danach kosten 1.000 Suchen $14. Diese Kosten zählt das Programm nicht mit.': 'The web search needs active billing in the Google project. 5,000 searches per month are free, after that 1,000 searches cost $14. The program does not count this cost.',
+  'Im Web gesucht: {0}': 'Searched the web: {0}',
+  '{0} lehnt die Websuche ab, weiter ohne Websuche': '{0} rejects the web search, continuing without it',
 });

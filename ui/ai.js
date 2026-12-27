@@ -37,6 +37,26 @@ const AI_PROVIDERS = {
   },
 };
 
+// Abweichungen einzelner Modelle von ihrem Anbieter; price: Hinweis neben der Auswahl
+const nvidiaGuide = (name, url, start) => [
+  [start || AI_PROVIDERS.nvidia.guide[0][0], `${name} bei NVIDIA öffnen`, url],
+  ['Ein Schlüssel von NVIDIA gilt für alle Modelle von NVIDIA. Ist schon einer hinterlegt, reicht „Verbindung prüfen“.'],
+  ...AI_PROVIDERS.nvidia.guide.slice(1),
+];
+const AI_MODELS = {
+  'nvidia/nemotron-3.5-super-vl-120b-a12b': {
+    key: 'https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b',
+    guide: nvidiaGuide('Nemotron 3.5 Super VL', 'https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b'),
+    note: 'Nemotron antwortet meist schneller als Kimi, liest Datenblätter aber weniger genau. Es eignet sich eher für einfache Bauteile als für ICs.',
+  },
+  'qwen/qwen4-35b-a3b': {
+    key: 'https://build.nvidia.com/qwen/qwen4-35b-a3b', price: 'nicht kostenlos bei NVIDIA, Kosten werden nicht gezählt',
+    guide: nvidiaGuide('Qwen4 35B', 'https://build.nvidia.com/qwen/qwen4-35b-a3b', 'Bei NVIDIA anmelden. Auf der Seite des Modells steht, ob es für das Konto verfügbar ist.'),
+    note: 'NVIDIA bietet für Qwen4 keinen kostenlosen Zugang an, nur einen über Partner. Meldet die Prüfung „Kein Zugriff“ oder „Das Modell ist nicht verfügbar“, ist das Modell für dieses Konto nicht freigeschaltet.',
+  },
+};
+const AI_TEST_MAX = 120; // Sekunden, wie TEST_MAX in src-tauri/src/ai.rs
+
 // Fehlercode -> [Titel, Hinweis, Knöpfe], {P} steht für den Anbieter; Knöpfe: settings (KI-Zugriff öffnen), billing (Abrechnung öffnen), show (vorhandenes Bauteil zeigen)
 const AI_ERRORS = {
   no_key: ['Kein API-Schlüssel hinterlegt', 'Für die Neuanlage mit KI braucht das Programm einen API-Schlüssel von {P}. Er wird in den Einstellungen unter „KI-Zugriff“ eingetragen.', ['settings']],
@@ -52,6 +72,7 @@ const AI_ERRORS = {
   overloaded: ['{P} ist überlastet', 'Der Dienst ist gerade ausgelastet. Bitte in einigen Minuten erneut versuchen.', []],
   api: ['{P} meldet einen Fehler', 'Die Anfrage konnte nicht verarbeitet werden. Die Meldung steht unten.', []],
   timeout: ['Keine Antwort von {P}', 'Die Verbindung wurde wegen Zeitüberschreitung beendet. Bitte erneut versuchen.', []],
+  busy: ['{P} ist gerade ausgelastet', 'Innerhalb von 2 Minuten kam keine Antwort. Ob der Schlüssel funktioniert, ist damit noch offen. Bitte später erneut versuchen oder ein anderes Modell wählen.', []],
   incomplete: ['Unvollständige Antwort von {P}', 'Die Verbindung wurde beendet, bevor die Antwort fertig war. Bitte erneut versuchen oder ein anderes Modell wählen.', ['settings']],
   offline: ['Keine Verbindung zu {P}', 'Bitte die Internetverbindung, Firewall und Proxy prüfen.', []],
   cancelled: ['Abgebrochen', 'Die Neuanlage wurde abgebrochen.', []],
@@ -106,6 +127,7 @@ const AiPart = {
   edit: null,      // vorhandenes Bauteil, dessen Symbol und Footprint geändert werden
   checking: null,  // vorhandenes Bauteil, das geprüft wird
   reports: new Map(), // Prüfergebnisse seit dem Programmstart
+  testing: null,   // laufende Verbindungsprüfung: Beginn, Modell, letzte Meldung
   drafts: [],      // gespeicherte Entwürfe (nur in den Daten des Programms, nicht in KiCad)
 
   usd(v) { const n = Number(v || 0); return '$' + (n > 0 && n < 0.01 ? Math.max(n, 0.0001).toFixed(4) : n.toFixed(2)); },   // Haiku kostet oft unter einem Cent
@@ -113,6 +135,8 @@ const AiPart = {
   modelName(s) { return s.model === 'auto' ? 'Automatisch (Claude)' : (s.models.find(x => x.id === s.model) || {}).name || s.model; },
   // Anbieter zum Fehler oder Modell, sonst der eingestellte
   provider(name) { return Object.values(AI_PROVIDERS).find(p => p.name === name) || AI_PROVIDERS[(this.status || {}).provider] || AI_PROVIDERS.claude; },
+  // Angaben zum eingestellten Modell
+  chosen(s) { return { ...AI_PROVIDERS[s.provider], ...AI_MODELS[s.model] }; },
   // Ab der 2. Quelle: belegt, wenn eines der Felder gefüllt ist
   used(p, n) { return altSources(p).some(a => a.n === n); },
 
@@ -844,18 +868,15 @@ const AiPart = {
       try { s = await invoke('ai_status', { now: fmtDate(Date.now()) }); }
       catch (e) { box.innerHTML = `<div class="warn-text">${esc(String(e))}</div>`; return; }
       this.status = s;
-      const p = this.provider(), claude = s.provider === 'claude';
+      const p = this.chosen(s), claude = s.provider === 'claude';
       const err = s.usage.last_error && s.usage.last_error.code ? s.usage.last_error : null;
       const [cls, text] = !s.has_key ? ['warn', 'Kein API-Schlüssel hinterlegt']
         : err ? ['warn', this.errorBody(err).title] : s.usage.last_ok ? ['ok', 'Verbunden'] : ['info', 'Noch nicht geprüft'];
       const when = err ? s.usage.last_error_at : s.usage.last_ok;
-      const test = btn('refresh', 'Verbindung prüfen', async () => {
-        test.disabled = true; $('span', test).textContent = 'wird geprüft …';
-        try { await invoke('ai_test', { now: fmtDate(Date.now()) }); toast(`Die Verbindung zu ${p.name} funktioniert`); }
-        catch (e) { const b = this.errorBody(this.error(e)); dialog({ kind: 'error', title: b.title, html: b.html }); }
-        draw();
-      });
-      test.disabled = !s.has_key;
+      const run = this.testing;
+      const test = run ? btn('x', 'Abbrechen', () => { test.disabled = true; invoke('ai_test_cancel'); })
+        : btn('refresh', 'Verbindung prüfen', () => this.test(this.modelName(s), p.name));
+      test.disabled = !run && !s.has_key;
       const opt = (id, name) => `<option value="${esc(id)}"${id === s.model ? ' selected' : ''}>${esc(name)}</option>`;
       const opts = own => s.models.filter(m => (m.provider === 'claude') === own).map(m => opt(m.id, m.name)).join('');
       const sel = h(`<select class="field s-in">${opts(true)}${opt('auto', 'Automatisch (Claude)')}${opts(false)}</select>`);
@@ -864,7 +885,7 @@ const AiPart = {
       const gratis = s.provider === 'nvidia' || s.provider === 'google' && s.google_free;
       const free = h(`<label class="check"><input type="checkbox"${s.google_free ? ' checked' : ''}><span>kostenloser Zugang, im Google-Projekt ist keine Abrechnung aktiv</span></label>`);
       $('input', free).onchange = async e => { await Settings.set('AiGoogleFree', e.target.checked ? '1' : '0'); draw(); };
-      const price = !m ? 'Haiku für fehlende Felder, Opus für selbst gezeichnete Footprints, sonst Sonnet' : gratis ? 'kostenloser Zugang, Kosten werden nicht gezählt'
+      const price = p.price ? p.price : !m ? 'Haiku für fehlende Felder, Opus für selbst gezeichnete Footprints, sonst Sonnet' : gratis ? 'kostenloser Zugang, Kosten werden nicht gezählt'
         : `$${m.input} / $${m.output} je Million Token Eingabe / Ausgabe${m.long ? `, über ${nf0.format(m.long[0])} Token je Anfrage das ${m.long[1]}-Fache` : ''}`;
       const cap = h(`<input class="field s-in" value="${esc(String(s.max_cost))}" inputmode="decimal" spellcheck="false" autocomplete="off">`);
       cap.addEventListener('keydown', e => { if (e.key === 'Enter') cap.blur(); });
@@ -890,7 +911,8 @@ const AiPart = {
       box.innerHTML = '';
       box.append(
         group(
-          srow('Status:', [h(`<span class="pill ${cls}">${esc(text)}</span>`), ...(when && s.has_key ? [say(`Stand: ${when}`)] : [])], test),
+          srow('Status:', run ? [h('<span class="pill info">wird geprüft …</span>'), h('<span class="muted small" id="aiTestInfo"></span>')]
+            : [h(`<span class="pill ${cls}">${esc(text)}</span>`), ...(when && s.has_key ? [say(`Stand: ${when}`)] : []), ...(when && s.has_key && !err && s.usage.last_secs ? [say(s.usage.last_secs === 1 ? 'Antwort nach 1 Sekunde' : `Antwort nach ${s.usage.last_secs} Sekunden`)] : [])], test),
           srow('API-Schlüssel:', say(s.has_key ? 'hinterlegt, verschlüsselt auf diesem PC' : 'nicht hinterlegt'), btn('key', 'API-Schlüssel …', () => this.editKey(s.provider, s.has_key, draw))),
         ),
         group(
@@ -905,23 +927,54 @@ const AiPart = {
           srow(s.usage.since ? 'Insgesamt:' : 'Verbrauch:', [amount(s.usage.total.usd), say(s.usage.since ? `${cost(s.usage.total)} · seit ${s.usage.since}` : 'noch keine Anfragen')], btn('history', 'Kostenhistorie …', () => this.showHistory(s.usage.history || []))),
         ),
       );
-      if (err) {
+      if (run) { sel.disabled = true; this.testInfo(); }
+      if (err && !run) {
         const b = this.errorBody(err);
         box.appendChild(group(wide(srow('Letzter Fehler:', h(`<div class="ai-last">${b.html}</div>`)))));
       }
       box.appendChild(h(`<div class="hint-text">${paras(gratis ? '' : `Die Beträge sind aus den Token dieses Programms geschätzt. Das Guthaben selbst zeigt nur die Abrechnung bei ${p.name}, ein API-Schlüssel kann es nicht abfragen.`,
         `Sobald ein Bauteil ${this.usd(s.max_cost)} gekostet hat, bricht der Auftrag ab. Braucht das Programm die KI, gehen deine Eingabe, Seiten des Datenblatts, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek an ${p.name}, beim Ändern das Bauteil selbst.`,
-        !claude ? `${m.name} übernimmt damit alle Aufgaben, auch ICs und das Zeichnen. Bitte Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen. Eine Websuche gibt es nur mit Claude.`
-          : s.model === 'auto' ? 'Anfragen an Claude Opus 5.6 bewahrt Anthropic 30 Tage auf.' : /opus-5-6/.test(s.model) ? 'Für dieses Modell bewahrt Anthropic Anfragen 30 Tage auf.' : /haiku/.test(s.model) ? 'Claude Haiku übernimmt damit auch ICs und das Zeichnen. Bitte dort Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.' : '')}</div>`));
+        !claude ? `${m.name} übernimmt damit alle Aufgaben, auch ICs und das Zeichnen. Bitte Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.`
+          : s.model === 'auto' ? 'Anfragen an Claude Opus 5.6 bewahrt Anthropic 30 Tage auf.' : /opus-5-6/.test(s.model) ? 'Für dieses Modell bewahrt Anthropic Anfragen 30 Tage auf.' : /haiku/.test(s.model) ? 'Claude Haiku übernimmt damit auch ICs und das Zeichnen. Bitte dort Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.' : '',
+        claude ? '' : s.provider !== 'google' ? 'Eine Websuche gibt es mit diesem Modell nicht.' : s.google_free ? 'Eine Websuche gibt es im kostenlosen Zugang nicht.'
+          : 'Die Websuche braucht eine aktive Abrechnung im Google-Projekt. 5.000 Suchen im Monat sind frei, danach kosten 1.000 Suchen $14. Diese Kosten zählt das Programm nicht mit.')}</div>`));
     };
+    this.redraw = draw;
     await draw();
+  },
+  // Verbindung prüfen; läuft weiter, wenn die Seite gewechselt wird
+  async test(model, name) {
+    if (this.testing) return;
+    const run = this.testing = { start: Date.now(), model, text: '' };
+    const timer = setInterval(() => this.testInfo(), 500);
+    this.redraw();
+    let error = null, secs = 0;
+    try { secs = await invoke('ai_test', { now: fmtDate(run.start) }); }
+    catch (e) { error = this.error(e); }
+    clearInterval(timer);
+    this.testing = null;
+    this.redraw();
+    if (!error) toast(secs === 1 ? `Die Verbindung zu ${name} funktioniert, Antwort nach 1 Sekunde` : `Die Verbindung zu ${name} funktioniert, Antwort nach ${secs} Sekunden`);
+    else if (error.code === 'cancelled') status('Prüfung der Verbindung abgebrochen');
+    else { const b = this.errorBody(error); dialog({ kind: 'error', title: b.title, html: b.html }); }
+  },
+  testInfo() {
+    const el = $('#aiTestInfo'), run = this.testing;
+    if (!el || !run) return;
+    const t = n => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+    const secs = Math.min(AI_TEST_MAX, Math.floor((Date.now() - run.start) / 1000));
+    const text = run.text || `Warte auf Antwort von ${run.model}`, time = `${t(secs)} von höchstens ${t(AI_TEST_MAX)} Minuten`;
+    if (!el.firstChild) el.innerHTML = '<span></span><br><span></span>';
+    const [a, , b] = el.children;
+    if (a.dataset.t !== text) { a.dataset.t = text; a.textContent = text; }
+    b.textContent = time;
   },
   // Kurzanleitung zum gewählten Modell
   guide(p) {
     return h(`<div class="ai-guide"><ol>${p.guide.map(([t, l, u]) => `<li><span>${esc(t)}</span>${l ? ` <a href="#" data-href="${esc(u)}">${esc(l)}</a>` : ''}</li>`).join('')}</ol>${p.note ? `<div class="muted small">${esc(p.note)}</div>` : ''}</div>`);
   },
   async editKey(id, has, done) {
-    const p = AI_PROVIDERS[id];
+    const p = this.chosen(this.status);
     const v = await formDialog({
       title: `API-Schlüssel von ${p.name}`, text: `Mit dem Schlüssel legt die KI Bauteile an und ändert sie. ${p.pay}`, kind: 'info', ok: 'Speichern',
       fields: [
@@ -953,6 +1006,7 @@ const AiPart = {
 };
 function svgUrl(svg) { return svg ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg) : ''; }
 
+listen('ai-test', e => { const run = AiPart.testing; if (run) { run.model = e.payload.model; run.text = e.payload.text; AiPart.testInfo(); } });
 listen('ai-progress', e => AiPart.onProgress(e.payload));
 listen('ai-ask', e => AiPart.onAsk(e.payload));
 listen('ai-confirm', e => AiPart.onConfirm(e.payload));

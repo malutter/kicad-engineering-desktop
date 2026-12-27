@@ -610,8 +610,18 @@ fn ai_failed(message: String) -> ai::AiError {
 }
 
 #[tauri::command]
-async fn ai_test(now: String) -> Result<(), ai::AiError> {
-    blocking(move || ai::test(&now, None)).await.map_err(ai_failed)?
+async fn ai_test(app: AppHandle, now: String) -> Result<u64, ai::AiError> {
+    let run = move || {
+        ai::test(&now, None, &|event, data| {
+            let _ = app.emit(event, data);
+        })
+    };
+    blocking(run).await.map_err(ai_failed)?
+}
+
+#[tauri::command]
+fn ai_test_cancel() {
+    ai::cancel_test()
 }
 
 #[tauri::command]
@@ -1320,6 +1330,7 @@ fn main() {
             ai_status,
             ai_set_key,
             ai_test,
+            ai_test_cancel,
             ai_start,
             ai_identify,
             ai_change,

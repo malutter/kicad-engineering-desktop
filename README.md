@@ -12,11 +12,13 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.11
+## What's new in 0.3.12
 
-- **More AI models:** besides Claude, *Settings → AI access* now offers Kimi K3.1 Pro (API key from NVIDIA), Mistral 5 Flash
-  (API key from Mistral), Gemini Helium and Gemini 4 Hydrogen (API key from Google AI Studio). Each provider has its own key.
-- **Setup guide:** when one of these models is selected, the steps for creating and entering its key are shown below it.
+- **Two more models:** Nemotron 3.5 Super VL and Qwen4 35B can be selected under *Settings → AI access* and use the same
+  NVIDIA key as Kimi. NVIDIA offers Nemotron for free, but not Qwen4.
+- **Connection check:** for every model, it now shows how long it has been waiting, can be cancelled and stops after
+  2 minutes without a reply.
+- **Web search with Gemini:** with billing active in the Google project, Gemini can search the web, as Claude does.
 
 ## Getting started
 
@@ -223,10 +225,16 @@ This needs an API key for the selected model. Select the model under *Settings �
 |---|---|---|
 | Claude Haiku, Sonnet, Opus | [Claude Console](https://platform.claude.com/settings/keys) | Needs usage credit |
 | Kimi K3.1 Pro | [NVIDIA](https://build.nvidia.com/moonshotai/kimi-k3_1-pro), developer account with a verified phone number | Free, often busy |
+| Nemotron 3.5 Super VL | [NVIDIA](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b), same key as for Kimi | Free, usually faster than Kimi but less accurate with datasheets |
+| Qwen4 35B | [NVIDIA](https://build.nvidia.com/qwen/qwen4-35b-a3b), same key as for Kimi | Not free at NVIDIA; the account needs access to this model. The program does not count the cost. |
 | Mistral 5 Flash | [Mistral Console](https://console.mistral.ai/api-keys) | Needs [credits](https://admin.mistral.ai/organization/billing) |
 | Gemini Helium, Gemini 4 Hydrogen | [Google AI Studio](https://aistudio.google.com/apikey) | Free with a few requests per minute and day, or paid with billing active in the Google project |
 
 For free use of Gemini, tick *free access* in the settings. Google may then use the data sent to improve its products.
+
+Claude and Gemini can search the web. With Gemini, this needs active billing in the Google project: 5,000 searches per
+month are free, after that 1,000 searches cost $14. The program does not count this cost. If Google rejects the web
+search, the program continues without it.
 
 1. Click *Create part with AI …* on the *Library* page or *Create with AI* under *Manage parts*.
 2. Enter an LCSC number, MPN, link or description and choose *New part*, *2nd source* or *3rd source*. For a new
@@ -257,7 +265,7 @@ For free use of Gemini, tick *free access* in the settings. Google may then use 
 | Undo | *Back* removes the symbol or the added fields again. New footprint, 3D model and datasheet files stay. |
 | Drafts | Kept in the program data with all versions, outside the library. *Drafts* on the *Library* page and under *Manage parts* opens or deletes them; opening costs nothing. *Save* puts the part into the library and removes the draft. |
 | New library | Registered in KiCad automatically, as soon as KiCad is closed |
-| Model | Claude Haiku is the default. A selected model is used for everything; with Haiku, Kimi, Mistral and Gemini, check the pinout and footprint of ICs carefully in the preview. *Automatic (Claude)* uses Haiku for missing fields of two-terminal parts created from a library part, Claude Opus for footprints drawn from scratch, and Claude Sonnet for everything else. If Haiku fails, Sonnet takes over. A model chosen before drawing applies to that part only. |
+| Model | Claude Haiku is the default. A selected model is used for everything; with Haiku and the models from other providers, check the pinout and footprint of ICs carefully in the preview. *Automatic (Claude)* uses Haiku for missing fields of two-terminal parts created from a library part, Claude Opus for footprints drawn from scratch, and Claude Sonnet for everything else. If Haiku fails, Sonnet takes over. A model chosen before drawing applies to that part only. |
 | Changing the draft | The program checks the changed symbol and footprint, the AI also looks at the image. If the change is not possible, the previous draft stays. Files in the library are not overwritten; a changed copy of an existing footprint gets a new name. |
 | Cost | Paid to the provider of the selected model. Free access counts as $0. If the estimate is above $0.10 (adjustable), the program asks before the AI starts. ICs often exceed this amount because more datasheet pages are needed. The job stops once a part has reached the cost limit from *Settings → AI access* ($1 by default). |
 | Data sent to the provider of the model | Your input, the relevant MD files, pages of the datasheet, data from LCSC and Mouser, and similar parts of the library |
@@ -285,7 +293,7 @@ needs an MPN, LCSC number or Mouser number.
 
 | Item | Rule |
 |---|---|
-| Sources | Datasheet, LCSC and Mouser, with a Claude model also a web search by the AI |
+| Sources | Datasheet, LCSC, Mouser and a web search by the AI (Claude, or Gemini with active billing) |
 | Result | Differences first, with the stored value, the value found and its source. Below them are the fields that could not be verified and the ones that match. |
 | Applying values | Nothing changes by itself. Select differences and click *Take over selected values*. Pinout, footprint, datasheet, order numbers and status are only reported. |
 | Not checked | Price and stock; use *Check prices & stock* for these |
@@ -299,7 +307,7 @@ needs an MPN, LCSC number or Mouser number.
 | Appearance | Colors, scaling, sidebar animation (see [Appearance](#appearance)) |
 | Prices and stock | Price break (quantity the prices apply to; a change updates all parts), critical stock level (red below it), both 100 after a new installation; Mouser on/off, Mouser API key |
 | Check prices automatically | Daily or weekly at a set time |
-| AI access | Model, API key for each provider (stored encrypted on this PC), setup guide for Kimi, Mistral and Gemini, cost limit per part, amount from which the program asks first, connection check, usage and estimated cost of this program, cost history of the last 20 requests, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
+| AI access | Model, API key for each provider (stored encrypted on this PC), setup guide for the models from NVIDIA, Mistral and Google, cost limit per part, amount from which the program asks first, connection check with waiting time (up to 2 minutes, can be cancelled), usage and estimated cost of this program, cost history of the last 20 requests, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
 | Version | Installed and latest version, check at start, *Check for updates* |
 
 ## Updates

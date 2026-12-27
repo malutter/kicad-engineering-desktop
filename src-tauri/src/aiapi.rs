@@ -1,7 +1,8 @@
-// Bauteil mit KI anlegen, Teil 11: weitere KI-Anbieter neben Claude (Kimi bei NVIDIA, Mistral, Google Gemini).
+// Bauteil mit KI anlegen, Teil 11: weitere KI-Anbieter neben Claude (NVIDIA, Mistral, Google Gemini).
 // Der Ablauf in ai.rs, aiident.rs, aicheck.rs und aichange.rs bleibt für alle gleich: Er baut die Anfrage im Format der
 // Claude-API, dieses Modul übersetzt sie für den Anbieter und die Antwort zurück. PDF-Seiten gehen an Gemini als PDF,
-// an Kimi und Mistral als Bild mit dem ausgelesenen Text. Eine Websuche gibt es nur bei Claude.
+// an NVIDIA und Mistral als Bild mit dem ausgelesenen Text. Eine Websuche gibt es bei Claude und bei Gemini
+// mit aktiver Abrechnung.
 use crate::ai::{chain, err, AiError};
 use crate::env;
 use anthropic::types::messages::{Message, MessageCreateParams};
@@ -11,6 +12,7 @@ use base64::Engine;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -24,7 +26,7 @@ const FREE: &str = "AiGoogleFree"; // „1“: Google-Projekt ohne Abrechnung, d
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub enum Style {
     Claude,
-    OpenAi, // Kimi bei NVIDIA und Mistral
+    OpenAi, // NVIDIA und Mistral
     Google,
 }
 
@@ -79,6 +81,7 @@ pub(crate) struct Other {
     base: String,
     said: Mutex<Vec<Value>>, // bisherige Antworten im Format des Anbieters; sie gehen samt Denkspur unverändert zurück
     pages: Mutex<HashMap<u64, Vec<Part>>>, // schon umgewandelte PDFs
+    web: AtomicBool,                       // Websuche von Google; aus, wenn der Zugang sie nicht hergibt
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,23 +108,39 @@ impl Other {
     pub fn new(provider: &'static Provider, key: String, base_url: Option<&str>) -> Result<Self, AiError> {
         // NVIDIA schickt bei langen Antworten minutenlang nichts und trennt nach etwa 300 Sekunden selbst
         let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(20)).read_timeout(Duration::from_secs(330)).build().map_err(|e| err("api", chain(&e)))?;
-        Ok(Other { provider, http, key, base: base_url.unwrap_or(provider.base).trim_end_matches('/').into(), said: Mutex::default(), pages: Mutex::default() })
+        Ok(Other { provider, http, key, base: base_url.unwrap_or(provider.base).trim_end_matches('/').into(), said: Mutex::default(), pages: Mutex::default(), web: AtomicBool::new(provider.style == Style::Google && !google_free()) })
     }
 
     // eine Antwort holen; wartet Limits pro Minute ab und wiederholt abgebrochene Anfragen
     pub async fn send(&self, params: &MessageCreateParams, log: &dyn Fn(String)) -> Result<Message, AiError> {
         let p = serde_json::to_value(params).map_err(|e| err("api", e.to_string()))?;
         let model = p["model"].as_str().unwrap_or("").to_string();
-        let body = if self.provider.style == Style::Google { self.google_body(&p) } else { self.openai_body(&p) }.to_string();
+        let build = || if self.provider.style == Style::Google { self.google_body(&p) } else { self.openai_body(&p) }.to_string();
+        let mut body = build();
         let (mut waits, mut tries) = (0, 0);
         loop {
             let f = match self.once(&model, &body).await {
-                Ok((raw, message)) => {
+                Ok((raw, message, searched)) => {
+                    if !searched.is_empty() {
+                        log(format!("Im Web gesucht: {}", searched.join(", ")));
+                    }
                     self.said.lock().unwrap_or_else(|e| e.into_inner()).push(raw);
                     return Ok(message);
                 }
                 Err(f) => f,
             };
+            // Ohne aktive Abrechnung lehnt Google Anfragen mit Websuche ab. Beim Limit pro Minute erst einmal warten.
+            let refused = match f.error.code.as_str() {
+                "api" | "denied" | "quota" => true,
+                "rate" => waits > 0 || f.wait.is_none_or(|s| s > WAIT_MAX),
+                _ => false,
+            };
+            if refused && self.web_tool(&p).is_some() {
+                self.web.store(false, Ordering::SeqCst);
+                log(format!("{} lehnt die Websuche ab, weiter ohne Websuche", self.provider.name));
+                body = build();
+                continue;
+            }
             let again = match f.error.code.as_str() {
                 "overloaded" => 2,
                 "timeout" | "incomplete" => 1,
@@ -144,7 +163,7 @@ impl Other {
         }
     }
 
-    async fn once(&self, model: &str, body: &str) -> Result<(Value, Message), Fail> {
+    async fn once(&self, model: &str, body: &str) -> Result<(Value, Message, Vec<String>), Fail> {
         let google = self.provider.style == Style::Google;
         let url = if google { format!("{}/v1beta/models/{}:streamGenerateContent?alt=sse", self.base, model) } else { format!("{}/v1/chat/completions", self.base) };
         let q = self.http.post(url).header("content-type", "application/json").header("accept", "text/event-stream");
@@ -186,11 +205,19 @@ impl Other {
             "stop_sequence": null, "stop_details": null, "container": null, "diagnostics": null, "usage": usage,
         });
         let m = m.to_string().parse::<Unvalidated<Message>>().and_then(Message::try_from).map_err(|e| err("api", chain(&e)))?;
-        Ok((raw, m))
+        Ok((raw, m, if google { searches(&events) } else { Vec::new() }))
     }
 
     fn auth(&self, q: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         if self.provider.style == Style::Google { q.header("x-goog-api-key", &self.key) } else { q.bearer_auth(&self.key) }
+    }
+
+    // Websuche: höchstens so viele Suchen, None: nicht verlangt oder nicht möglich
+    fn web_tool(&self, p: &Value) -> Option<i64> {
+        if !self.web.load(Ordering::SeqCst) {
+            return None;
+        }
+        list(&p["tools"]).iter().find(|t| t["type"].as_str().is_some_and(|x| x.starts_with("web_search"))).map(|t| t["max_uses"].as_i64().unwrap_or(5))
     }
 
     // ------------------------------------------------------------ Anfrage übersetzen
@@ -220,7 +247,7 @@ impl Other {
         let nvidia = self.provider.id == "nvidia";
         let said = self.said.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut said = said.into_iter();
-        let mut msgs = vec![json!({ "role": "system", "content": system(p) })];
+        let mut msgs = vec![json!({ "role": "system", "content": system(p, None) })];
         for m in list(&p["messages"]) {
             if m["role"] == "assistant" {
                 msgs.extend(said.next());
@@ -253,24 +280,31 @@ impl Other {
             }
         }
         let tools: Vec<Value> = own_tools(p).map(|t| json!({ "type": "function", "function": { "name": t["name"], "description": t["description"], "parameters": t["input_schema"] } })).collect();
-        // Kimi bleibt möglichst auf der niedrigen Stufe, sonst trennt NVIDIA die Verbindung häufiger
-        let effort = match effort(p) {
-            "high" => "high",
-            "medium" if !nvidia => "high",
-            _ => "low",
-        };
-        let mut b = json!({ "model": p["model"], "messages": msgs, "max_tokens": MAX_TOKENS, "stream": true, "reasoning_effort": effort });
+        let model = p["model"].as_str().unwrap_or("");
+        let mut b = json!({ "model": model, "messages": msgs, "max_tokens": MAX_TOKENS, "stream": true });
+        if model.starts_with("qwen/") {
+            // Qwen kennt keine Stufen, das Nachdenken lässt sich nur abschalten
+            b["chat_template_kwargs"] = json!({ "enable_thinking": effort(p) != "low" });
+        } else {
+            // Kimi bleibt möglichst auf der niedrigen Stufe, sonst trennt NVIDIA die Verbindung häufiger
+            b["reasoning_effort"] = match effort(p) {
+                "high" => json!("high"),
+                "medium" if !model.contains("kimi") => json!("high"),
+                _ => json!("low"),
+            };
+            if nvidia {
+                b["stream_options"] = json!({ "include_usage": true });
+            }
+        }
         if !tools.is_empty() {
             b["tools"] = json!(tools);
-        }
-        if nvidia {
-            b["stream_options"] = json!({ "include_usage": true });
         }
         b
     }
 
     fn google_body(&self, p: &Value) -> Value {
         let said = self.said.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let web = self.web_tool(p);
         let mut contents = Vec::new();
         let mut names: HashMap<String, (String, bool)> = HashMap::new();
         let mut turn = 0;
@@ -280,7 +314,17 @@ impl Other {
                     for (id, own, c) in google_calls(raw, turn) {
                         names.insert(id, (c["name"].as_str().unwrap_or("").into(), own));
                     }
-                    contents.push(raw.clone());
+                    let mut raw = raw.clone();
+                    if web.is_none() {
+                        // frühere Suchen nimmt Google nur an, solange die Websuche eingeschaltet ist
+                        if let Some(a) = raw["parts"].as_array_mut() {
+                            a.retain(|x| !x["toolCall"].is_object() && !x["toolResponse"].is_object());
+                            if a.is_empty() {
+                                a.push(json!({ "text": "(leer)" }));
+                            }
+                        }
+                    }
+                    contents.push(raw);
                 }
                 turn += 1;
                 continue;
@@ -309,12 +353,21 @@ impl Other {
         }
         let level = effort(p);
         let mut b = json!({
-            "systemInstruction": { "parts": [{ "text": system(p) }] }, "contents": contents,
+            "systemInstruction": { "parts": [{ "text": system(p, web) }] }, "contents": contents,
             "generationConfig": { "maxOutputTokens": MAX_TOKENS, "thinkingConfig": { "thinkingLevel": level } },
         });
         let tools: Vec<Value> = own_tools(p).map(|t| json!({ "name": t["name"], "description": t["description"], "parametersJsonSchema": t["input_schema"] })).collect();
         if !tools.is_empty() {
             b["tools"] = json!([{ "functionDeclarations": tools }]);
+        }
+        if web.is_some() {
+            // Neben eigenen Werkzeugen verlangt Google die Suchen im Verlauf und geprüfte Aufrufe
+            if let Some(a) = b["tools"].as_array_mut() {
+                a.push(json!({ "googleSearch": {} }));
+            } else {
+                b["tools"] = json!([{ "googleSearch": {} }]);
+            }
+            b["toolConfig"] = json!({ "includeServerSideToolInvocations": true, "functionCallingConfig": { "mode": "VALIDATED" } });
         }
         b
     }
@@ -360,9 +413,13 @@ fn texts(v: &[Value]) -> String {
     v.iter().filter_map(|x| x["text"].as_str()).collect::<Vec<_>>().join("\n")
 }
 
-fn system(p: &Value) -> String {
+fn system(p: &Value, web: Option<i64>) -> String {
     let t = texts(&blocks(&p["system"]));
-    if own_tools(p).next().is_some() { t + NO_WEB } else { t }
+    match web {
+        Some(n) => format!("{}\n\nDie Websuche nutzt du in diesem Auftrag höchstens {}-mal. Weiterleitungsadressen von Google gibst du nicht als Quelle oder Webadresse an, sondern den Namen der Website.", t, n),
+        None if own_tools(p).next().is_some() => t + NO_WEB,
+        None => t,
+    }
 }
 
 // ohne die Web-Werkzeuge von Claude, die haben kein eigenes Schema
@@ -438,10 +495,11 @@ fn gray_png(w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
 // ================================================================== Antwort übersetzen
 type Reply = (Value, Vec<Value>, &'static str, Value); // im Format des Anbieters, Inhalt, Grund des Endes, Verbrauch
 
-fn usage(input: i64, cached: i64, output: i64) -> Value {
+fn usage(input: i64, cached: i64, output: i64, searches: usize) -> Value {
+    let tools = if searches > 0 { json!({ "web_search_requests": searches, "web_fetch_requests": 0 }) } else { Value::Null };
     json!({
         "input_tokens": (input - cached).max(0), "cache_read_input_tokens": cached, "cache_creation_input_tokens": 0, "output_tokens": output,
-        "cache_creation": null, "inference_geo": null, "output_tokens_details": null, "server_tool_use": null, "service_tier": null, "speed": null,
+        "cache_creation": null, "inference_geo": null, "output_tokens_details": null, "server_tool_use": tools, "service_tier": null, "speed": null,
     })
 }
 
@@ -559,7 +617,7 @@ fn openai_reply(events: &[Value], turn: usize) -> Result<Reply, Fail> {
         raw["tool_calls"] = json!(raw_calls);
     }
     let n = |v: &Value| v.as_i64().unwrap_or(0);
-    let u = usage(n(&used["prompt_tokens"]), n(&used["prompt_tokens_details"]["cached_tokens"]), n(&used["completion_tokens"]));
+    let u = usage(n(&used["prompt_tokens"]), n(&used["prompt_tokens_details"]["cached_tokens"]), n(&used["completion_tokens"]), 0);
     Ok((raw, content, stop, u))
 }
 
@@ -577,6 +635,21 @@ fn google_calls(raw: &Value, turn: usize) -> Vec<(String, bool, Value)> {
             }
         })
         .collect()
+}
+
+// Suchbegriffe der Websuche von Google, jeder einmal
+fn searches(events: &[Value]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for e in events {
+        let c = &e["candidates"][0];
+        let calls = list(&c["content"]["parts"]).iter().flat_map(|p| list(&p["toolCall"]["args"]["queries"]));
+        for q in list(&c["groundingMetadata"]["webSearchQueries"]).iter().chain(calls).filter_map(|q| q.as_str()).map(str::trim) {
+            if !q.is_empty() && !out.iter().any(|x| x == q) {
+                out.push(q.into());
+            }
+        }
+    }
+    out
 }
 
 fn google_reply(events: &[Value], turn: usize) -> Result<Reply, Fail> {
@@ -617,7 +690,7 @@ fn google_reply(events: &[Value], turn: usize) -> Result<Reply, Fail> {
         content.push(json!({ "type": "tool_use", "id": id, "name": c["name"], "input": input }));
     }
     let n = |k: &str| used[k].as_i64().unwrap_or(0);
-    let u = usage(n("promptTokenCount") + n("toolUsePromptTokenCount"), n("cachedContentTokenCount"), n("candidatesTokenCount") + n("thoughtsTokenCount"));
+    let u = usage(n("promptTokenCount") + n("toolUsePromptTokenCount"), n("cachedContentTokenCount"), n("candidatesTokenCount") + n("thoughtsTokenCount"), searches(events).len());
     Ok((raw, content, stop, u))
 }
 
@@ -808,6 +881,43 @@ mod tests {
         assert_eq!(images(&b["messages"][5]["content"]), 2);
     }
 
+    // Nemotron und Qwen steuern das Nachdenken anders als Kimi
+    #[test]
+    fn nvidia_models_get_their_own_settings() {
+        let body = |model: &str, e: EffortLevel| {
+            let p = params(model).output_config(OutputConfig::new().effort(e));
+            api("nvidia", "http://x").openai_body(&serde_json::to_value(&p).unwrap())
+        };
+        let b = body("nvidia/nemotron-3.5-super-vl-120b-a12b", EffortLevel::Medium);
+        assert_eq!((b["reasoning_effort"].as_str(), b["stream_options"]["include_usage"].as_bool()), (Some("high"), Some(true)));
+        assert!(b["max_tokens"].as_u64().unwrap() <= 131_072);
+        assert_eq!(body("nvidia/nemotron-3.5-super-vl-120b-a12b", EffortLevel::Low)["reasoning_effort"], "low");
+        let b = body("qwen/qwen4-35b-a3b", EffortLevel::Medium);
+        assert_eq!(b["chat_template_kwargs"]["enable_thinking"], true);
+        assert!(b.get("reasoning_effort").is_none() && b.get("stream_options").is_none());
+        assert_eq!(images(&b["messages"][1]["content"]), 2);
+        assert_eq!(body("qwen/qwen4-35b-a3b", EffortLevel::Low)["chat_template_kwargs"]["enable_thinking"], false);
+    }
+
+    // Verbindungsprüfung: Zeitgrenze, Abbrechen und Dauer der Antwort
+    #[test]
+    fn the_connection_check_ends_in_time() {
+        let m = crate::ai::MODELS.iter().find(|m| m.provider == "nvidia").unwrap();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); // nimmt an, antwortet aber nie
+        let silent = format!("http://{}", l.local_addr().unwrap());
+        let ask = |url: &str, ms: u64| crate::ai::ask(m, &Api::Other(api("nvidia", url)), crate::ai::start_test(), Duration::from_millis(ms), &|_| {});
+        let e = ask(&silent, 300).err().unwrap();
+        assert_eq!((e.code.as_str(), e.provider.as_str()), ("busy", "NVIDIA"));
+        let t = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(300));
+            crate::ai::cancel_test();
+        });
+        assert_eq!(ask(&silent, 20_000).err().unwrap().code, "cancelled");
+        t.join().unwrap();
+        let (url, _rx) = server(vec![(200, SSE, sse(&[choice(json!({ "content": "OK" }), Some("stop"))]))]);
+        assert_eq!(ask(&url, 20_000).unwrap().text(), "OK");
+    }
+
     #[test]
     fn mistral_gets_its_thinking_back() {
         let think = |t: &str| json!({ "content": [{ "type": "thinking", "thinking": [{ "type": "text", "text": t }] }] });
@@ -861,6 +971,42 @@ mod tests {
         assert_eq!(r[0]["functionResponse"]["parts"][0]["inlineData"]["mimeType"], "application/pdf");
         assert!(r[1]["functionResponse"].get("id").is_none());
         assert_eq!(r[1]["functionResponse"]["response"]["error"], "Fehler:\nSymbol fehlt");
+    }
+
+    #[test]
+    fn gemini_searches_the_web_or_goes_on_without() {
+        let first = sse(&[
+            json!({ "candidates": [{ "content": { "parts": [
+                { "toolCall": { "id": "s1", "toolType": "GOOGLE_SEARCH_WEB", "args": { "queries": ["BSS138 pinout"] } }, "thoughtSignature": "A" },
+                { "toolResponse": { "id": "s1", "toolType": "GOOGLE_SEARCH_WEB", "response": {} }, "thoughtSignature": "B" }] } }] }),
+            json!({ "candidates": [{ "content": { "parts": [{ "functionCall": { "id": "f1", "name": "read_symbol", "args": { "symbol": "A" } }, "thoughtSignature": "C" }] }, "finishReason": "STOP", "groundingMetadata": { "webSearchQueries": ["BSS138 pinout", "BSS138 SOT-23"] } }] }),
+        ]);
+        let ok = sse(&[json!({ "candidates": [{ "content": { "parts": [{ "text": "ok" }] }, "finishReason": "STOP" }] })]);
+        let no = r#"{"error":{"code":400,"message":"Search is not available"}}"#;
+        let (url, rx) = server(vec![(200, SSE, first), (400, "", no.into()), (200, SSE, ok)]);
+        let o = api("google", &url);
+        o.web.store(true, Ordering::SeqCst);
+        let p = params("gemini-helium");
+        let (m, log) = send(&o, &p);
+        let m = m.unwrap();
+        assert_eq!(m.usage.server_tool_use.as_ref().unwrap().web_search_requests, 2);
+        assert_eq!(m.tool_uses().count(), 1);
+        assert_eq!(log, ["Im Web gesucht: BSS138 pinout, BSS138 SOT-23"]);
+        let (m2, log) = send(&o, &p.add_message(m.clone()).add_message(results(&m)));
+        assert_eq!((m2.unwrap().text().as_str(), log.len()), ("ok", 1));
+
+        let b = rx.recv().unwrap().1;
+        assert_eq!(b["tools"].as_array().unwrap().len(), 2);
+        assert!(b["tools"][1]["googleSearch"].is_object());
+        assert_eq!((b["toolConfig"]["includeServerSideToolInvocations"].as_bool(), b["toolConfig"]["functionCallingConfig"]["mode"].as_str()), (Some(true), Some("VALIDATED")));
+        assert!(b["systemInstruction"]["parts"][0]["text"].as_str().unwrap().contains("höchstens 3-mal"));
+        // die Suche geht samt Signatur zurück, nach der Ablehnung ohne sie
+        let b = rx.recv().unwrap().1;
+        assert_eq!((b["contents"][1]["parts"].as_array().unwrap().len(), b["contents"][1]["parts"][1]["thoughtSignature"].as_str()), (3, Some("B")));
+        let b = rx.recv().unwrap().1;
+        assert_eq!((b["contents"][1]["parts"].as_array().unwrap().len(), b["tools"].as_array().unwrap().len()), (1, 1));
+        assert!(b.get("toolConfig").is_none());
+        assert!(b["systemInstruction"]["parts"][0]["text"].as_str().unwrap().contains("Eine Websuche gibt es"));
     }
 
     #[test]
