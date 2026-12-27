@@ -3,7 +3,8 @@
 // waagerecht, senkrecht und unter 45° in alle Richtungen, verlassen die Pads senkrecht zur Gehäusekante, kreuzen
 // sich auf derselben Lage nie und wechseln über Durchkontaktierungen auf die Unterseite (blasser dargestellt).
 // Ab und zu läuft langsam ein Lichtpunkt eine Verbindung entlang (fließender Strom). Farbe = Farbe des aktuellen
-// Programmbereichs (--accent). Das Muster wird bei jeder Größenänderung der Seitenleiste neu gelegt.
+// Programmbereichs (--accent). Das Muster gilt für die volle Höhe des Bildschirms (SideAnim.area)
+// und wird nur neu gelegt, wenn sich die Breite der Seitenleiste ändert.
 const PcbBackdrop = {
   el: null,
   w: 0,
@@ -43,9 +44,9 @@ const PcbBackdrop = {
   layout() {
     const side = $('#sidebar');
     if (!side || !this.el) return;
-    const w = Math.ceil(side.clientWidth), h = Math.ceil(side.clientHeight);
+    const { w, h } = SideAnim.area(this.h);
     if (this.el.style.display === 'none') return;
-    if (!w || !h || (Math.abs(w - this.w) < 2 && Math.abs(h - this.h) < 40)) return;
+    if (!w || !h || (Math.abs(w - this.w) < 2 && h === this.h)) return;
     this.w = w; this.h = h;
     const svg = this.el;
     svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
@@ -328,7 +329,7 @@ const PcbBackdrop = {
     const nets = {};
     for (const s of segs) (nets[s.net] = nets[s.net] || []).push(s);
     const pulseNets = Object.values(nets).filter(v => len(v.flatMap(s => s.pts)) > 80).sort(() => r() - 0.5);
-    const nPulse = Math.max(2, Math.min(6, Math.round(h / 180)));
+    const nPulse = Math.max(2, Math.round(h / 180));
     const pulses = [];
     pulseNets.slice(0, nPulse).forEach((v, k) => {
       // Netz als ein durchgehender Pfad (Abschnitte sind in Reihenfolge Pad → Via → Unterseite → Via → Pad)

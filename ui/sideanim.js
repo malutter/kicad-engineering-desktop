@@ -4,6 +4,8 @@
 //   net    Netzwerk: Knoten treiben langsam, nahe Knoten sind verbunden, ab und zu läuft ein Signal über eine Kante
 //   rain   Datenregen: Spalten aus Hex-Zeichen fallen langsam, das vorderste Zeichen leuchtet
 //   off    keine Animation
+// Gezeichnet wird immer für die volle Höhe des Bildschirms (Fläche siehe area()), die Seitenleiste zeigt den oberen Teil davon.
+// So ändert sich beim Ziehen am Fensterrand nichts an Bild und Muster, sonst würde die Animation dabei flackern.
 // Die Canvas-Animationen zeichnen mit ca. 30 Bildern/s, pausieren bei verdecktem Fenster und zeigen bei
 // „Bewegung reduzieren“ (Windows) nur ein ruhendes Bild. Farbe = Farbe des Programmbereichs (--accent),
 // beim Wechsel des Bereichs gleitet sie weich über. Beim Wechsel der Animation blendet die alte aus und die neue ein.
@@ -17,6 +19,7 @@ const SideAnim = {
   FADE: 450,          // Dauer der Überblendung beim Wechsel in ms
   fadeTimer: 0,
   cv: null, g: null, w: 0, h: 0, dpr: 1,
+  PAD: 16,              // so weit ragt die Fläche über die Seitenleiste hinaus, damit die Weichzeichnung am Rand gleichmäßig bleibt
   raf: 0, last: 0, t: 0, st: null,
   col: null,          // aktuelle Farbe [r, g, b] (gleitet zur Zielfarbe)
   reduce: false,
@@ -57,6 +60,14 @@ const SideAnim = {
     const old = this.elOf(prev);
     if (old) old.style.opacity = '0';
     this.fadeTimer = setTimeout(() => this.apply(mode, true), old ? this.FADE : 0);
+  },
+  // Fläche der Animation: ändert sich mit der Breite der Seitenleiste, aber nicht mit der Höhe des Fensters
+  area(old) {
+    const side = $('#sidebar');
+    if (!side.clientWidth || !side.clientHeight) return { w: 0, h: 0 };
+    // bei der kleinsten Skalierung (75 %) passt entsprechend mehr auf den Bildschirm
+    const h = Math.max(old || 0, Math.ceil(screen.height / 0.75), side.clientHeight);
+    return { w: Math.ceil(side.clientWidth) + 2 * this.PAD, h: h + (h === old ? 0 : 2 * this.PAD) };
   },
   elOf(mode) {
     if (mode === 'pcb') return PcbBackdrop.el;
@@ -124,16 +135,17 @@ const SideAnim = {
 
   resize(force) {
     if (!this.cv) return;
-    const side = $('#sidebar');
-    const w = Math.ceil(side.clientWidth), h = Math.ceil(side.clientHeight), dpr = window.devicePixelRatio || 1;
+    const { w, h } = this.area(this.h), dpr = window.devicePixelRatio || 1;
     if (!force && w === this.w && h === this.h && dpr === this.dpr) return;
+    if (h !== this.h) this.st = null;
     this.w = w; this.h = h; this.dpr = dpr;
     this.cv.width = Math.max(1, Math.round(w * dpr));
     this.cv.height = Math.max(1, Math.round(h * dpr));
     this.cv.style.width = w + 'px';
     this.cv.style.height = h + 'px';
-    this.st = null;
     this.restart();
+    // Die neue Größe leert die Fläche: gleich neu zeichnen, sonst bliebe sie für ein Bild leer
+    if (this.raf) this.frame(0, false);
   },
 
   restart() {
@@ -190,7 +202,7 @@ const SideAnim = {
       const r = this.rnd(7);
       // Kanäle gleichmäßig über die Höhe; jeder hat eine eigene Signalform
       const kinds = ['sine', 'square', 'am', 'saw'];
-      const n = Math.max(2, Math.min(4, Math.round(h / 220)));
+      const n = Math.max(2, Math.round(h / 220));
       this.st = {
         ch: Array.from({ length: n }, (_, i) => ({ kind: kinds[i % kinds.length], y: h * (i + 0.5) / n, amp: Math.min(26, h / n * 0.28), f: 0.018 + r() * 0.02, ph: r() * 6 })),
         sweep: 0,
@@ -255,7 +267,7 @@ const SideAnim = {
   net(g, w, h, dt, L) {
     if (!this.st) {
       const r = this.rnd(11);
-      const n = Math.max(10, Math.min(46, Math.round(w * h / 5200)));
+      const n = Math.max(10, Math.round(w * h / 5200));
       this.st = {
         nodes: Array.from({ length: n }, () => {
           const a = r() * Math.PI * 2, v = 4 + r() * 7;
@@ -308,17 +320,16 @@ const SideAnim = {
   rain(g, w, h, dt, L) {
     const CW = 16, CH = 17, CHARS = '0123456789ABCDEF';
     if (!this.st) {
-      const r = this.rnd(23);
-      const cols = Math.ceil(w / CW);
-      this.st = {
-        r,
-        cols: Array.from({ length: cols }, () => ({
-          y: r() * (h + 300) - 150, v: 14 + r() * 22, len: 6 + Math.floor(r() * 10),
-          ch: Array.from({ length: Math.ceil(h / CH) + 20 }, () => CHARS[Math.floor(r() * 16)]),
-        })),
-      };
+      this.st = { r: this.rnd(23), cols: [] };
     }
     const S = this.st;
+    // eine breitere Seitenleiste bekommt weitere Spalten, die vorhandenen laufen weiter
+    while (S.cols.length < Math.ceil(w / CW)) {
+      S.cols.push({
+        y: S.r() * (h + 300) - 150, v: 14 + S.r() * 22, len: 6 + Math.floor(S.r() * 10),
+        ch: Array.from({ length: Math.ceil(h / CH) + 20 }, () => CHARS[Math.floor(S.r() * 16)]),
+      });
+    }
     S.font = S.font || `500 12px ${getComputedStyle(document.body).getPropertyValue('--mono').trim() || 'Consolas, monospace'}`;
     g.font = S.font;
     g.textAlign = 'center';

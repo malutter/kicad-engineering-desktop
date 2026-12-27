@@ -550,9 +550,9 @@ I18N.build({
   'Änderung noch offen': 'Change still open', 'Der eingegebene Änderungswunsch ist noch nicht umgesetzt. Den Entwurf trotzdem so speichern, wie er jetzt ist?': 'The change you entered has not been carried out yet. Save the draft as it is now anyway?', 'So speichern': 'Save as is',
   'Geändert: Belegung der Pins {0}. Bitte mit dem Datenblatt vergleichen.': 'Changed: assignment of pins {0}. Please compare with the datasheet.',
   // Einstellungen
-  'Automatisch': 'Automatic', 'Kostenhistorie …': 'Cost history …', 'Kostenhistorie': 'Cost history', 'Die letzten 20 Abfragen an die KI, neueste zuerst. Die Beträge sind aus den Token geschätzt.': 'The last 20 AI requests, newest first. The amounts are estimated from the tokens.',
+  'Automatisch': 'Automatic', 'Kostenhistorie …': 'Cost history …', 'Kostenhistorie': 'Cost history', 'Die letzten Abfragen an die KI, höchstens 500, neueste zuerst. Die Beträge sind aus den Token geschätzt.': 'The latest AI requests, up to 500, newest first. The amounts are estimated from the tokens.',
   'Noch keine Abfragen aufgezeichnet.': 'No requests recorded yet.', 'Zeit': 'Time', 'Vorgang': 'Task', 'Bauteil': 'Part', 'Modell': 'Model', 'Token': 'Tokens', 'Kosten': 'Cost', 'Ergebnis': 'Result', 'Änderung': 'Change', 'fertig': 'done',
-  'Summe dieser Abfrage': 'Total of this request', 'Summe dieser {0} Abfragen': 'Total of these {0} requests',
+  'Summe der Abfragen:': 'Total of the requests:',
   // Editoren von KiCad
   'Symbol in KiCad bearbeiten': 'Edit symbol in KiCad', 'Footprint in KiCad bearbeiten': 'Edit footprint in KiCad', 'Symbol in KiCad bearbeiten (Symbol-Editor)': 'Edit symbol in KiCad (Symbol Editor)',
   'Symbol-Editor': 'Symbol Editor', 'Footprint-Editor': 'Footprint Editor', '{0} von KiCad wird geöffnet …': 'Opening the KiCad {0} …', '{0} nicht geöffnet': '{0} not opened',
@@ -753,4 +753,12 @@ I18N.build({
   '{0} nimmt gerade keine Bilder an, neuer Versuch nur mit Text': '{0} does not accept images at the moment, retrying with text only',
   'Die KI kannte nur den Text des Datenblatts, die Zeichnungen fehlten. Bitte Pinbelegung und Maße genau vergleichen oder das Bauteil mit Gemini oder Claude neu anlegen.': 'The AI only had the text of the datasheet, the drawings were missing. Please compare pinout and dimensions carefully or create the part again with Gemini or Claude.',
   'Die KI kannte nur den Text des Datenblatts, die Zeichnungen fehlten. Bitte Gehäuse und Maße mit dem Datenblatt vergleichen.': 'The AI only had the text of the datasheet, the drawings were missing. Please compare package and dimensions with the datasheet.',
+});
+
+// Ergänzungen 0.3.14: ausgelastetes kostenloses Modell, Speicher von Ollama
+I18N.build({
+  'Das kostenlose Modell ist ausgelastet': 'The free model is busy',
+  'Den kostenlosen Zugang zu diesem Modell teilen sich bei {0} viele Nutzer, und er ist gerade ausgelastet. Dein eigenes Limit ist nicht erreicht, und den Schlüssel hat {0} angenommen. Bitte später erneut versuchen oder ein anderes Modell wählen.': 'Many users share the free access to this model at {0}, and it is busy at the moment. Your own limit has not been reached, and {0} accepted the key. Please try again later or choose a different model.',
+  'Das kostenlose Modell bei {0} ist gerade ausgelastet, neuer Versuch in {1} Sekunden': 'The free model at {0} is busy at the moment, trying again in {1} seconds',
+  'Nach jedem Auftrag und jeder Prüfung wird der Grafikspeicher wieder freigegeben.': 'The graphics memory is freed again after every job and every check.',
 });

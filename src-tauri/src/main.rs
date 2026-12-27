@@ -1376,6 +1376,7 @@ fn main() {
             if let tauri::RunEvent::Exit = event {
                 runner::stop(app);
                 exit_watchdog(2000);
+                ai::quit(std::time::Duration::from_millis(1500));
             }
         });
 }

@@ -12,12 +12,14 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.13
+## What's new in 0.3.14
 
-- **Free models:** Gemma 4 can be used through OpenRouter or on your own PC with Ollama. *Settings → AI access → Compare free
-  models …* lists all free options with their limits, see [Free use](#free-use).
-- **NVIDIA:** if the content screening of NVIDIA rejects the datasheet images, the program tries again with only the text and
-  marks this in the result. If that fails too, the message names the cause.
+- **Ollama:** the program frees the graphics memory as soon as a job or a connection check ends, even if it was cancelled
+  or failed.
+- **OpenRouter:** if the free model is busy, the program says so and no longer reports that your limit has been reached. The
+  connection check then ends right away.
+- **Cost history:** up to 500 requests in a scrollable list.
+- **Sidebar animation:** no flickering while the window is being resized.
 
 ## Getting started
 
@@ -248,6 +250,13 @@ search, the program continues without it.
 | Gemini through [Google AI Studio](https://aistudio.google.com/apikey) | A few requests per minute and day | According to the [terms of Google](https://ai.google.dev/gemini-api/terms), programs for users in the EEA, Switzerland and the UK may only use paid access. Whether this also applies with your own key is unclear. |
 | Nemotron and Kimi at [NVIDIA](https://build.nvidia.com/) | For testing only, often busy | Since December 2026, NVIDIA has rejected many requests with images. The AI then only gets the text of the datasheet, without drawings. |
 
+At OpenRouter, many users share the free access to Gemma 4. If it is busy, a job waits and tries again; the connection
+check ends right away and reports it.
+
+With Ollama, the model stays in the graphics memory only while a job is running. If the program waits longer than 2 minutes
+for your answer to a question, Ollama frees the memory earlier and loads the model again afterwards. The Ollama server
+itself is neither started nor stopped by the program.
+
 Free models read datasheets less reliably than the large paid ones. Always compare pinout and footprint with the datasheet
 before saving.
 
@@ -324,7 +333,7 @@ needs an MPN, LCSC number or Mouser number.
 | Appearance | Colors, scaling, sidebar animation (see [Appearance](#appearance)) |
 | Prices and stock | Price break (quantity the prices apply to; a change updates all parts), critical stock level (red below it), both 100 after a new installation; Mouser on/off, Mouser API key |
 | Check prices automatically | Daily or weekly at a set time |
-| AI access | Model, API key for each provider (stored encrypted on this PC), setup guide for the models from other providers, comparison of the free models, cost limit per part, amount from which the program asks first, connection check with waiting time (up to 2 minutes, can be cancelled), usage and estimated cost of this program, cost history of the last 20 requests, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
+| AI access | Model, API key for each provider (stored encrypted on this PC), setup guide for the models from other providers, comparison of the free models, cost limit per part, amount from which the program asks first, connection check with waiting time (up to 2 minutes, can be cancelled), usage and estimated cost of this program, cost history of up to 500 requests, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
 | Version | Installed and latest version, check at start, *Check for updates* |
 
 ## Updates

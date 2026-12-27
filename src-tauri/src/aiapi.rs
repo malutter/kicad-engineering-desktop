@@ -25,6 +25,7 @@ const SIDE: f32 = 1500.0; // längere Seite eines Seitenbilds in Pixeln
 const TEXT_MAX: usize = 12_000; // Zeichen je Seite
 const WAITS: u32 = 6; // so oft wird ein Limit pro Minute abgewartet
 const WAIT_MAX: u64 = 90;
+const KEEP: &str = "2m"; // Ollama: so lange bleibt das Modell zwischen zwei Anfragen eines Auftrags geladen, danach gibt es unload() frei
 const FREE: &str = "AiGoogleFree"; // „1“: Google-Projekt ohne Abrechnung, die Nutzung kostet nichts
 
 #[derive(PartialEq, Clone, Copy, Debug)]
@@ -99,6 +100,7 @@ pub(crate) struct Other {
     web: AtomicBool,                       // Websuche von Google; aus, wenn der Zugang sie nicht hergibt
     blind: AtomicBool,                     // der Anbieter nimmt gerade keine Bilder an, es geht nur Text mit
     context: AtomicU64,                    // Ollama: Kontext dieses Gesprächs, er wächst nur
+    pub quick: AtomicBool,                 // Verbindungsprüfung: bei einem ausgelasteten Modell nicht warten
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -131,12 +133,17 @@ impl Other {
         let b = if provider.local() { b.no_proxy().read_timeout(Duration::from_secs(1800)) } else { b.read_timeout(Duration::from_secs(330)) };
         let http = b.build().map_err(|e| err("api", chain(&e)))?;
         let web = AtomicBool::new(provider.style == Style::Google && !google_free());
-        Ok(Other { provider, http, key, base: base_url.unwrap_or(provider.base).trim_end_matches('/').into(), said: Mutex::default(), pages: Mutex::default(), web, blind: AtomicBool::new(false), context: AtomicU64::new(0) })
+        Ok(Other { provider, http, key, base: base_url.unwrap_or(provider.base).trim_end_matches('/').into(), said: Mutex::default(), pages: Mutex::default(), web, blind: AtomicBool::new(false), context: AtomicU64::new(0), quick: AtomicBool::new(false) })
     }
 
     // Hat die KI in diesem Gespräch nur Text bekommen?
     pub fn blind(&self) -> bool {
         self.blind.load(Ordering::SeqCst)
+    }
+
+    // Ollama: Modell bis zum Ende des Auftrags geladen halten
+    pub fn hold(&self, model: &str) -> Option<Hold> {
+        self.provider.local().then(|| Hold::new(&self.base, model))
     }
 
     // eine Antwort holen; wartet Limits pro Minute ab und wiederholt abgebrochene Anfragen
@@ -188,10 +195,16 @@ impl Other {
                 "timeout" | "incomplete" => 1,
                 _ => 0,
             };
-            let secs = match f.wait {
+            // Den gemeinsamen Zugang nutzen viele, mehr Anfragen helfen nicht: Pausen länger werden lassen
+            let shared = f.error.code == "shared";
+            if shared && self.quick.load(Ordering::SeqCst) {
+                return Err(f.error.at(self.provider));
+            }
+            let wait = f.wait.map(|s| if shared { s.max(20 * (waits as u64 + 1)).min(WAIT_MAX.max(s)) } else { s });
+            let secs = match wait {
                 Some(s) if waits < WAITS && s <= WAIT_MAX => {
                     waits += 1;
-                    log(format!("Limit von {} erreicht, weiter in {} Sekunden", self.provider.name, s));
+                    log(if shared { format!("Das kostenlose Modell bei {} ist gerade ausgelastet, neuer Versuch in {} Sekunden", self.provider.name, s) } else { format!("Limit von {} erreicht, weiter in {} Sekunden", self.provider.name, s) });
                     s
                 }
                 None if tries < again => {
@@ -410,7 +423,7 @@ impl Other {
         self.context.store(context, Ordering::SeqCst);
         let mut b = json!({
             "model": o["model"], "messages": msgs, "stream": true, "think": effort(p) != "low", "truncate": false, "shift": false,
-            "keep_alive": "10m", "options": { "num_ctx": context, "num_predict": LOCAL_TOKENS },
+            "keep_alive": KEEP, "options": { "num_ctx": context, "num_predict": LOCAL_TOKENS },
         });
         if o["tools"].is_array() {
             b["tools"] = o["tools"].clone();
@@ -834,6 +847,109 @@ fn google_reply(events: &[Value], turn: usize) -> Result<Reply, Fail> {
     Ok((raw, content, stop, u))
 }
 
+// ================================================================== Ollama: Speicher freigeben
+// Ollama behält ein Modell nach der letzten Anfrage im Grafikspeicher. Solange ein Auftrag läuft, spart das Zeit. Mit dem
+// Ende des letzten Auftrags, auch nach Abbruch oder Fehler, wird das Modell entladen. Der Server von Ollama läuft weiter.
+struct Loaded {
+    base: String,
+    model: String,
+    users: usize,
+    freeing: bool, // unload() läuft
+}
+
+static LOADED: Mutex<Vec<Loaded>> = Mutex::new(Vec::new());
+
+fn loaded() -> std::sync::MutexGuard<'static, Vec<Loaded>> {
+    LOADED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) struct Hold {
+    base: String,
+    model: String,
+}
+
+impl Hold {
+    fn new(base: &str, model: &str) -> Self {
+        let mut g = loaded();
+        match g.iter_mut().find(|x| x.base == base && x.model == model) {
+            Some(x) => x.users += 1,
+            None => g.push(Loaded { base: base.into(), model: model.into(), users: 1, freeing: false }),
+        }
+        Hold { base: base.into(), model: model.into() }
+    }
+
+    pub fn is(&self, model: &str) -> bool {
+        self.model == model
+    }
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let mut g = loaded();
+        if let Some(x) = g.iter_mut().find(|x| x.base == self.base && x.model == self.model) {
+            x.users = x.users.saturating_sub(1);
+            free(x);
+        }
+    }
+}
+
+// im Hintergrund, damit das Ergebnis des Auftrags nicht darauf wartet
+fn free(x: &mut Loaded) {
+    if x.users == 0 && !x.freeing {
+        x.freeing = true;
+        let (base, model) = (x.base.clone(), x.model.clone());
+        std::thread::spawn(move || unload(&base, &model));
+    }
+}
+
+fn unload(base: &str, model: &str) {
+    // Wird das Modell inzwischen wieder gebraucht, bleibt es geladen
+    let needed = || {
+        let mut g = loaded();
+        let x = g.iter_mut().find(|x| x.base == base && x.model == model && x.users > 0);
+        x.map(|x| x.freeing = false).is_some()
+    };
+    let work = async {
+        let Ok(http) = reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs(10)).build() else { return false };
+        // Nach einem Abbruch beendet Ollama erst die laufende Anfrage, deshalb nachsehen und wiederholen
+        for _ in 0..20 {
+            if needed() {
+                return true;
+            }
+            let body = json!({ "model": model, "keep_alive": 0 }).to_string();
+            match http.post(format!("{}/api/generate", base)).header("content-type", "application/json").body(body).send().await {
+                Err(e) if e.is_connect() => return false,
+                _ => {}
+            }
+            let list_of = async { http.get(format!("{}/api/ps", base)).send().await.ok()?.text().await.ok() };
+            let running: Value = list_of.await.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+            if running["models"].is_array() && !list(&running["models"]).iter().any(|m| m["name"] == model || m["model"] == model) {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        false
+    };
+    let kept = crate::ai::runtime().map(|rt| rt.block_on(work)).unwrap_or(false);
+    if !kept {
+        let mut g = loaded();
+        g.retain(|x| x.base != base || x.model != model || x.users > 0);
+        g.iter_mut().filter(|x| x.base == base && x.model == model).for_each(|x| x.freeing = false);
+    }
+}
+
+// beim Beenden des Programms: alles freigeben, höchstens so lange warten
+pub fn unload_all(max: Duration) {
+    loaded().iter_mut().for_each(|x| {
+        x.users = 0;
+        free(x);
+    });
+    let start = std::time::Instant::now();
+    while !loaded().is_empty() && start.elapsed() < max {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 // ================================================================== Fehler
 fn short(t: &str) -> String {
     t.trim().chars().take(400).collect()
@@ -872,6 +988,10 @@ fn failure(status: u16, after: Option<u64>, body: &str) -> Fail {
     let v = if v.is_array() { v[0].clone() } else { v };
     let e = &v["error"];
     let msg = [&e["message"], e, &v["message"], &v["detail"], &v["title"]].into_iter().find_map(|x| x.as_str()).map(short).unwrap_or_else(|| short(body));
+    // OpenRouter: Der Anbieter dahinter ist ausgelastet, das Limit des eigenen Kontos ist nicht erreicht
+    let meta = &e["metadata"];
+    let shared = status == 429 && (meta["provider_name"].is_string() || body.to_lowercase().contains("rate-limited upstream"));
+    let msg = if shared { meta["raw"].as_str().map(short).filter(|t| !t.is_empty()).unwrap_or(msg) } else { msg };
     let msg = if msg.is_empty() { format!("HTTP {}", status) } else { msg };
     let low = body.to_lowercase();
     let details = list(&e["details"]);
@@ -886,6 +1006,7 @@ fn failure(status: u16, after: Option<u64>, body: &str) -> Fail {
         404 | 410 => "model",
         413 => "too_large",
         400 | 422 if low.contains("context length") || low.contains("maximum context") || low.contains("exceeds the maximum number of tokens") || low.contains("too large") => "too_large",
+        429 if shared => "shared",
         429 if daily || low.contains("per-day") => "quota",
         429 => "rate",
         408 | 504 => "timeout",
@@ -893,7 +1014,7 @@ fn failure(status: u16, after: Option<u64>, body: &str) -> Fail {
         _ => "api",
     };
     let delay = details.iter().find_map(|d| d["retryDelay"].as_str()).and_then(|s| s.trim_end_matches('s').parse::<f64>().ok()).map(|s| s.ceil() as u64 + 1);
-    let wait = (code == "rate").then(|| delay.or(after).unwrap_or(20).max(1));
+    let wait = matches!(code, "rate" | "shared").then(|| delay.or(after).unwrap_or(20).max(1));
     Fail { error: err(code, msg), wait }
 }
 
@@ -1264,6 +1385,50 @@ mod tests {
         assert_eq!(send(&o, &p).0.err().unwrap().code, "local_off");
     }
 
+    // OpenRouter: Das Modell ist ausgelastet, nicht das Limit des Kontos erreicht
+    #[test]
+    fn a_busy_free_model_is_not_the_own_limit() {
+        let busy = r#"{"error":{"message":"Provider returned error","code":429,"metadata":{"raw":"google/gemma-4-31b-it:free is temporarily rate-limited upstream. Please retry shortly.","provider_name":"Google AI Studio","is_byok":false}}}"#;
+        let f = failure(429, None, busy);
+        assert_eq!((f.error.code.as_str(), f.wait), ("shared", Some(20)));
+        assert!(f.error.detail.contains("rate-limited upstream"));
+        // eigenes Limit pro Minute
+        let own = r#"{"error":{"message":"Rate limit exceeded: free-models-per-min.","code":429,"metadata":{"headers":{"X-RateLimit-Limit":"20"},"provider_name":null}}}"#;
+        assert_eq!(failure(429, None, own).error.code, "rate");
+        // Die Verbindungsprüfung schickt nur eine Anfrage und meldet das sofort
+        let (url, rx) = server(vec![(429, "", busy.into()), (429, "", busy.into())]);
+        let m = crate::ai::MODELS.iter().find(|m| m.provider == "openrouter").unwrap();
+        let e = crate::ai::ask(m, &Api::Other(api("openrouter", &url)), crate::ai::start_test(), Duration::from_secs(20), &|_| {}).err().unwrap();
+        assert_eq!((e.code.as_str(), e.provider.as_str()), ("shared", "OpenRouter"));
+        assert_eq!(rx.try_iter().count(), 1);
+    }
+
+    // Ollama: Erst wenn kein Auftrag das Modell mehr braucht, wird der Speicher frei
+    #[test]
+    fn ollama_frees_the_memory_after_the_last_job() {
+        let on = r#"{"models":[{"name":"gemma4:12b","model":"gemma4:12b"}]}"#;
+        let (url, rx) = server(vec![(200, "", "{}".into()), (200, "", on.into()), (200, "", "{}".into()), (200, "", r#"{"models":[]}"#.into())]);
+        let o = Other::new(provider("ollama"), String::new(), Some(&url)).unwrap();
+        let (a, b) = (o.hold("gemma4:12b").unwrap(), o.hold("gemma4:12b").unwrap());
+        drop(a);
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(rx.try_recv().is_err());
+        drop(b);
+        // noch geladen: ein zweites Mal
+        for i in 0..2 {
+            let (head, body) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(head.starts_with("POST /api/generate "), "{}", i);
+            assert_eq!((body["model"].as_str(), body["keep_alive"].as_u64(), body.get("prompt")), (Some("gemma4:12b"), Some(0), None));
+            assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap().0.starts_with("GET /api/ps "));
+        }
+        let start = std::time::Instant::now();
+        while loaded().iter().any(|x| x.base == url) {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(api("openrouter", &url).hold("x").is_none());
+    }
+
     #[test]
     fn errors_get_the_right_code() {
         for (status, body, code) in [
@@ -1293,6 +1458,36 @@ mod tests {
     fn every_model_has_a_provider() {
         for m in crate::ai::MODELS.iter() {
             assert_eq!(m.provider().id, m.provider, "{}", m.name);
+        }
+    }
+
+    // mit einem echten Ollama: KED_OLLAMA=1 cargo test frees_a_real_ollama -- --ignored --nocapture (gemma4:12b muss geladen sein)
+    #[test]
+    #[ignore]
+    fn frees_a_real_ollama() {
+        std::env::var("KED_OLLAMA").unwrap();
+        let m = crate::ai::MODELS.iter().find(|m| m.id == "gemma4:12b").unwrap();
+        let running = || {
+            crate::ai::runtime().unwrap().block_on(async {
+                let t = reqwest::Client::builder().no_proxy().build().unwrap().get("http://127.0.0.1:11434/api/ps").send().await.unwrap().text().await.unwrap();
+                list(&serde_json::from_str::<Value>(&t).unwrap()["models"]).len()
+            })
+        };
+        // ganze Antwort, Abbruch beim Laden, Abbruch während der Antwort
+        for ms in [120_000, 700, 3_000] {
+            let o = Other::new(provider("ollama"), String::new(), None).unwrap();
+            let held = o.hold(m.id);
+            let r = crate::ai::ask(m, &Api::Other(o), crate::ai::start_test(), Duration::from_millis(ms), &|_| {});
+            let before = running();
+            let start = std::time::Instant::now();
+            drop(held);
+            while !loaded().is_empty() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            println!("Grenze {} ms: {:?}, geladen {}, danach {} nach {:?}", ms, r.map(|m| m.stop_reason).map_err(|e| e.code), before, running(), start.elapsed());
+            assert_eq!(running(), 0);
+            std::thread::sleep(Duration::from_secs(5));
+            assert_eq!(running(), 0);
         }
     }
 

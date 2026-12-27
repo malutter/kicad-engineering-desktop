@@ -254,7 +254,7 @@ pub struct Entry {
     pub state: String, // ok oder Fehlercode
 }
 
-const HISTORY: usize = 20;
+const HISTORY: usize = 500;
 
 fn usage_file() -> PathBuf {
     env::app_data_dir().join("ai_usage.json")
@@ -389,6 +389,13 @@ pub(crate) fn start_test() -> u64 {
     TEST.fetch_add(1, Ordering::SeqCst) + 1
 }
 
+// Programm wird beendet: Aufträge abbrechen und Speicher von Ollama freigeben
+pub fn quit(max: Duration) {
+    cancel();
+    cancel_test();
+    aiapi::unload_all(max);
+}
+
 pub fn cancel_test() {
     TEST.fetch_add(1, Ordering::SeqCst);
 }
@@ -400,7 +407,9 @@ pub fn test(now: &str, base_url: Option<&str>, emit: Emit) -> Result<u64, AiErro
     let r = (|| {
         for m in fixed_model().map(|m| vec![m]).unwrap_or_else(|| vec![LIGHT, NORMAL, STRONG]) {
             emit("ai-test", json!({ "model": m.name, "text": "" }));
-            let reply = ask(m, &client(m, base_url)?, id, TEST_MAX.saturating_sub(start.elapsed()), &|t| emit("ai-test", json!({ "model": m.name, "text": t })))?;
+            let api = client(m, base_url)?;
+            meter.hold(&api, m);
+            let reply = ask(m, &api, id, TEST_MAX.saturating_sub(start.elapsed()), &|t| emit("ai-test", json!({ "model": m.name, "text": t })))?;
             meter.count(m, &reply.usage);
         }
         Ok(start.elapsed().as_secs().max(1))
@@ -419,7 +428,10 @@ pub(crate) fn ask(m: &Model, api: &Api, id: u64, limit: Duration, log: &dyn Fn(S
     let reply = async {
         match api {
             Api::Claude(c) => c.messages().create(p).await.map_err(|e| call_error(e).at(m.provider())),
-            Api::Other(o) => o.send(&p, log).await,
+            Api::Other(o) => {
+                o.quick.store(true, Ordering::SeqCst);
+                o.send(&p, log).await
+            }
         }
     };
     let cancelled = async {
@@ -761,6 +773,7 @@ pub(crate) struct Meter<'e> {
     pub allowed: f64,        // bis zu diesen Kosten wird nicht mehr nachgefragt
     pub used: Vec<&'static str>, // eingesetzte Modelle
     pub blind: bool,         // ein Anbieter hat keine Bilder angenommen, die KI kannte nur den Text
+    held: Vec<aiapi::Hold>,  // Modelle auf diesem PC, am Ende des Auftrags wird ihr Speicher frei
 }
 
 pub(crate) struct Reply {
@@ -771,7 +784,7 @@ pub(crate) struct Reply {
 impl<'e> Meter<'e> {
     fn new(id: u64, emit: Emit<'e>, now: &str, before: f64) -> Self {
         let before = if before.is_finite() { before.max(0.0) } else { 0.0 };
-        Meter { id, emit, now: now.into(), before, spent: Sum::default(), allowed: warn_cost().max(before), used: Vec::new(), blind: false }
+        Meter { id, emit, now: now.into(), before, spent: Sum::default(), allowed: warn_cost().max(before), used: Vec::new(), blind: false, held: Vec::new() }
     }
 
     // Kosten des Bauteils bisher
@@ -789,6 +802,14 @@ impl<'e> Meter<'e> {
 
     pub fn log(&self, text: impl Into<String>) {
         self.emit("ai-progress", json!({ "id": self.id, "step": "ai", "state": "log", "text": text.into(), "usd": self.usd() }));
+    }
+
+    fn hold(&mut self, client: &Api, m: &Model) {
+        if let Api::Other(o) = client {
+            if !self.held.iter().any(|h| h.is(m.id)) {
+                self.held.extend(o.hold(m.id));
+            }
+        }
     }
 
     fn count(&mut self, m: &'static Model, u: &anthropic::types::messages::Usage) {
@@ -861,6 +882,7 @@ impl<'e> Meter<'e> {
 
     // eine Anfrage samt Kostengrenze, Abrechnung und Abbruchgründen; die Antwort steht danach im Verlauf
     pub fn turn(&mut self, rt: &tokio::runtime::Runtime, client: &Api, m: &'static Model, mut params: MessageCreateParams) -> Result<(MessageCreateParams, Reply), AiError> {
+        self.hold(client, m);
         let mut schema_retries = 0;
         let mut reply = loop {
             check_cancel(self.id)?;

@@ -91,6 +91,7 @@ const AI_ERRORS = {
   credit: ['Das Nutzungsguthaben ist aufgebraucht', 'Das Konto bei {P} hat kein Guthaben mehr. Nach dem Aufladen geht es sofort weiter.', ['billing']],
   limit: ['Das Ausgabenlimit ist erreicht', 'Im Konto bei {P} ist ein Ausgabenlimit gesetzt und erreicht. Es lässt sich dort anheben oder läuft mit dem nächsten Zeitraum ab.', ['billing']],
   rate: ['Zu viele Anfragen', '{P} nimmt von diesem Konto gerade keine weiteren Anfragen an. Bitte in einigen Minuten erneut versuchen.', []],
+  shared: ['Das kostenlose Modell ist ausgelastet', 'Den kostenlosen Zugang zu diesem Modell teilen sich bei {P} viele Nutzer, und er ist gerade ausgelastet. Dein eigenes Limit ist nicht erreicht, und den Schlüssel hat {P} angenommen. Bitte später erneut versuchen oder ein anderes Modell wählen.', ['settings']],
   quota: ['Das Tageslimit ist erreicht', 'Für heute nimmt {P} keine weiteren Anfragen für dieses Modell an. Bitte morgen erneut versuchen oder in den Einstellungen ein anderes Modell wählen.', ['settings', 'billing']],
   denied: ['Kein Zugriff', 'Der Schlüssel darf dieses Modell oder diese Funktion nicht verwenden. Bitte die Rechte des Schlüssels im Konto bei {P} prüfen oder ein anderes Modell wählen.', ['settings']],
   model: ['Das Modell ist nicht verfügbar', 'Das gewählte Modell steht diesem Konto nicht zur Verfügung. Bitte in den Einstellungen ein anderes wählen.', ['settings']],
@@ -970,6 +971,7 @@ const AiPart = {
       box.appendChild(h(`<div class="hint-text">${paras(gratis ? '' : `Die Beträge sind aus den Token dieses Programms geschätzt. Das Guthaben selbst zeigt nur die Abrechnung bei ${p.name}, ein API-Schlüssel kann es nicht abfragen.`,
         `Sobald ein Bauteil ${this.usd(s.max_cost)} gekostet hat, bricht der Auftrag ab. Braucht das Programm die KI, gehen deine Eingabe, Seiten des Datenblatts, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek an ${p.name}, beim Ändern das Bauteil selbst.`,
         p.local ? 'Ollama läuft auf diesem PC, diese Daten verlassen ihn nicht.' : '',
+        p.local ? 'Nach jedem Auftrag und jeder Prüfung wird der Grafikspeicher wieder freigegeben.' : '',
         !claude ? `${m.name} übernimmt damit alle Aufgaben, auch ICs und das Zeichnen. Bitte Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.`
           : s.model === 'auto' ? 'Anfragen an Claude Opus 5.6 bewahrt Anthropic 30 Tage auf.' : /opus-5-6/.test(s.model) ? 'Für dieses Modell bewahrt Anthropic Anfragen 30 Tage auf.' : /haiku/.test(s.model) ? 'Claude Haiku übernimmt damit auch ICs und das Zeichnen. Bitte dort Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.' : '',
         claude ? '' : s.provider !== 'google' ? 'Eine Websuche gibt es mit diesem Modell nicht.' : s.google_free ? 'Eine Websuche gibt es im kostenlosen Zugang nicht.'
@@ -1051,9 +1053,9 @@ const AiPart = {
     const sum = list.reduce((a, x) => a + (x.sum.usd || 0), 0);
     const el = list.length ? h(`<div class="ai-hist"><table class="ai-tab"><thead><tr><th>Zeit</th><th>Vorgang</th><th>Bauteil</th><th>Modell</th><th class="num">Token</th><th class="num">Kosten</th><th>Ergebnis</th></tr></thead>
       <tbody>${list.map(x => `<tr><td class="nw">${esc(x.at)}</td><td class="nw">${esc(AI_KINDS[x.kind] || x.kind)}</td><td class="selectable" data-no-i18n>${esc(x.part || '–')}</td><td class="nw" data-no-i18n>${esc((x.models || []).map(m => m.replace(/^Claude /, '')).join(', ') || '–')}</td><td class="num">${nf0.format(x.sum.input + x.sum.output)}</td><td class="num">${esc(this.usd(x.sum.usd))}</td><td${x.state === 'ok' ? '' : ' class="warn-text"'}>${esc(state(x))}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td colspan="5">${esc(list.length === 1 ? 'Summe dieser Abfrage' : `Summe dieser ${list.length} Abfragen`)}</td><td class="num">${esc(this.usd(sum))}</td><td></td></tr></tfoot></table></div>`)
+      <tfoot><tr><td colspan="5">Summe der Abfragen:</td><td class="num">${esc(this.usd(sum))}</td><td></td></tr></tfoot></table></div>`)
       : h('<div class="empty">Noch keine Abfragen aufgezeichnet.</div>');
-    dialog({ title: 'Kostenhistorie', text: 'Die letzten 20 Abfragen an die KI, neueste zuerst. Die Beträge sind aus den Token geschätzt.', extra: el, wide: true, cls: 'ai-histdlg', buttons: [{ label: 'Schließen', value: true, primary: true }] });
+    dialog({ title: 'Kostenhistorie', text: 'Die letzten Abfragen an die KI, höchstens 500, neueste zuerst. Die Beträge sind aus den Token geschätzt.', extra: el, wide: true, cls: 'ai-histdlg', buttons: [{ label: 'Schließen', value: true, primary: true }] });
   },
 };
 function svgUrl(svg) { return svg ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg) : ''; }
