@@ -13,7 +13,7 @@ Geht nur mit, wenn Library, KiCad auf dem PC, KiCad online und EasyEDA/LCSC nich
 
 - Ansicht von oben auf die Platine. In KiCad zeigt +X nach rechts und **+Y nach unten**.
 - SMD: Ursprung in der Körpermitte. THT: wie beim ähnlichsten vorhandenen Footprint.
-- Pin 1 bei ICs oben links, Zählung gegen den Uhrzeigersinn.
+- Pin 1 bei ICs oben links, Zählung gegen den Uhrzeigersinn. Zeigen die mitgegebenen Footprints der Library eine andere Drehung, gilt diese. Raster, Maße und Padnummern kommen immer aus dem Datenblatt, nie aus dem Vorbild.
 - Buchsen: Die Öffnung zeigt nach +Y, die Platinenkante ist mit „PCB edge“ markiert.
 
 ## 3. Pads

@@ -636,6 +636,12 @@ async fn ai_start(app: AppHandle, req: ai::Request) -> Result<ai::Outcome, ai::A
     blocking(run).await.map_err(ai_failed)?
 }
 
+// hinterlegte API-Schlüssel, ohne die Schlüssel selbst
+#[tauri::command]
+async fn ai_keys() -> Result<Vec<ai::KeyInfo>, String> {
+    blocking(ai::keys).await
+}
+
 // eigene Dateien für die KI: Angaben zu jeder Datei und ob sie sich verwenden lässt
 #[tauri::command]
 async fn ai_files(paths: Vec<String>) -> Result<Vec<aiown::Info>, String> {
@@ -1348,6 +1354,7 @@ fn main() {
             ai_test_cancel,
             ai_start,
             ai_files,
+            ai_keys,
             ai_identify,
             ai_change,
             ai_check,

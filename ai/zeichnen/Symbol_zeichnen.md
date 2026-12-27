@@ -14,7 +14,7 @@ Geht nur mit, wenn weder die Library noch KiCad noch die Vorlage der Kategorie e
 
 - Ein IC ist ein Rechteck mit 0,254 mm Linie und `(fill (type background))`, der Ursprung liegt in der Mitte.
 - Die Anschlusspunkte liegen auf dem 1,27-mm-Raster, der Abstand der Pins beträgt 2,54 mm. Zwischen Gruppen bleibt ein Platz frei.
-- Versorgung und Eingänge links, Ausgänge rechts, Masse unten. Microcontroller: VDD oben, Masse unten, Ports nach Buchstaben und Nummer gruppiert, links und rechts etwa gleich viele.
+- Zuerst gilt die Anordnung der mitgegebenen ICs der Library. Ohne Vorbild: Versorgung und Eingänge links, Ausgänge rechts, Masse unten. Microcontroller: VDD oben, Masse unten, Ports nach Buchstaben und Nummer gruppiert, links und rechts etwa gleich viele.
 - Zusammengehörige Signale stehen zusammen, z. B. USB D+ und D-, Quarzanschlüsse, SPI, I2C.
 - Die Breite richtet sich nach den längsten gegenüberliegenden Pinnamen, damit sie sich nicht berühren.
 - Pinlänge 3,81 mm bei Microcontrollern, 2,54 mm bei Spannungsreglern. Bei Peripherie wie beim ähnlichsten vorhandenen Symbol.

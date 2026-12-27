@@ -29,8 +29,9 @@ const SET_WARN: &str = "AiWarnCost";
 const SET_DEFAULTS: &str = "AiDefaults035"; // Vorgaben von 0.3.5 sind einmal gesetzt
 
 pub(crate) const MAX_TOKENS: i64 = 64_000;
-const MAX_TURNS: usize = 40;
+const MAX_TURNS: (usize, usize) = (20, 40); // Modell auf diesem PC, Modell im Netz
 const COST_DEFAULT: f64 = 1.0; // US-Dollar je Bauteil, danach wird abgebrochen (einstellbar)
+pub const FAILS: (u32, u32) = (3, 8); // nach so vielen nicht bestandenen Prüfungen endet der Auftrag: Modell auf diesem PC, Modell im Netz
 const REVIEWS: u32 = 2; // so oft bekommt die KI ein Bild des selbst gezeichneten Teils
 const COST_RANGE: (f64, f64) = (0.1, 100.0);
 const WARN_DEFAULT: f64 = 0.1; // ab dieser Schätzung fragt das Programm vorher (einstellbar, 0: immer)
@@ -356,6 +357,38 @@ pub fn status(now: &str) -> Status {
     }
 }
 
+// Übersicht der Schlüssel. Der Schlüssel selbst bleibt hier, die Oberfläche bekommt nur die letzten vier Zeichen
+#[derive(Serialize)]
+pub struct KeyInfo {
+    pub id: &'static str,
+    pub state: &'static str, // ok | none | unreadable | local
+    pub end: String,
+}
+
+pub fn keys() -> Vec<KeyInfo> {
+    let list: Vec<(&'static str, &'static str)> = aiapi::PROVIDERS.iter().map(|p| (p.id, p.setting)).chain([("mouser", "MouserApiKey")]).collect();
+    let open = env::get_secrets(&list.iter().map(|x| x.1).filter(|s| !s.is_empty()).collect::<Vec<_>>());
+    list.into_iter()
+        .map(|(id, setting)| {
+            if setting.is_empty() {
+                return KeyInfo { id, state: "local", end: String::new() };
+            }
+            if !env::get_setting(setting).is_some_and(|v| !v.is_empty()) {
+                return KeyInfo { id, state: "none", end: String::new() };
+            }
+            match open.get(setting) {
+                Some(k) => KeyInfo { id, state: "ok", end: key_end(k) },
+                None => KeyInfo { id, state: "unreadable", end: String::new() },
+            }
+        })
+        .collect()
+}
+
+fn key_end(k: &str) -> String {
+    let c: Vec<char> = k.trim().chars().collect();
+    if c.len() < 16 { String::new() } else { c[c.len() - 4..].iter().collect() }
+}
+
 pub fn set_key(provider: &str, key: &str) -> Result<(), String> {
     let k = key.trim();
     let p = aiapi::PROVIDERS.iter().find(|p| p.id == provider && !p.local()).ok_or("Unbekannter Anbieter.")?;
@@ -454,7 +487,7 @@ pub(crate) fn ask(m: &Model, api: &Api, id: u64, limit: Duration, log: &dyn Fn(S
 
 // Ergebnis der letzten Verbindung merken
 fn note(now: &str, e: Option<&AiError>) {
-    let local = |c: &str| matches!(c, "cancelled" | "no_key" | "bad_number" | "not_found" | "declined" | "draft_gone" | "duplicate" | "slot" | "lcsc_unknown" | "lcsc" | "rejected" | "cost_cap" | "no_result" | "file" | "open" | "no_number");
+    let local = |c: &str| matches!(c, "cancelled" | "no_key" | "bad_number" | "not_found" | "declined" | "draft_gone" | "duplicate" | "slot" | "lcsc_unknown" | "lcsc" | "rejected" | "cost_cap" | "check_failed" | "no_result" | "file" | "open" | "no_number");
     match e {
         None => change_usage(now, |u| {
             u.last_provider = provider().id.into();
@@ -679,6 +712,9 @@ struct Job<'a, 'e> {
     sources: u8,                         // schon abgefragte Quellen im Netz: 1 KiCad online, 2 auch EasyEDA
     pending: Option<Draft>,              // geprüftes Ergebnis, dessen Bild die KI noch ansieht
     reviews: u32,
+    failed: u32,                         // Abgaben, die die Prüfung nicht bestanden haben
+    footprints: Vec<String>,             // vom Programm gefundene Footprints
+    doubted: bool,                       // Ablehnung wegen des Footprints schon einmal hinterfragt
     next: Option<Next>,                  // Wechsel des Ablaufs, den ein Werkzeug verlangt
     english: bool,
     done: Option<Draft>,
@@ -1115,6 +1151,9 @@ fn run_inner(meter: &mut Meter, req: &Request, base_url: Option<&str>, part: &mu
         sources: 0,
         pending: None,
         reviews: 0,
+        failed: 0,
+        footprints: Vec::new(),
+        doubted: false,
         next: None,
         english: req.lang == "en",
         done: None,
@@ -1223,6 +1262,12 @@ fn public_url(u: &str) -> bool {
         && !name.ends_with(".local")
         && !name.ends_with(".internal")
         && !name.ends_with(".localhost")
+}
+
+// Grund einer nicht bestandenen Prüfung in einer Zeile für das Protokoll
+pub fn short_reason(e: &str) -> String {
+    let t = e.split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.chars().count() > 200 { format!("{} …", t.chars().take(200).collect::<String>()) } else { t }
 }
 
 // ================================================================== Gespräch
@@ -1381,7 +1426,7 @@ fn tools(slot: u8) -> Vec<ToolUnion> {
                     "style_symbol": s("Ähnlichstes vorhandenes Symbol. Es bestimmt Feldreihenfolge, Textpositionen, Schriftgrößen und Sichtbarkeit."),
                     "graphics": { "type": "object", "description": "Grafik und Pins", "required": ["source"], "properties": {
                         "source": { "type": "string", "enum": ["style", "library", "kicad", "pins", "custom"], "description": "style = vom Vorlagensymbol, library = von einem anderen Symbol der Library, kicad = von einem KiCad-Symbol, pins = neues IC-Symbol, das Programm zeichnet es aus der Pinliste, custom = selbst gezeichnetes Schaltzeichen" },
-                        "pins": { "type": "array", "description": "bei pins: alle Pins, auch das Exposed Pad, je Seite in der Reihenfolge von oben nach unten oder von links nach rechts. Versorgung und Eingänge links, Ausgänge rechts, Masse unten; Microcontroller: VDD oben.", "items": obj(json!({ "number": s("Padnummer"), "name": s("Name wie im Datenblatt, Low-aktiv als ~{NAME}"), "type": { "type": "string", "enum": ["power_in", "power_out", "input", "output", "bidirectional", "open_collector", "open_emitter", "passive", "tri_state", "no_connect"] }, "side": { "type": "string", "enum": ["left", "right", "top", "bottom"] }, "gap": { "type": "boolean", "description": "true = vor diesem Pin beginnt eine neue Gruppe" } }), &["number", "name", "type", "side"]) },
+                        "pins": { "type": "array", "description": "bei pins: alle Pins, auch das Exposed Pad, je Seite in der Reihenfolge von oben nach unten oder von links nach rechts. Anordnung wie bei den genannten ICs der Library, sonst Versorgung und Eingänge links, Ausgänge rechts, Masse unten; Microcontroller: VDD oben.", "items": obj(json!({ "number": s("Padnummer"), "name": s("Name wie im Datenblatt, Low-aktiv als ~{NAME}"), "type": { "type": "string", "enum": ["power_in", "power_out", "input", "output", "bidirectional", "open_collector", "open_emitter", "passive", "tri_state", "no_connect"] }, "side": { "type": "string", "enum": ["left", "right", "top", "bottom"] }, "gap": { "type": "boolean", "description": "true = vor diesem Pin beginnt eine neue Gruppe" } }), &["number", "name", "type", "side"]) },
                         "library": s("bei library und kicad"), "symbol": s("bei library und kicad"),
                         "graphic_items": s("bei custom: S-Ausdrücke der Grafik hintereinander, z. B. (rectangle (start …) (end …) (stroke …) (fill …))"),
                         "pin_items": s("bei custom: S-Ausdrücke aller Pins hintereinander, z. B. (pin power_in line (at -12.7 5.08 0) (length 2.54) (name \"VIN\" (effects (font (size 1.27 1.27)))) (number \"1\" (effects (font (size 1.27 1.27)))))") } },
@@ -1451,7 +1496,9 @@ pub(crate) fn look(meter: &Meter, order: &Order, texts: &[String], c: &ToolUseBl
         }
         "search_kicad" => {
             meter.log(format!("Sucht in KiCad: {}", g("query")));
-            aipart::search_kicad(&g("kind"), &g("query"))
+            let r = aipart::search_kicad(&g("kind"), &g("query"));
+            // Auf dem PC nichts gefunden oder die Bibliotheken fehlen dort: im Netz nachsehen
+            if g("kind") == "footprint" && r.as_ref().map_or(true, |t| t.starts_with("Keine Treffer")) { aifind::search_online(&g("query")).or(r) } else { r }
         }
         "read_kicad_symbol" => {
             meter.log(format!("Liest KiCad-Symbol {}", g("symbol")));
@@ -1525,6 +1572,12 @@ impl Job<'_, '_> {
         Ok((pdf_block(&data, title).into(), format!("{}: Auszug mit den Seiten {} von {}.{}", title, shown.join(", "), pages, more)))
     }
 
+    fn read_sheet(&mut self) {
+        if let Some(p) = self.order.sheet.as_ref().filter(|_| self.texts.is_empty()) {
+            self.texts = aifind::page_texts(p);
+        }
+    }
+
     // Ablauf: nach Vorlage (oft ganz ohne KI), sonst vollständig; Werkzeuge können den Ablauf wechseln (self.next)
     fn talk(&mut self, lcsc: &Value, mouser: &Value) -> Result<&'static Model, AiError> {
         let class = aifind::classify(lcsc);
@@ -1532,7 +1585,12 @@ impl Job<'_, '_> {
         if self.order.slot == 1 {
             self.log("Sucht ähnliche Bauteile und Footprints");
             self.choose_library(class)?;
-            found = aifind::find(&self.order.lib, lcsc, class, self.library.as_deref());
+            // Bei einfachen Zweipolern genügt oft die Vorlage, das Datenblatt wird dann erst später gelesen
+            if !class.is_some_and(|c| c.simple) {
+                self.read_sheet();
+            }
+            found = aifind::find(&self.order.lib, lcsc, class, self.library.as_deref(), &self.texts);
+            self.footprints = found.footprints.clone();
             self.known = found.known.clone();
         }
         let mut plan = Plan { model: fixed_model().unwrap_or(NORMAL), note: String::new(), class };
@@ -1552,9 +1610,7 @@ impl Job<'_, '_> {
                 }
             }
         }
-        if let Some(p) = &self.order.sheet {
-            self.texts = aifind::page_texts(p);
-        }
+        self.read_sheet();
         check_cancel(self.meter.id)?;
         // Nur bei fester Pinbelegung: Pins ab drei Anschlüssen liest das stärkere Modell
         if fixed_model().is_none() && self.simple.as_ref().map(|t| t.pins.is_empty()).unwrap_or(false) {
@@ -1647,8 +1703,11 @@ impl Job<'_, '_> {
         if self.sources == 0 {
             self.sources = 1;
             self.log("Sucht den Footprint in den KiCad-Bibliotheken online");
-            match aifind::online_footprints(lcsc, class) {
-                Ok(Some(t)) => return Ok(Some(t)),
+            match aifind::online_footprints(lcsc, class, &self.texts) {
+                Ok(Some(t)) => {
+                    self.footprints.push("KiCad online".into());
+                    return Ok(Some(t));
+                }
                 Ok(None) => {}
                 Err(e) => self.log(format!("KiCad online nicht erreichbar: {}", e)),
             }
@@ -1738,6 +1797,12 @@ impl Job<'_, '_> {
         }
     }
 
+    // Anleitung zum Zeichnen, beim Footprint mit Vorbildern aus der Library
+    fn drawing_text(&self, symbol: bool, footprint: bool) -> String {
+        let own = if footprint { aifind::pad_examples(&self.order.lib, self.library.as_deref()) } else { String::new() };
+        format!("{}{}", aimd::drawing(symbol, footprint), own)
+    }
+
     // Angaben zum Bauteil als Text
     fn task_text(&self, plan: &Plan, sheets: &[String], lcsc: &Value, mouser: &Value, found: &Found) -> Result<String, AiError> {
         let o = &self.order;
@@ -1777,7 +1842,7 @@ impl Job<'_, '_> {
         if o.slot == 1 {
             t.push_str(&format!("\n\nBibliotheken:\n{}\nVom Programm herausgesucht:\n{}", aipart::overview(&o.lib), found.text));
             if self.footprint_ok || self.symbol_ok {
-                t.push_str(&format!("\nDer Nutzer hat eigenes Zeichnen freigegeben ({}), start_drawing ist dafür nicht nötig.\n\n<zeichnen>\n{}\n</zeichnen>", if self.footprint_ok { "Footprint" } else { "Symbol" }, aimd::drawing(self.symbol_ok, self.footprint_ok)));
+                t.push_str(&format!("\nDer Nutzer hat eigenes Zeichnen freigegeben ({}), start_drawing ist dafür nicht nötig.\n\n<zeichnen>\n{}\n</zeichnen>", if self.footprint_ok { "Footprint" } else { "Symbol" }, self.drawing_text(self.symbol_ok, self.footprint_ok)));
             }
         }
         if !plan.note.is_empty() {
@@ -1850,7 +1915,7 @@ impl Job<'_, '_> {
         self.meter.step("ai", "run", m.name);
 
         let mut nudges = 0;
-        for _ in 0..MAX_TURNS {
+        for _ in 0..if m.provider().local() { MAX_TURNS.0 } else { MAX_TURNS.1 } {
             let (p, reply) = self.meter.turn(&rt, &client, m, params)?;
             params = p;
             match reply.stop {
@@ -1947,7 +2012,7 @@ impl Job<'_, '_> {
                     self.drawing = true;
                     self.next = Some(Next::Draw(g("findings")));
                 }
-                Ok(format!("Freigegeben.\n\n{}", aimd::drawing(symbol, footprint)))
+                Ok(format!("Freigegeben.\n\n{}", self.drawing_text(symbol, footprint)))
             }
             "accept_preview" => match self.pending.take() {
                 Some(d) => {
@@ -1960,6 +2025,11 @@ impl Job<'_, '_> {
                 Err("Für einen eigenen Footprint zuerst start_drawing aufrufen, danach erneut abgeben.".into())
             }
             "ask_library" if self.order.slot == 1 => return self.ask(c, v),
+            "reject" if self.order.slot == 1 && !self.doubted && !self.footprints.is_empty() && ["footprint", "gehäuse", "package", "pad"].iter().any(|w| g("reason").to_lowercase().contains(w)) => {
+                self.doubted = true;
+                self.log("Die KI findet keinen Footprint, das Programm lässt sie noch einmal prüfen");
+                Err(format!("Noch nicht beenden. Das Programm hat passende Footprints gefunden: {}. Vergleiche die Namen (EP = Maß des Exposed Pads) mit dem Datenblatt und verwende den passenden. Weicht nur das Exposed Pad wenig ab, nimm den nächstliegenden und nenne das in uncertain. Passt wirklich keiner, rufe start_drawing auf.", self.footprints.iter().take(8).cloned().collect::<Vec<_>>().join(", ")))
+            }
             "reject" => {
                 self.rejected = Some(g("reason"));
                 Ok("Beendet.".into())
@@ -2007,7 +2077,12 @@ impl Job<'_, '_> {
             Ok(t) => c.result(t),
             Err(e) => {
                 if c.name.starts_with("submit") && self.next.is_none() {
-                    self.log("Prüfung nicht bestanden, die KI bessert nach");
+                    self.failed += 1;
+                    let why = short_reason(&e);
+                    if self.failed >= if m.provider().local() { FAILS.0 } else { FAILS.1 } {
+                        return Err(err("check_failed", why));
+                    }
+                    self.log(format!("Prüfung nicht bestanden, die KI bessert nach: {}", why));
                 }
                 c.error_result(e)
             }

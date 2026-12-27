@@ -4,7 +4,7 @@
 // Anbieter der KI-Modelle (Kennung wie in src-tauri/src/aiapi.rs). key: hier entsteht der Schlüssel, bill: Abrechnung oder
 // Limits [Knopf, Adresse], pay: Hinweis im Fenster zum Schlüssel, guide: Kurzanleitung [Text, Link, Adresse], note: Hinweis darunter
 const AI_ENTER = [
-  ['Hier auf „API-Schlüssel …“ klicken, den Schlüssel einfügen und speichern.'],
+  ['Hier auf „API-Schlüssel …“ klicken, beim Anbieter „Eintragen“ wählen, den Schlüssel einfügen und speichern.'],
   ['Mit „Verbindung prüfen“ testen.'],
 ];
 const AI_PROVIDERS = {
@@ -126,6 +126,7 @@ const AI_ERRORS = {
   lcsc: ['Keine Daten von LCSC', 'Die Abfrage bei LCSC ist fehlgeschlagen. Bitte erneut versuchen.', []],
   rejected: ['Die KI hat das Bauteil abgelehnt', 'Begründung:', []],
   cost_cap: ['Die Kostengrenze ist erreicht', 'Der Auftrag wurde beendet, weil er die Kostengrenze pro Bauteil erreicht hat.', []],
+  check_failed: ['Die Angaben der KI bestehen die Prüfung nicht', 'Das Programm hat den Auftrag beendet, weil die KI die Fehler auch nach mehreren Versuchen nicht behoben hat. Bitte erneut versuchen oder ein anderes Modell wählen. Der letzte Grund steht unten.', ['settings']],
   no_result: ['Kein vollständiges Ergebnis', 'Die KI hat den Auftrag nicht zu Ende geführt. Bitte erneut versuchen oder ein anderes Modell wählen.', ['settings']],
   refusal: ['{P} hat die Anfrage nicht bearbeitet', 'Die Anfrage wurde aus Sicherheitsgründen abgelehnt. Bitte erneut versuchen oder ein anderes Modell wählen.', ['settings']],
   file: ['Datei nicht lesbar oder schreibbar', 'Der Zugriff auf eine Datei ist fehlgeschlagen.', []],
@@ -994,7 +995,7 @@ const AiPart = {
         group(
           srow('Status:', run ? [h('<span class="pill info">wird geprüft …</span>'), h('<span class="muted small" id="aiTestInfo"></span>')]
             : [h(`<span class="pill ${cls}">${esc(text)}</span>`), ...(when && s.has_key ? [say(`Stand: ${when}`)] : []), ...(when && s.has_key && !err && s.usage.last_secs ? [say(s.usage.last_secs === 1 ? 'Antwort nach 1 Sekunde' : `Antwort nach ${s.usage.last_secs} Sekunden`)] : [])], test),
-          p.local ? srow('API-Schlüssel:', say('nicht nötig')) : srow('API-Schlüssel:', say(s.has_key ? 'hinterlegt, verschlüsselt auf diesem PC' : 'nicht hinterlegt'), btn('key', 'API-Schlüssel …', () => this.editKey(s.provider, s.has_key, draw))),
+          p.local ? srow('API-Schlüssel:', say('nicht nötig'), btn('key', 'API-Schlüssel …', () => this.showKeys(draw))) : srow('API-Schlüssel:', say(s.has_key ? 'hinterlegt, verschlüsselt auf diesem PC' : 'nicht hinterlegt'), btn('key', 'API-Schlüssel …', () => this.showKeys(draw))),
         ),
         group(
           wide(srow('Modell:', [sel, say(price)])),
@@ -1075,8 +1076,35 @@ const AiPart = {
   guide(p) {
     return h(`<div class="ai-guide"><ol>${p.guide.map(([t, l, u]) => `<li><span>${esc(t)}</span>${l ? ` <a href="#" data-href="${esc(u)}">${esc(l)}</a>` : ''}${p.cmd && /:$/.test(t) ? `<br><code class="mono selectable" data-no-i18n>${esc(p.cmd)}</code>` : ''}</li>`).join('')}</ol>${p.note ? `<div class="muted small">${esc(p.note)}</div>` : ''}</div>`);
   },
+  // Übersicht aller Schlüssel; sie zeigt nur die letzten vier Zeichen
+  async showKeys(done) {
+    const el = h('<div class="ai-hist"></div>');
+    const draw = async () => {
+      let list;
+      try { list = await invoke('ai_keys'); }
+      catch (e) { el.innerHTML = `<div class="hint-text">${esc('Die Schlüssel lassen sich nicht lesen:')} ${esc(e)}</div>`; return; }
+      const models = id => id === 'mouser' ? 'Preise und Lagerbestand' : (this.status.models || []).filter(m => m.provider === id).map(m => m.name.replace(/ \(.*\)$/, '')).join(', ');
+      const state = { ok: ['ok', 'hinterlegt'], none: ['', 'nicht hinterlegt'], unreadable: ['warn', 'nicht lesbar'], local: ['', 'nicht nötig'] };
+      el.innerHTML = `<table class="ai-tab ai-free ai-keys"><thead><tr><th>Anbieter</th><th>Verwendet für</th><th>Status</th><th>Schlüssel</th><th></th></tr></thead>
+        <tbody>${list.map(k => `<tr><td><b>${esc(k.id === 'mouser' ? 'Mouser' : AI_PROVIDERS[k.id].name)}</b>${k.id === this.status.provider ? ' <span class="pill info">ausgewählt</span>' : ''}</td><td>${esc(models(k.id))}</td>
+          <td><span class="pill ${state[k.state][0]}">${esc(state[k.state][1])}</span></td><td class="nw mono">${k.state === 'ok' ? '••••' + esc(k.end) : ''}</td>
+          <td>${k.state === 'local' ? '' : `<button class="btn" data-id="${esc(k.id)}" data-has="${k.state === 'none' ? '' : 1}"><span>${k.state === 'none' ? 'Eintragen' : 'Ändern'}</span></button>`}</td></tr>`).join('')}</tbody></table>
+        <div class="hint-text">${paras('Zur Sicherheit zeigt die Liste nur die letzten vier Zeichen. „Ändern“ ersetzt oder entfernt einen Schlüssel. Alle Schlüssel sind verschlüsselt auf diesem PC gespeichert.')}</div>`;
+      $$('button[data-id]', el).forEach(b => {
+        b.onclick = async () => {
+          if (b.dataset.id === 'mouser') await Tools.editMouserKey();
+          else await this.editKey(b.dataset.id, !!b.dataset.has, done);
+          await draw();
+        };
+      });
+    };
+    el.innerHTML = `<div class="hint-text">${esc('Schlüssel werden gelesen …')}</div>`;
+    draw();
+    await dialog({ title: 'API-Schlüssel', text: 'Die Liste zeigt, für welche Anbieter ein Schlüssel hinterlegt ist.', extra: el, wide: true, cls: 'ai-histdlg', buttons: [{ label: 'Schließen', value: true, primary: true }] });
+  },
+
   async editKey(id, has, done) {
-    const p = this.chosen(this.status);
+    const p = { ...AI_PROVIDERS[id], ...(this.status.provider === id ? AI_MODELS[this.status.model] : {}) };
     const v = await formDialog({
       title: `API-Schlüssel von ${p.name}`, text: `Mit dem Schlüssel legt die KI Bauteile an und ändert sie. ${p.pay}`, kind: 'info', ok: 'Speichern',
       fields: [

@@ -724,7 +724,7 @@ pub fn run(meter: &mut Meter, ctx: &mut Context, old: &Draft, wish: &str, base_u
         .output_config(OutputConfig::new().effort(EffortLevel::Medium))
         .cache_control(cache());
     meter.step("ai", "run", m.name);
-    let mut st = State { pending: None, done: None, reviews: 0 };
+    let mut st = State { pending: None, done: None, reviews: 0, failed: 0, fails: if m.provider().local() { ai::FAILS.0 } else { ai::FAILS.1 } };
     let mut nudges = 0;
     for _ in 0..MAX_TURNS {
         let (p, reply) = meter.turn(&rt, &client, m, params)?;
@@ -761,6 +761,8 @@ struct State {
     pending: Option<Draft>, // geprüft, die KI sieht sich noch das Bild an
     done: Option<Draft>,
     reviews: u32,
+    failed: u32, // Abgaben, die die Prüfung nicht bestanden haben
+    fails: u32,  // nach so vielen endet der Auftrag
 }
 
 impl State {
@@ -802,7 +804,12 @@ impl State {
                 let r = serde_json::from_value::<Change>(c.input.clone()).map_err(|e| format!("Ungültige Eingabe: {}", e)).and_then(|x| apply(o, old, &x).map(|d| (x, d)));
                 match r {
                     Err(e) => {
-                        meter.log("Prüfung nicht bestanden, die KI bessert nach");
+                        self.failed += 1;
+                        let why = ai::short_reason(&e);
+                        if self.failed >= self.fails {
+                            return Err(err("check_failed", why));
+                        }
+                        meter.log(format!("Prüfung nicht bestanden, die KI bessert nach: {}", why));
                         c.error_result(e)
                     }
                     Ok((x, mut d)) => {

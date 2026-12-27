@@ -153,7 +153,12 @@ fn footprint_score(name: &str, package: &str, class: Option<Class>) -> i32 {
         return if hit { 20 - (name.len() / 20) as i32 } else { 0 };
     };
     let Some(at) = have.iter().position(|h| h == family || (h.ends_with(family.as_str()) && h.len() <= family.len() + 1)) else { return 0 };
-    let mut score = if have[at] == *family { 30 } else { 18 };
+    // Mit Exposed Pad zählt das Pad mehr als der Buchstabe davor: „TSSOP-20-EP“ heißt bei KiCad meist „HTSSOP-20-1EP“
+    let pad = want.iter().any(|w| w.trim_start_matches(|c: char| c.is_ascii_digit()) == "EP");
+    let mut score = if have[at] == *family || pad { 30 } else { 18 };
+    if pad && !have.iter().any(|w| w.trim_start_matches(|c: char| c.is_ascii_digit()) == "EP") {
+        score -= 25;
+    }
     if at > 0 {
         score -= 6; // Herstellername davor
     }
@@ -344,6 +349,7 @@ pub struct Simple {
 pub struct Found {
     pub text: String,         // Abschnitt für die Anfrage
     pub footprint: bool,      // passender Footprint gefunden
+    pub footprints: Vec<String>, // Treffer in Library und KiCad, die besten zuerst
     pub symbol: bool,         // Symbol mit gleicher Typreihe gefunden (Library oder KiCad)
     pub simple: Option<Simple>,
     pub makers: Vec<String>,
@@ -358,9 +364,17 @@ fn model_score(name: &str, model: &str) -> i32 {
     k.map(|k| 20 + k as i32).unwrap_or(0)
 }
 
-fn rank_footprints(list: Vec<(String, String)>, package: &str, model: &str, class: Option<Class>, own: Option<&str>) -> Vec<(i32, String, String)> {
+// Maß des Exposed Pads aus dem Namen, das auch im Datenblatt steht: „EP2.74x3.86mm“. Je genauer das Maß, desto sicherer
+fn pad_bonus(name: &str, sheet: &str) -> i32 {
+    let Some((a, b)) = name.split("_EP").nth(1).and_then(|t| t.split(['_', 'm']).next()).and_then(|t| t.split_once('x')) else { return 0 };
+    let has = |n: &str| sheet.match_indices(n).any(|(i, _)| !sheet[..i].ends_with(|c: char| c.is_ascii_digit() || c == '.') && !sheet[i + n.len()..].starts_with(|c: char| c.is_ascii_digit()));
+    let digits = |n: &str| n.split_once('.').map(|x| x.1.len()).unwrap_or(0) as i32;
+    if has(a) && has(b) { 4 * (digits(a) + digits(b)) } else { 0 }
+}
+
+fn rank_footprints(list: Vec<(String, String)>, package: &str, model: &str, class: Option<Class>, own: Option<&str>, sheet: &str) -> Vec<(i32, String, String)> {
     let bonus = |l: &str| if own == Some(l) { 3 } else { 0 };
-    let mut v: Vec<(i32, String, String)> = list.into_iter().map(|(l, n)| (footprint_score(&n, package, class).max(model_score(&n, model)), l, n)).filter(|x| x.0 > 0).map(|(s, l, n)| (s + bonus(&l), l, n)).collect();
+    let mut v: Vec<(i32, String, String)> = list.into_iter().map(|(l, n)| (footprint_score(&n, package, class).max(model_score(&n, model)), l, n)).filter(|x| x.0 > 0).map(|(s, l, n)| (s + bonus(&l) + pad_bonus(&n, sheet), l, n)).collect();
     v.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| (&a.1, &a.2).cmp(&(&b.1, &b.2))));
     v.truncate(8);
     v
@@ -371,18 +385,117 @@ fn list_footprints(what: &str, v: &[(i32, String, String)]) -> String {
 }
 
 // KiCad-Bibliotheken online: Liste der Treffer und der beste im Einzelnen; None: nichts Passendes
-pub fn online_footprints(lcsc: &Value, class: Option<Class>) -> Result<Option<String>, String> {
+pub fn online_footprints(lcsc: &Value, class: Option<Class>, sheet: &[String]) -> Result<Option<String>, String> {
     let (package, model) = (txt(lcsc, "encapStandard"), txt(lcsc, "productModel"));
     let installed: BTreeSet<(String, String)> = aipart::kicad_footprints().into_iter().collect();
     let all = aisource::kicad_list(class, &package, &airules::text_of(lcsc))?.into_iter().filter(|x| !installed.contains(x)).collect();
-    let v = rank_footprints(all, &package, &model, class, None);
+    let v = rank_footprints(all, &package, &model, class, None, &sheet.concat());
     let Some((_, l, n)) = v.first() else { return Ok(None) };
     aisource::kicad_get(l, n)?;
     Ok(Some(format!("{}{}", list_footprints("KiCad online, source „kicad“", &v), short_footprint(&aipart::read_kicad_footprint(l, n)?))))
 }
 
-// own: vom Nutzer gewählte Bibliothek statt der üblichen
-pub fn find(lib: &Path, lcsc: &Value, class: Option<Class>, own: Option<&str>) -> Found {
+// Suche der KI nach Footprints im Netz, wenn auf dem PC nichts passt
+pub fn search_online(query: &str) -> Result<String, String> {
+    let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
+    let hit = |n: &str| words.iter().all(|w| n.to_lowercase().contains(w.as_str()));
+    let mut v: Vec<String> = aisource::kicad_list(None, query, "")?.into_iter().filter(|x| hit(&x.1)).map(|(l, n)| format!("{}:{}", l, n)).collect();
+    v.truncate(40);
+    if v.is_empty() {
+        return Err("Keine Treffer.".into());
+    }
+    Ok(format!("KiCad online, source „kicad“:\n{}", v.join("\n")))
+}
+
+// Anordnung der Pins eines Symbols in einer Zeile: „links VIN, EN | rechts SW | unten GND“; None: zu wenige benannte Pins
+fn pin_sides(block: &str) -> Option<String> {
+    let mut sides: [Vec<(f64, String)>; 4] = Default::default();
+    for (_, s) in children(block).into_iter().filter(|x| x.0 == "symbol") {
+        for (_, p) in children(s).into_iter().filter(|x| x.0 == "pin") {
+            let name = sub(p, "name").map(arg).unwrap_or_default();
+            let at: Vec<f64> = val(p, "at").split(' ').filter_map(|n| n.parse().ok()).collect();
+            if at.len() < 2 || name.is_empty() || name == "~" || sub(p, "hide").is_some() || dense(p).contains("(hide yes)") {
+                continue;
+            }
+            // Ausrichtung des Pins: 0 zeigt nach rechts, er sitzt also links am Gehäuse
+            let (side, pos) = match at.get(2).copied().unwrap_or(0.0) as i32 {
+                0 => (0, -at[1]),
+                180 => (1, -at[1]),
+                270 => (2, at[0]),
+                _ => (3, at[0]),
+            };
+            sides[side].push((pos, name));
+        }
+    }
+    if sides.iter().map(Vec::len).sum::<usize>() < 4 {
+        return None;
+    }
+    let row = |(v, side): (&mut Vec<(f64, String)>, &str)| {
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let more = if v.len() > 12 { ", …" } else { "" };
+        (!v.is_empty()).then(|| format!("{} {}{}", side, v.iter().take(12).map(|x| x.1.as_str()).collect::<Vec<_>>().join(", "), more))
+    };
+    let t: Vec<String> = sides.iter_mut().zip(["links", "rechts", "oben", "unten"]).filter_map(row).collect();
+    Some(t.join(" | ").chars().take(300).collect())
+}
+
+// Vorbilder für die Anordnung der Pins: bis zu drei ICs der Library, die ähnlichsten zuerst. Eine Zeile je Bauteil hält die Anfrage klein
+fn arrangement(lib: &Path, parts: &[&Part], own_lib: Option<&str>) -> String {
+    let mut ics: Vec<&&Part> = parts.iter().filter(|p| prop(p, "Reference").starts_with('U')).collect();
+    ics.sort_by_key(|p| own_lib != Some(p.library.as_str()));
+    let mut out: Vec<String> = Vec::new();
+    for p in ics.into_iter().take(12) {
+        let Some(t) = aipart::symbol_block(lib, &p.library, &p.symbol).ok().and_then(|b| pin_sides(&b)) else { continue };
+        if !out.iter().any(|x| x.ends_with(&format!(": {}", t))) {
+            out.push(format!("- {}: {}", p.symbol, t));
+        }
+        if out.len() == 3 {
+            break;
+        }
+    }
+    if out.is_empty() {
+        return String::new();
+    }
+    format!("\nAnordnung der Pins bei vorhandenen ICs der Library, Vorbild für ein neues Symbol (links und rechts von oben nach unten, oben und unten von links nach rechts):\n{}\n", out.join("\n"))
+}
+
+// Lage von Pad 1, Zählrichtung und Ursprung eines Footprints; None: weniger als vier nummerierte Pads
+fn pad_layout(fp: &str) -> Option<String> {
+    let mut pads: BTreeMap<u32, (f64, f64)> = BTreeMap::new();
+    for (_, p) in children(fp).into_iter().filter(|x| x.0 == "pad") {
+        let at: Vec<f64> = val(p, "at").split(' ').filter_map(|n| n.parse().ok()).collect();
+        if let (Ok(n), [x, y, ..]) = (arg(p).parse(), at.as_slice()) {
+            pads.entry(n).or_insert((*x, *y));
+        }
+    }
+    if pads.len() < 4 {
+        return None;
+    }
+    let p: Vec<(f64, f64)> = pads.into_values().collect();
+    let span = |f: fn(&(f64, f64)) -> f64| (p.iter().map(f).fold(f64::MAX, f64::min), p.iter().map(f).fold(f64::MIN, f64::max));
+    let (x, y) = (span(|p| p.0), span(|p| p.1));
+    let place = |v: f64, s: (f64, f64), names: [&'static str; 2]| {
+        let d = v - (s.0 + s.1) / 2.0;
+        if d.abs() <= (s.1 - s.0) * 0.1 { "" } else if d < 0.0 { names[0] } else { names[1] }
+    };
+    let corner = [place(p[0].1, y, ["oben", "unten"]), place(p[0].0, x, ["links", "rechts"])].join(" ");
+    // Y zeigt nach unten: positive Fläche heißt im Uhrzeigersinn
+    let area: f64 = (0..p.len()).map(|i| (p[i], p[(i + 1) % p.len()])).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum();
+    let turn = if area.abs() < 0.01 { "Zählung in einer Reihe" } else if area > 0.0 { "Zählung im Uhrzeigersinn" } else { "Zählung gegen den Uhrzeigersinn" };
+    let middle = (x.0 + x.1).abs() < 0.2 && (y.0 + y.1).abs() < 0.2;
+    Some(format!("Pad 1 {}, {}, Ursprung {}", corner.trim(), turn, if middle { "in der Mitte" } else { "nicht in der Mitte" }))
+}
+
+// Vorbilder für die Lage der Pads beim eigenen Footprint, bis zu drei aus der Library
+pub fn pad_examples(lib: &Path, library: Option<&str>) -> String {
+    let mut all = aipart::own_footprints(lib);
+    all.sort_by_key(|x| library != Some(x.0.as_str()));
+    let rows: Vec<String> = all.iter().take(20).filter_map(|(l, n)| Some(format!("- {}: {}", n, pad_layout(&aipart::read_footprint(lib, l, n).ok()?)?))).take(3).collect();
+    if rows.is_empty() { String::new() } else { format!("\n\nLage der Pads bei vorhandenen Footprints der Library:\n{}", rows.join("\n")) }
+}
+
+// own: vom Nutzer gewählte Bibliothek statt der üblichen, sheet: Text des Datenblatts je Seite
+pub fn find(lib: &Path, lcsc: &Value, class: Option<Class>, own: Option<&str>, sheet: &[String]) -> Found {
     let parts: Vec<Part> = library::scan(lib).parts.into_iter().filter(|p| !p.power).collect();
     let (model, maker, package) = (txt(lcsc, "productModel"), txt(lcsc, "brandNameEn"), txt(lcsc, "encapStandard"));
     let mut wanted = format!("{} {} {} {}", txt(lcsc, "catalogName"), txt(lcsc, "productIntroEn"), package, maker);
@@ -455,9 +568,16 @@ pub fn find(lib: &Path, lcsc: &Value, class: Option<Class>, own: Option<&str>) -
         f.symbol = prefix_len(&norm(prop(p, "MPN")), &m) >= 5;
     }
 
+    if class.is_some_and(|c| c.ic) {
+        let order: Vec<&Part> = ranked.iter().map(|x| &parts[x.1]).collect();
+        out.push_str(&arrangement(lib, &order, own_lib.as_deref()));
+    }
+
     // Footprints: Library, dann KiCad
-    let own = rank_footprints(aipart::own_footprints(lib), &package, &model, class, own_lib.as_deref());
-    let kicad = rank_footprints(aipart::kicad_footprints(), &package, &model, class, None);
+    let sheet = sheet.concat();
+    let own = rank_footprints(aipart::own_footprints(lib), &package, &model, class, own_lib.as_deref(), &sheet);
+    let kicad = rank_footprints(aipart::kicad_footprints(), &package, &model, class, None, &sheet);
+    f.footprints = own.iter().chain(&kicad).map(|x| format!("{}:{}", x.1, x.2)).collect();
     f.footprint = !own.is_empty() || !kicad.is_empty();
     // ein Footprint im Einzelnen genügt; der aus der Library geht vor
     let detail = if let Some((_, l, n)) = own.first() { aipart::read_footprint(lib, l, n) } else if let Some((_, l, n)) = kicad.first() { aipart::read_kicad_footprint(l, n) } else { Err(String::new()) };
@@ -807,5 +927,77 @@ pub fn search_text(texts: &[String], query: &str) -> String {
     match n {
         0 => "Keine Treffer.".into(),
         _ => format!("{}{}", r.join("\n"), if n > 20 { format!("\n… {} weitere Treffer", n - 20) } else { String::new() }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Auszug der KiCad-Bibliothek Package_SO
+    const SO: [&str; 21] = [
+        "ETSSOP-20-1EP_4.4x6.5mm_P0.65mm_EP3x4.2mm",
+        "HTSSOP-16-1EP_4.4x5mm_P0.65mm_EP3.4x5mm",
+        "HTSSOP-16-1EP_4.4x5mm_P0.65mm_EP3.4x5mm_Mask2.46x2.31mm",
+        "HTSSOP-16-1EP_4.4x5mm_P0.65mm_EP3.4x5mm_Mask2.46x2.31mm_ThermalVias",
+        "HTSSOP-16-1EP_4.4x5mm_P0.65mm_EP3.4x5mm_Mask3x3mm_ThermalVias",
+        "HTSSOP-16-1EP_4.4x5mm_P0.65mm_EP3x3mm",
+        "HTSSOP-20-1EP_4.4x6.5mm_P0.65mm_EP2.74x3.86mm",
+        "HTSSOP-20-1EP_4.4x6.5mm_P0.65mm_EP2.85x4mm",
+        "HTSSOP-20-1EP_4.4x6.5mm_P0.65mm_EP3.4x6.5mm",
+        "HTSSOP-20-1EP_4.4x6.5mm_P0.65mm_EP3.4x6.5mm_Mask2.4x3.7mm",
+        "HTSSOP-20-1EP_4.4x6.5mm_P0.65mm_EP3.4x6.5mm_Mask2.75x3.43mm",
+        "HTSSOP-20-1EP_4.4x6.5mm_P0.65mm_EP3.4x6.5mm_Mask2.75x3.43mm_ThermalVias",
+        "HTSSOP-20-1EP_4.4x6.5mm_P0.65mm_EP3.4x6.5mm_Mask2.75x3.43mm_ThermalVias_HandSolder",
+        "HTSSOP-20-1EP_4.4x6.5mm_P0.65mm_EP3.4x6.5mm_Mask2.96x2.96mm",
+        "HTSSOP-20-1EP_4.4x6.5mm_P0.65mm_EP3.4x6.5mm_Mask2.96x2.96mm_ThermalVias",
+        "HTSSOP-20-1EP_4.4x6.5mm_P0.65mm_EP3.4x6.5mm_ThermalVias",
+        "TSSOP-20-1EP_4.4x6.5mm_P0.65mm_EP2.15x3.35mm",
+        "TSSOP-20_4.4x5mm_P0.4mm",
+        "TSSOP-20_4.4x5mm_P0.5mm",
+        "TSSOP-20_4.4x6.5mm_P0.65mm",
+        "Texas_PW0020A_TSSOP-20_4.4x6.5mm_P0.65mm",
+    ];
+
+    fn so() -> Vec<(String, String)> {
+        SO.iter().map(|n| ("Package_SO".to_string(), n.to_string())).collect()
+    }
+
+    // C686092: LCSC nennt TSSOP-20-EP, das Datenblatt ein Exposed Pad von 3.86 x 2.74 mm
+    #[test]
+    fn exposed_pad_wins() {
+        let v = rank_footprints(so(), "TSSOP-20-EP", "", None, None, "FE Package 6.40 - 6.60 3.86 (.152) 2.74 (.108) 0.65 BSC");
+        assert_eq!(v[0].2, "HTSSOP-20-1EP_4.4x6.5mm_P0.65mm_EP2.74x3.86mm");
+        let v = rank_footprints(so(), "TSSOP-20-EP", "", None, None, "");
+        assert!(v[0].2.contains("-20-1EP"), "{}", v[0].2);
+        let v = rank_footprints(so(), "TSSOP-20", "", None, None, "");
+        assert!(!v[0].2.contains("EP"), "{}", v[0].2);
+    }
+
+    #[test]
+    fn pad_size_must_match_whole_number() {
+        assert!(pad_bonus("HTSSOP-20-1EP_4.4x6.5mm_P0.65mm_EP2.74x3.86mm", "2.74 mm 3.86 mm") > 0);
+        assert_eq!(pad_bonus("HTSSOP-20-1EP_4.4x6.5mm_P0.65mm_EP2.74x3.86mm", "12.74 mm 3.865 mm"), 0);
+        assert_eq!(pad_bonus("TSSOP-20_4.4x6.5mm_P0.65mm", "4.4 6.5"), 0);
+    }
+
+    #[test]
+    fn pin_order_in_one_line() {
+        let pin = |name: &str, x: f64, y: f64, a: u32, n: u32, more: &str| format!("(pin power_in line (at {} {} {}) (length 2.54) {} (name \"{}\" (effects (font (size 1.27 1.27)))) (number \"{}\"))", x, y, a, more, name, n);
+        let s = format!(
+            "(symbol \"X\" (property \"Reference\" \"U\") (symbol \"X_1_1\" {} {} {} {} {} {}))",
+            pin("EN", -10.0, -2.54, 0, 1, ""), pin("VIN", -10.0, 2.54, 0, 2, ""), pin("SW", 10.0, 2.54, 180, 3, ""),
+            pin("GND", 0.0, -10.0, 90, 4, ""), pin("VDD", 0.0, 10.0, 270, 5, ""), pin("NC", 5.0, 10.0, 270, 6, "(hide yes)")
+        );
+        assert_eq!(pin_sides(&s).as_deref(), Some("links VIN, EN | rechts SW | oben VDD | unten GND"));
+        assert_eq!(pin_sides("(symbol \"R\" (symbol \"R_1_1\"))"), None);
+    }
+
+    #[test]
+    fn pad_one_and_direction() {
+        let fp = |p: [(f64, f64); 4]| format!("(footprint \"X\" {})", p.iter().enumerate().map(|(i, (x, y))| format!("(pad \"{}\" smd rect (at {} {}) (size 1 1))", i + 1, x, y)).collect::<String>());
+        assert_eq!(pad_layout(&fp([(-2.0, -1.0), (-2.0, 1.0), (2.0, 1.0), (2.0, -1.0)])).as_deref(), Some("Pad 1 oben links, Zählung gegen den Uhrzeigersinn, Ursprung in der Mitte"));
+        assert_eq!(pad_layout(&fp([(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)])).as_deref(), Some("Pad 1 oben links, Zählung im Uhrzeigersinn, Ursprung nicht in der Mitte"));
+        assert_eq!(pad_layout("(footprint \"X\" (pad \"1\" smd rect (at 0 0)))"), None);
     }
 }

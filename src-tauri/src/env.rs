@@ -271,11 +271,43 @@ $p = [Security.Cryptography.ProtectedData]::Unprotect($b, $e, [Security.Cryptogr
     String::from_utf8(bytes).ok()
 }
 
+// mehrere Geheimnisse auf einmal, das spart je Schlüssel einen Start der PowerShell; nicht lesbare fehlen im Ergebnis
+pub fn get_secrets(keys: &[&str]) -> std::collections::HashMap<String, String> {
+    let set: Vec<(&str, String)> = keys.iter().filter_map(|k| get_setting(k).filter(|v| !v.is_empty()).map(|v| (*k, v))).collect();
+    let open = unprotect(&set.iter().map(|x| x.1.as_str()).collect::<Vec<_>>());
+    set.iter().zip(open).filter_map(|((k, _), v)| Some((k.to_string(), v?))).filter(|x| !x.1.trim().is_empty()).collect()
+}
+
+fn unprotect(values: &[&str]) -> Vec<Option<String>> {
+    if values.is_empty() {
+        return Vec::new();
+    }
+    let script = r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Security
+$e = [Text.Encoding]::UTF8.GetBytes('KiCadEngineeringDesktop')
+$out = foreach ($v in $env:KED_IN.Split('|')) {
+  try {
+    $p = [Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($v), $e, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+    [BitConverter]::ToString($p) -replace '-', ''
+  } catch { '-' }
+}
+[Console]::Out.Write(($out -join '|'))
+"#;
+    let Ok(t) = run_ps_capture(script, &[("KED_IN", values.join("|"))]) else { return Vec::new() };
+    t.trim().split('|').map(|h| if h == "-" { None } else { String::from_utf8(from_hex(h)?).ok() }).collect()
+}
+
 pub fn set_secret(key: &str, value: &str) -> Result<(), String> {
     if value.is_empty() {
         set_setting(key, "");
         return Ok(());
     }
+    set_setting(key, &protect(value)?);
+    Ok(())
+}
+
+fn protect(value: &str) -> Result<String, String> {
     let script = r#"
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Security
@@ -290,8 +322,7 @@ $p = [Security.Cryptography.ProtectedData]::Protect($b, $e, [Security.Cryptograp
     if b64.is_empty() {
         return Err("Verschlüsselung fehlgeschlagen".into());
     }
-    set_setting(key, &b64);
-    Ok(())
+    Ok(b64)
 }
 
 // ------------------------------------------------------------------ Ordner
@@ -527,5 +558,14 @@ mod tests {
         // KICAD_LIBRARY zeigt auf einen anderen Ordner
         assert_eq!(not_in_tables(&p, "C:/andere", &sym, &fp), ["A", "B", "C"]);
         let _ = fs::remove_dir_all(&p);
+    }
+
+    // Schreibt keine Einstellungen; Aufruf: cargo test -- --ignored reads_several_secrets
+    #[test]
+    #[ignore = "braucht die Windows PowerShell"]
+    fn reads_several_secrets() {
+        let (a, b) = (protect("erster-Schlüssel").unwrap(), protect("zweiter").unwrap());
+        assert_eq!(unprotect(&[&a, "AAAA", &b]), [Some("erster-Schlüssel".to_string()), None, Some("zweiter".to_string())]);
+        assert_eq!(unprotect(&[&b]), [Some("zweiter".to_string())]);
     }
 }

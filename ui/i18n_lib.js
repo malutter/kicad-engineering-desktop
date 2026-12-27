@@ -396,7 +396,7 @@ I18N.build({
   'Die Claude-API ist ausgelastet, neuer Versuch …': 'The Claude API is busy, retrying …', 'Sucht im Web …': 'Searching the web …',
   'Liest Bibliothek {0}': 'Reading library {0}', 'Liest Symbol {0}': 'Reading symbol {0}', 'Liest Footprint {0}': 'Reading footprint {0}', 'Sucht in KiCad: {0}': 'Searching KiCad: {0}',
   'Liest KiCad-Symbol {0}': 'Reading KiCad symbol {0}', 'Liest KiCad-Footprint {0}': 'Reading KiCad footprint {0}', 'Lädt das Datenblatt des Herstellers': 'Downloading the manufacturer datasheet',
-  'Prüft Symbol und Footprint': 'Checking symbol and footprint', 'Prüft die weitere Quelle': 'Checking the additional source', 'Prüfung nicht bestanden, die KI bessert nach': 'Check failed, the AI is correcting it',
+  'Prüft Symbol und Footprint': 'Checking symbol and footprint', 'Prüft die weitere Quelle': 'Checking the additional source',
   'Liest Datenblatt, Seite {0} bis {1}': 'Reading datasheet, pages {0} to {1}', 'Bibliothek gewählt: {0}': 'Library chosen: {0}',
   'Neuanlage mit KI abgebrochen, nichts gespeichert': 'Creation with AI cancelled, nothing saved',
   // Rückfrage
@@ -651,7 +651,7 @@ I18N.build({
   'Das ist kein vollständiger API-Schlüssel. Er enthält keine Leerzeichen oder Umlaute.': 'This is not a complete API key. It contains no spaces or umlauts.',
   'Unbekannter Anbieter.': 'Unknown provider.',
   // Kurzanleitungen
-  'Hier auf „API-Schlüssel …“ klicken, den Schlüssel einfügen und speichern.': 'Click “API key …” here, paste the key and save it.',
+  'Hier auf „API-Schlüssel …“ klicken, beim Anbieter „Eintragen“ wählen, den Schlüssel einfügen und speichern.': 'Click “API key …” here, choose “Enter” for the provider, paste the key and save it.',
   'Mit „Verbindung prüfen“ testen.': 'Test it with “Check connection”.',
   'Bei NVIDIA anmelden oder ein kostenloses Entwicklerkonto anlegen. NVIDIA verlangt dafür eine bestätigte Telefonnummer.': 'Sign in to NVIDIA or create a free developer account. NVIDIA requires a verified phone number for this.',
   'Kimi K3.1 Pro bei NVIDIA öffnen': 'Open Kimi K3.1 Pro at NVIDIA',
@@ -795,4 +795,20 @@ I18N.build({
   'Das PDF lässt sich nicht lesen. Vielleicht ist es mit einem Kennwort geschützt.': 'The PDF cannot be read. It may be protected with a password.',
   'Dieser Dateityp geht nicht. Möglich sind PDF, PNG, JPG, TXT, MD und CSV.': 'This file type is not supported. You can use PDF, PNG, JPG, TXT, MD and CSV.',
   'Die Textdatei ist zu groß. Textdateien dürfen höchstens 1 MB haben.': 'The text file is too large. Text files may have up to 1 MB.',
+});
+
+// Ergänzungen 0.3.16: Übersicht der API-Schlüssel, Grund einer nicht bestandenen Prüfung
+I18N.build({
+  'API-Schlüssel': 'API keys',
+  'Die Liste zeigt, für welche Anbieter ein Schlüssel hinterlegt ist.': 'The list shows which providers have a stored key.',
+  'Schlüssel werden gelesen …': 'Reading the keys …',
+  'Die Schlüssel lassen sich nicht lesen:': 'The keys cannot be read:',
+  'Anbieter': 'Provider', 'Verwendet für': 'Used for', 'Schlüssel': 'Key',
+  'hinterlegt': 'stored', 'nicht lesbar': 'not readable', 'Eintragen': 'Enter',
+  'Preise und Lagerbestand': 'Prices and stock',
+  'Zur Sicherheit zeigt die Liste nur die letzten vier Zeichen. „Ändern“ ersetzt oder entfernt einen Schlüssel. Alle Schlüssel sind verschlüsselt auf diesem PC gespeichert.': 'For security, the list only shows the last four characters. “Change” replaces or removes a key. All keys are stored encrypted on this PC.',
+  'Prüfung nicht bestanden, die KI bessert nach: {0}': 'Check failed, the AI is correcting it: {0}',
+  'Die KI findet keinen Footprint, das Programm lässt sie noch einmal prüfen': 'The AI finds no footprint, the program makes it check again',
+  'Die Angaben der KI bestehen die Prüfung nicht': 'The data from the AI does not pass the check',
+  'Das Programm hat den Auftrag beendet, weil die KI die Fehler auch nach mehreren Versuchen nicht behoben hat. Bitte erneut versuchen oder ein anderes Modell wählen. Der letzte Grund steht unten.': 'The program ended the job because the AI did not fix the errors after several attempts. Please try again or choose a different model. The last reason is shown below.',
 });

@@ -12,14 +12,15 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.15
+## What's new in 0.3.16
 
-- **Ollama starts by itself:** if Ollama does not respond, the program starts it in the background without a window. It
-  keeps running afterwards so that other programs can use it. A model only uses memory while it works on a job.
-- **New models for Ollama:** Ministral 3 14B and Qwen3-VL 8B.
-- **Your own files:** give the AI PDFs, images or text files when you create a part.
-- **Gemma 4 with Ollama:** if Ollama cannot read the finished part data, the program requests it again in a fixed format
-  instead of stopping with an error.
+- **Pin arrangement:** when the AI draws a new IC symbol, it places the pins like the ICs you already have in your
+  library. For footprints it follows the position of pad 1 and the counting direction.
+- **API key overview:** the *API key …* button lists every provider and shows whether a key is stored.
+- **Packages with an exposed pad:** the footprint with the pad size from the datasheet now comes first.
+- **Failed checks:** the log shows why the data from the AI was refused. The job stops after 3 failed checks with a model
+  on your own PC and after 8 with the others.
+- **Gemma 4 with Ollama:** the program sends and requests lists in a form that Ollama can read.
 
 ## Getting started
 
@@ -220,7 +221,7 @@ Tips:
 
 ### Create part with AI
 
-This needs an API key for the selected model, except for models that run on your own PC. Select the model under *Settings → AI access* and enter the key there:
+This needs an API key for the selected model, except for models that run on your own PC. Select the model under *Settings → AI access* and enter the key there with *API key …*:
 
 | Model | API key | Cost |
 |---|---|---|
@@ -284,13 +285,14 @@ before saving.
 |---|---|
 | Finding the part | An LCSC number or a complete MPN is looked up directly at LCSC without AI. For everything else, the AI searches the parts catalog of JLCPCB. Every suggestion is checked at LCSC before it is shown. |
 | Symbol | Copied from a part of the same kind in the library, also from another package size. With three or more pins, the pinout is checked against the datasheet. If there is no such part, the full process with the AI runs. |
+| Pin arrangement | For a new IC symbol, the AI gets the pin order of up to three ICs from the library, those in the selected library first. The same function goes on the same side and in the same order. For a footprint drawn from scratch, it gets the position of pad 1, the counting direction and the origin of up to three footprints from the library. Dimensions and pad numbers always come from the datasheet. |
 | Your own files | Up to 8 files: PDF (up to 50 MB), PNG or JPG (up to 3.7 MB), TXT, MD or CSV (up to 1 MB). Short files go to the AI completely. From longer ones it gets the first and the most relevant pages and reads others when needed. If a file contradicts the datasheet, the datasheet applies and the preview mentions it. The files are not added to the library; a draft keeps copies until it is saved or deleted. |
 | Fields and names | The program fills in what LCSC and Mouser provide. The AI adds missing values from the datasheet. |
-| Footprint | Searched in this order: own library, installed KiCad, KiCad libraries online, EasyEDA/LCSC, drawn by the AI from the datasheet |
+| Footprint | Searched in this order: own library, installed KiCad, KiCad libraries online, EasyEDA/LCSC, drawn by the AI from the datasheet. For packages with an exposed pad, footprints with the pad size from the datasheet come first. If the AI rejects a part because of its footprint although the program found candidates, it has to check them once more. |
 | EasyEDA/LCSC | The program asks for every part. The footprint is converted, compared with the datasheet by the AI and marked in the preview. Source and links ([lceda.cn](https://lceda.cn/), [easyeda.com](https://easyeda.com)) are stored in the footprint. The license note of EasyEDA expressly permits use only within EasyEDA and does not mention KiCad. There is no 3D model from this source. |
 | Rules for the AI | MD files in [ai/](https://github.com/malutter/kicad-engineering-desktop/tree/main/ai). The AI only gets the files it needs. |
 | Price and stock | Entered from LCSC and Mouser when the part is created, for the price break from *Settings → Prices and stock*. LCSC prices are in euros. |
-| Checks | Pins against pads, pinout against the datasheet, and whether KiCad can read symbol and footprint |
+| Checks | Pins against pads, pinout against the datasheet, and whether KiCad can read symbol and footprint. If a check fails, the log shows the reason and the AI corrects its data. The job stops after 3 failed checks with a model on your own PC and after 8 with the others. |
 | Saving | Only changes the local library, never Git. The symbol file is backed up first; the last 20 backups are kept. |
 | Undo | *Back* removes the symbol or the added fields again. New footprint, 3D model and datasheet files stay. |
 | Drafts | Kept in the program data with all versions, outside the library. *Drafts* on the *Library* page and under *Manage parts* opens or deletes them; opening costs nothing. *Save* puts the part into the library and removes the draft. |
@@ -337,7 +339,7 @@ needs an MPN, LCSC number or Mouser number.
 | Appearance | Colors, scaling, sidebar animation (see [Appearance](#appearance)) |
 | Prices and stock | Price break (quantity the prices apply to; a change updates all parts), critical stock level (red below it), both 100 after a new installation; Mouser on/off, Mouser API key |
 | Check prices automatically | Daily or weekly at a set time |
-| AI access | Model, API key for each provider (stored encrypted on this PC), setup guide for the models from other providers, comparison of the free models, cost limit per part, amount from which the program asks first, connection check with waiting time (up to 2 minutes, with Ollama up to 5 minutes, can be cancelled), usage and estimated cost of this program, cost history of up to 500 requests, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
+| AI access | Model, overview of the API keys of all providers including Mouser (stored encrypted on this PC, only the last four characters are shown), setup guide for the models from other providers, comparison of the free models, cost limit per part, amount from which the program asks first, connection check with waiting time (up to 2 minutes, with Ollama up to 5 minutes, can be cancelled), usage and estimated cost of this program, cost history of up to 500 requests, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
 | Version | Installed and latest version, check at start, *Check for updates* |
 
 ## Updates

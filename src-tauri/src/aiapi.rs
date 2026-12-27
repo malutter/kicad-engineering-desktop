@@ -100,6 +100,7 @@ pub(crate) struct Other {
     web: AtomicBool,                       // Websuche von Google; aus, wenn der Zugang sie nicht hergibt
     blind: AtomicBool,                     // der Anbieter nimmt gerade keine Bilder an, es geht nur Text mit
     context: AtomicU64,                    // Ollama: Kontext dieses Gesprächs, er wächst nur
+    formed: Mutex<Option<String>>,         // Ollama: Werkzeug, dessen Aufruf schon einmal nicht lesbar war
     pub quick: AtomicBool,                 // Verbindungsprüfung: bei einem ausgelasteten Modell nicht warten
 }
 
@@ -146,7 +147,7 @@ impl Other {
         let b = if provider.local() { b.no_proxy().read_timeout(Duration::from_secs(1800)) } else { b.read_timeout(Duration::from_secs(330)) };
         let http = b.build().map_err(|e| err("api", chain(&e)))?;
         let web = AtomicBool::new(provider.style == Style::Google && !google_free());
-        Ok(Other { provider, http, key, base: base_url.unwrap_or(provider.base).trim_end_matches('/').into(), said: Mutex::default(), pages: Mutex::default(), web, blind: AtomicBool::new(false), context: AtomicU64::new(0), quick: AtomicBool::new(false) })
+        Ok(Other { provider, http, key, base: base_url.unwrap_or(provider.base).trim_end_matches('/').into(), said: Mutex::default(), pages: Mutex::default(), web, blind: AtomicBool::new(false), context: AtomicU64::new(0), formed: Mutex::default(), quick: AtomicBool::new(false) })
     }
 
     // Hat die KI in diesem Gespräch nur Text bekommen?
@@ -177,6 +178,12 @@ impl Other {
         let mut body = build();
         let (mut waits, mut tries) = (0, 0);
         let mut form: Option<String> = None; // Werkzeug, dessen Eingabe im festen Format verlangt ist
+        // Nachbessern nach einer unlesbaren Abgabe: gleich im festen Format, sonst entsteht jede Abgabe zweimal
+        let known = self.formed.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some((name, b)) = known.filter(|n| refused(&p, n)).and_then(|n| self.ollama_form(&p, &n, true).map(|b| (n, b))) {
+            body = b.to_string();
+            form = Some(name);
+        }
         loop {
             let f = match self.once(&model, &body, form.as_deref()).await {
                 Ok((raw, message, searched)) => {
@@ -190,7 +197,8 @@ impl Other {
             };
             // Ollama konnte den Werkzeugaufruf nicht lesen: dieselbe Eingabe noch einmal, diesmal in einem fest vorgegebenen Format
             if f.error.code == "bad_call" && form.is_none() {
-                if let Some((name, b)) = called(&f.error.detail).and_then(|n| self.ollama_form(&p, &n).map(|b| (n, b))) {
+                if let Some((name, b)) = called(&f.error.detail).and_then(|n| self.ollama_form(&p, &n, false).map(|b| (n, b))) {
+                    *self.formed.lock().unwrap_or_else(|e| e.into_inner()) = Some(name.clone());
                     log("Die Abgabe der KI war nicht lesbar, neuer Versuch in einem festen Format".into());
                     body = b.to_string();
                     form = Some(name);
@@ -411,6 +419,7 @@ impl Other {
     // auf den meisten PCs 4.096 Token, und Ollama ließe den Anfang der Anfrage stillschweigend weg.
     fn ollama_body(&self, p: &Value) -> Value {
         let o = self.openai_body(p);
+        let wrapped = wraps(o["model"].as_str().unwrap_or(""));
         let mut names: HashMap<String, Value> = HashMap::new();
         let mut size = o["tools"].to_string().chars().count() as u64 / 3;
         let mut msgs = Vec::new();
@@ -432,6 +441,7 @@ impl Other {
                     let f = &c["function"];
                     names.insert(c["id"].as_str().unwrap_or("").into(), f["name"].clone());
                     let args: Value = f["arguments"].as_str().and_then(|a| serde_json::from_str(a).ok()).unwrap_or_else(|| json!({}));
+                    let args = if wrapped { wrap(&args) } else { args };
                     json!({ "id": c["id"], "function": { "name": f["name"], "arguments": args } })
                 })
                 .collect();
@@ -456,21 +466,23 @@ impl Other {
             "keep_alive": KEEP, "options": { "num_ctx": context, "num_predict": LOCAL_TOKENS },
         });
         if o["tools"].is_array() {
-            b["tools"] = o["tools"].clone();
+            b["tools"] = if wrapped { json!(list(&o["tools"]).iter().map(wrap_tool).collect::<Vec<_>>()) } else { o["tools"].clone() };
         }
         b
     }
 
     // Eingabe eines Werkzeugs im festen Format: Ollama lässt dann nur Text zu, der zum Schema passt. Ohne Werkzeuge in der
     // Anfrage läuft auch die Stelle in Ollama nicht mit, die richtige Aufrufe mit vielen Texten ablehnt (Gemma 4, Ollama 0.40.26).
-    fn ollama_form(&self, p: &Value, name: &str) -> Option<Value> {
+    // again: Die vorige Abgabe war lesbar, hat aber die Prüfung nicht bestanden
+    fn ollama_form(&self, p: &Value, name: &str, again: bool) -> Option<Value> {
         let t = own_tools(p).find(|t| t["name"] == name)?;
         let mut b = self.ollama_body(p);
         b.as_object_mut()?.remove("tools");
         b["format"] = t["input_schema"].clone();
         b["think"] = json!(false);
         let text = format!(
-            "Dein Aufruf von {name} war nicht lesbar. Werkzeuge stehen für diese Antwort nicht zur Verfügung. Antworte jetzt nur mit der vollständigen Eingabe für {name} als JSON, ohne weiteren Text.\n\n{name}: {}\n\nSchema der Eingabe:\n{}",
+            "{} Werkzeuge stehen für diese Antwort nicht zur Verfügung. Antworte jetzt nur mit der vollständigen Eingabe für {name} als JSON, ohne weiteren Text.\n\n{name}: {}\n\nSchema der Eingabe:\n{}",
+            if again { "Behebe die genannte Ursache.".to_string() } else { format!("Dein Aufruf von {name} war nicht lesbar.") },
             t["description"].as_str().unwrap_or(""),
             t["input_schema"]
         );
@@ -703,12 +715,63 @@ fn local_event(line: &[u8]) -> Result<Option<Value>, Fail> {
         return Err(local_failure(500, t));
     }
     let m = &v["message"];
-    let mut e = json!({ "choices": [{ "delta": { "content": m["content"], "reasoning_content": m["thinking"], "tool_calls": m["tool_calls"] } }] });
+    let calls = if wraps(v["model"].as_str().unwrap_or("")) { unwrap(&m["tool_calls"]) } else { m["tool_calls"].clone() };
+    let mut e = json!({ "choices": [{ "delta": { "content": m["content"], "reasoning_content": m["thinking"], "tool_calls": calls } }] });
     if v["done"] == true {
         e["choices"][0]["finish_reason"] = json!(v["done_reason"].as_str().filter(|r| !r.is_empty()).unwrap_or("stop"));
         e["usage"] = json!({ "prompt_tokens": v["prompt_eval_count"], "completion_tokens": v["eval_count"], "prompt_tokens_details": { "cached_tokens": v["prompt_eval_cached_count"] } });
     }
     Ok(Some(e))
+}
+
+// Gemma 4: Ollama 0.40.26 liest einen Aufruf mit mehr als 44 Texten nicht, wenn danach eine Liste mit zwei Texten folgt
+// (gemma4ArgsToJSON). Listen aus Texten gehen deshalb als Listen aus Objekten { text } hin und zurück.
+fn wraps(model: &str) -> bool {
+    model.starts_with("gemma4")
+}
+
+fn wrap(v: &Value) -> Value {
+    match v {
+        Value::Array(a) if !a.is_empty() && a.iter().all(Value::is_string) => json!(a.iter().map(|t| json!({ "text": t })).collect::<Vec<_>>()),
+        Value::Array(a) => json!(a.iter().map(wrap).collect::<Vec<_>>()),
+        Value::Object(m) => Value::Object(m.iter().map(|(k, v)| (k.clone(), wrap(v))).collect()),
+        _ => v.clone(),
+    }
+}
+
+fn unwrap(v: &Value) -> Value {
+    let text = |x: &Value| x.as_object().filter(|m| m.len() == 1).and_then(|m| m.get("text")).filter(|t| t.is_string()).cloned();
+    match v {
+        Value::Array(a) => json!(a.iter().map(|x| text(x).unwrap_or_else(|| unwrap(x))).collect::<Vec<_>>()),
+        Value::Object(m) => Value::Object(m.iter().map(|(k, v)| (k.clone(), unwrap(v))).collect()),
+        _ => v.clone(),
+    }
+}
+
+// Schema eines Werkzeugs: { type: array, items: { type: string … } } bekommt Objekte als Einträge
+fn wrap_tool(v: &Value) -> Value {
+    match v {
+        Value::Object(m) => {
+            let mut o: serde_json::Map<String, Value> = m.iter().map(|(k, v)| (k.clone(), wrap_tool(v))).collect();
+            if v["type"] == "array" && v["items"]["type"] == "string" {
+                o.insert("items".into(), json!({ "type": "object", "properties": { "text": v["items"] }, "required": ["text"] }));
+            }
+            Value::Object(o)
+        }
+        Value::Array(a) => json!(a.iter().map(wrap_tool).collect::<Vec<_>>()),
+        _ => v.clone(),
+    }
+}
+
+// Hat das Programm den letzten Aufruf dieses Werkzeugs zurückgewiesen? Nennt die Antwort ein anderes Werkzeug,
+// zum Beispiel start_drawing, muss die KI frei wählen können, dann gilt das feste Format nicht.
+fn refused(p: &Value, name: &str) -> bool {
+    let m = list(&p["messages"]);
+    let [.., call, last] = m else { return false };
+    let id = list(&call["content"]).iter().find(|c| c["type"] == "tool_use" && c["name"] == name).map(|c| c["id"].clone());
+    let Some(r) = id.and_then(|id| list(&last["content"]).iter().find(|r| r["type"] == "tool_result" && r["tool_use_id"] == id && r["is_error"] == true)) else { return false };
+    let text = r["content"].to_string();
+    !own_tools(p).any(|t| t["name"].as_str().is_some_and(|n| n != name && text.contains(n)))
 }
 
 // Werkzeug, dessen Aufruf Ollama nicht lesen konnte
@@ -1622,5 +1685,33 @@ mod tests {
         for (i, d) in page_images(std::fs::read(&p).unwrap()).into_iter().flatten().enumerate() {
             std::fs::write(format!("{}.{}.png", p, i + 1), d).unwrap();
         }
+    }
+
+    #[test]
+    fn gemma_lists_as_objects() {
+        let v = json!({ "fields": [{ "name": "Value", "value": "X" }], "uncertain": ["a", "b"], "empty": [], "n": [1, 2] });
+        let w = wrap(&v);
+        assert_eq!(w["uncertain"], json!([{ "text": "a" }, { "text": "b" }]));
+        assert_eq!(unwrap(&w), v);
+        let t = wrap_tool(&json!({ "type": "array", "description": "d", "items": { "type": "string" } }));
+        assert_eq!(t["items"]["properties"]["text"]["type"], "string");
+        assert_eq!(t["description"], "d");
+        // Texte mit weiteren Angaben sind keine verpackten Listen
+        let g = json!([{ "text": "a", "x": 1 }]);
+        assert_eq!(unwrap(&g), g);
+    }
+
+    #[test]
+    fn refused_only_after_failed_check() {
+        let told = |bad: bool, text: &str| json!({ "tools": [{ "name": "submit_part", "description": "", "input_schema": {} }, { "name": "start_drawing", "description": "", "input_schema": {} }], "messages": [
+            { "role": "user", "content": "x" },
+            { "role": "assistant", "content": [{ "type": "tool_use", "id": "1", "name": "submit_part", "input": {} }] },
+            { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "1", "is_error": bad, "content": [{ "type": "text", "text": text }] }] }
+        ] });
+        let p = |bad: bool| told(bad, "Pin 3 fehlt");
+        assert!(!refused(&told(true, "Bitte zuerst start_drawing aufrufen"), "submit_part"));
+        assert!(refused(&p(true), "submit_part"));
+        assert!(!refused(&p(false), "submit_part"));
+        assert!(!refused(&p(true), "submit_change"));
     }
 }
