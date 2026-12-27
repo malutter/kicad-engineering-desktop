@@ -1337,6 +1337,7 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 .ai-hist .ai-tab th, .ai-hist .ai-tab td { padding: 7px 14px 7px 0; }
 .ai-hist .ai-tab td:first-child { width: auto; }
 .ai-free td { vertical-align: top; }
+.ai-free .pill { white-space: nowrap; }
 .ai-free + .hint-text { margin: 12px 0 0; padding: 0; }
 .ai-free td:first-child { min-width: 170px; }
 .ai-guide code { display: inline-block; margin: 4px 0; padding: 3px 8px; border-radius: 6px; background: var(--hover); }
