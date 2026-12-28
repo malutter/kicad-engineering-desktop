@@ -12,14 +12,15 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.20
+## What's new in 0.3.21
 
-- **Library on GitHub:** *Settings → Library on GitHub* loads a library from a GitHub link and uploads the local library
-  to a repository of your GitHub account (see [below](#library-on-github)).
-- **Create part with AI:** a suggested part can be selected again if the library only has a part with the same MPN from
-  another manufacturer, for example a BSS123.
-- **2nd / 3rd source:** a click on the existing part only selects it. *Find alternatives* or a double-click starts the
-  search.
+- **Load any KiCad library from GitHub:** the folders can have any name. The program finds symbols, footprints, 3D models
+  and datasheets by itself and assigns them, for example in the
+  [CERN library](https://github.com/igouss/cern-kicad-libs) (see [below](#library-on-github)).
+- **Other formats:** old KiCad libraries, Eagle, Altium and database libraries are converted when they are loaded.
+- **New repository:** the program can create the repository for the upload and writes its description from the contents of
+  the library.
+- **Large libraries:** the parts tables also stay fast with several ten thousand parts.
 
 ## Getting started
 
@@ -338,9 +339,7 @@ needs an MPN, LCSC number or Mouser number.
 
 ### Library on GitHub
 
-Under *Settings → Library on GitHub* you can load a library from a GitHub repository and upload your own. The repository
-needs the folders `symbols` and `footprints`, as in
-[kicad-component-library](https://github.com/malutter/kicad-component-library).
+Under *Settings → Library on GitHub* you can load a library from a GitHub repository and upload your own.
 
 #### Load a library
 
@@ -355,11 +354,32 @@ In both cases the previous library goes to the Windows Recycle Bin. Own stock an
 checked first; if something is wrong with it, the local library stays as it is. Run *Check prices & stock* afterwards,
 because prices and stock are not stored on GitHub.
 
+#### Repositories with a different structure
+
+A repository with symbol libraries directly in `symbols`, as in
+[kicad-component-library](https://github.com/malutter/kicad-component-library), is loaded as it is. In every other
+repository the program searches all folders and sorts what it finds into the structure of the local library:
+
+| Content | How it is recognized |
+|---|---|
+| Symbols and footprints | `.kicad_sym` and `.kicad_mod` files in any folder, also the folder format of KiCad 10 (`.kicad_symdir`). Library names come from `sym-lib-table` and `fp-lib-table`, otherwise from the file or folder. |
+| Other formats | Old KiCad libraries (`.lib`, `.mod`), Eagle (`.lbr`) and Altium (`.SchLib`, `.PcbLib`) are converted with the installed KiCad. |
+| Database libraries | `.kicad_dbl` with an SQLite file in the repository: every entry becomes a part with its symbol, footprint and fields. |
+| 3D models and datasheets | From matching folders, or if a footprint or symbol refers to them. |
+| Links | Footprint, datasheet and 3D model of each part are pointed to the new location. A symbol without a footprint gets the one with the same name, if there is exactly one. |
+| Fields | MPN, manufacturer, LCSC and Mouser number are also recognized under other names, such as *Manufacturer Part Number*. |
+
+If a library exists in several versions, the newest format is used. Cache and rescue files of projects are skipped. After
+loading, a window shows what was assigned and what could not be loaded. A repository without symbols can only be merged.
+3D models and datasheets that the repository does not contain are still missing afterwards; *Check library* lists them.
+
 #### Upload the library
 
 1. Click *Sign in to GitHub …*. The browser sign-in needs [Git for Windows](https://git-scm.com/download/win) and uses its
    account if it is already signed in. You can also use an access token; it is stored encrypted on this PC.
-2. Choose the repository under *Upload to* and click *Upload …*.
+2. Choose the repository under *Upload to* and click *Upload …*. *New repository …* creates one in your account: enter a
+   name and choose private or public. The program suggests a description with the number and kinds of parts, which you can
+   change. An access token needs *Administration: Read and write* for this.
 3. The program lists new, changed and deleted files and warns if GitHub has a version that this PC has not loaded yet.
    Confirm the list to upload the changes as one commit.
 
@@ -380,7 +400,7 @@ Symbols, footprints, 3D models, datasheets, templates and drawing sheets are upl
 | Prices and stock | Price break (quantity the prices apply to; a change updates all parts), critical stock level (red below it), both 100 after a new installation; Mouser on/off, Mouser API key |
 | Check prices automatically | Daily or weekly at a set time |
 | AI access | Model, overview of the API keys of all providers including Mouser (stored encrypted on this PC, only the last four characters are shown), setup guide for the models from other providers, comparison of the free models, cost limit per part, amount from which the program asks first, connection check with waiting time (up to 2 minutes, with Ollama up to 5 minutes, can be cancelled), usage and estimated cost of this program, cost history of up to 500 requests, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
-| Library on GitHub | Load a library from a link, sign in to GitHub, upload the local library (see [Library on GitHub](#library-on-github)) |
+| Library on GitHub | Load a library from a link, sign in to GitHub, upload the local library, create a repository for it (see [Library on GitHub](#library-on-github)) |
 | Version | Installed and latest version, check at start, *Check for updates* |
 
 ## Updates

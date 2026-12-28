@@ -448,11 +448,12 @@ const Parts = {
     const total = list.length;
     list = this.sorted(list);
     const min = this.lagerMin();
-    const rows = [];
+    const rows = [], pos = [];
     this.rows = [];
     const partRow = p => {
       const i = this.rows.length;
       this.rows.push(p);
+      pos.push(rows.length);
       const open = p._alt.length && this.expanded.has(partKey(p));
       const tds = cols.map(c => this.cellHtml(c, p, i, open, min)).join('');
       rows.push(`<tr class="item${p === this.cur ? ' sel' : ''}${open ? ' alt-open' : ''}" data-r="${i}">${tds}</tr>`);
@@ -468,22 +469,24 @@ const Parts = {
         if (open) items.forEach(partRow);
       });
     } else list.forEach(partRow);
-    $('#ptTable tbody').innerHTML = rows.join('') || `<tr><td class="empty" colspan="${cols.length}" style="max-width:none">Keine Bauteile gefunden</td></tr>`;
+    const table = $('#ptTable');
+    setRows(table, rows, pos, `<tr><td class="empty" colspan="${cols.length}" style="max-width:none">Keine Bauteile gefunden</td></tr>`);
     const real = this.all.filter(p => !p._np).length;
     $('#ptCount').textContent = total === real ? `${nf0.format(total)} Bauteile` : `${nf0.format(total)} von ${nf0.format(real)} Bauteilen`;
-    $$('#ptTable tr.group').forEach(tr => tr.onclick = () => this.toggleGroup(tr.dataset.lib));
-    $$('#ptTable .alt-tog[data-r]').forEach(t => {
+    eachRow(table, 'tr.group', tr => tr.onclick = () => this.toggleGroup(tr.dataset.lib));
+    eachRow(table, '.alt-tog[data-r]', t => {
       t.onmousedown = e => e.stopPropagation();
       t.onclick = e => { e.stopPropagation(); this.toggleAlt(this.rows[+t.dataset.r]); };
     });
-    $$('#ptTable tr.alt').forEach(tr => {
+    eachRow(table, 'tr.alt', tr => {
       const p = this.rows[+tr.dataset.p];
       tr.onmousedown = () => this.select(p);
       tr.ondblclick = () => this.showDetails(p);
       tr.oncontextmenu = e => { e.preventDefault(); this.select(p); this.menu(e.clientX, e.clientY); };
     });
-    $$('#ptTable tr.item').forEach(tr => {
+    eachRow(table, 'tr.item', tr => {
       const p = this.rows[+tr.dataset.r];
+      tr.classList.toggle('sel', p === this.cur);
       tr.onmousedown = () => this.select(p);
       tr.ondblclick = () => this.openDatasheet(p);
       tr.oncontextmenu = e => { e.preventDefault(); this.select(p); this.menu(e.clientX, e.clientY); };
@@ -551,7 +554,7 @@ const Parts = {
     $$('#ptTable tr.item.sel').forEach(tr => tr.classList.remove('sel'));
     $$('#ptTable tr.alt.sel-alt').forEach(tr => tr.classList.remove('sel-alt'));
     const i = this.rows.indexOf(p);
-    const tr = $(`#ptTable tr.item[data-r="${i}"]`);
+    const tr = rowAt($('#ptTable'), i);
     if (tr) { tr.classList.add('sel'); if (scroll === 'top') scrollRowTop($('#ptWrap'), tr); else if (scroll) tr.scrollIntoView({ block: 'nearest' }); }
     $$(`#ptTable tr.alt[data-p="${i}"]`).forEach(x => x.classList.add('sel-alt'));
     this.updateButtons();
@@ -571,6 +574,8 @@ const Parts = {
       this.collapsed.delete(q.library);
       this.render();
     }
+    // weit unten in einer sehr großen Library: die anderen Bibliotheken einklappen, statt alles davor zu zeichnen
+    if (this.grouped && this.rows.indexOf(q) > 3000) { this.collapsed = new Set(this.libs.filter(l => l !== q.library)); this.render(); }
     this.select(q, 'top');
     $('#ptWrap').focus({ preventScroll: true });
   },

@@ -40,6 +40,7 @@ const GitHubLib = {
 
     const sel = h('<select class="field gh-repo" id="ghRepo"></select>');
     const up = btn('upload', 'Hochladen …', () => this.upload(sel.value));
+    const neu = btn('plus', 'Neues Repository …', () => this.create());
     const fill = () => {
       const list = this.repos || [];
       const names = target && !list.some(r => r.name === target) ? [{ name: target }, ...list] : list;
@@ -69,10 +70,10 @@ const GitHubLib = {
       group(srow('Library von GitHub:', src, load)),
       group(
         srow('GitHub-Konto:', who, log),
-        ...(acc.user ? [srow('Hochladen nach:', sel, up), wide(srow('', auto))] : []),
+        ...(acc.user ? [srow('Hochladen nach:', sel, up), srow('', [], neu), wide(srow('', auto))] : []),
       ),
       note,
-      h(`<div class="hint-text">${paras('Beim Laden wählst du, ob die Library von GitHub die lokale ersetzt oder ob deine eigenen Bauteile dabei erhalten bleiben.', 'Hochgeladen werden Symbole, Footprints, 3D-Modelle, Datenblätter, Vorlagen und Zeichnungsblätter. Preise und Lagerbestände bleiben auf diesem PC.')}</div>`),
+      h(`<div class="hint-text">${paras('Das Repository kann beliebig aufgebaut sein: Das Programm sucht Symbole, Footprints, 3D-Modelle und Datenblätter selbst heraus und ordnet sie zu.', 'Beim Laden wählst du, ob die Library von GitHub die lokale ersetzt oder ob deine eigenen Bauteile dabei erhalten bleiben.', 'Hochgeladen werden Symbole, Footprints, 3D-Modelle, Datenblätter, Vorlagen und Zeichnungsblätter. Preise und Lagerbestände bleiben auf diesem PC.')}</div>`),
     ]).id = 'ghCard';
   },
   redraw() { if (App.page === 'settings') SettingsPage.build().catch(e => console.warn(e)); },
@@ -182,13 +183,50 @@ const GitHubLib = {
     const open = await invoke('running_kicad').catch(() => []);
     const lines = [`${nf0.format(r.parts)} Bauteile und ${nf0.format(r.files)} Dateien sind jetzt in der lokalen Library.`];
     if (how === 'merge') lines.push(`Eigene Bauteile übernommen: ${r.kept_parts}`, `Eigene Dateien übernommen: ${r.kept_files}`, `Durch den Stand von GitHub ersetzt: ${r.replaced}`);
+    if (r.database) lines.push(`Bauteile aus der Datenbank des Repositories: ${nf0.format(r.database)}`);
+    if (r.converted) lines.push(`Bibliotheken aus anderen Formaten umgewandelt: ${nf0.format(r.converted)}`);
+    if (r.linked) lines.push(`Footprints, Datenblätter und 3D-Modelle neu zugeordnet: ${nf0.format(r.linked)}`);
     const more = [];
+    if (r.skipped.length) more.push(`Nicht übernommen: ${r.skipped.slice(0, 8).map(tr).join(' · ')}${r.skipped.length > 8 ? ' …' : ''}`);
     if (r.doubles.length) more.push(`Diese eigenen Bauteile haben eine LCSC-Nummer, die es in der geladenen Library schon gibt: ${r.doubles.slice(0, 10).join(', ')}${r.doubles.length > 10 ? ' …' : ''}`);
     more.push(r.left ? `Der bisherige Stand passt nicht in den Papierkorb und liegt in: ${r.left}` : 'Der bisherige Stand liegt im Papierkorb von Windows.');
+    if (r.parts > 5000) more.push('Die Library ist sehr groß. Das Einlesen und der erste Start von KiCad dauern dadurch länger.');
     more.push('GitHub enthält keine Preise und Lagerbestände. „Preise & Lager prüfen“ trägt sie ein.');
     if (open.length) more.push('KiCad ist geöffnet. Die Bauteile erscheinen dort nach einem Neustart von KiCad.');
     status('Library von GitHub geladen');
     dialog({ kind: 'success', title: 'Library von GitHub geladen', wide: true, html: `${lines.map(t => `<div>${esc(t)}</div>`).join('')}${more.map(t => `<div class="d-p gh-more">${esc(t)}</div>`).join('')}` });
+  },
+
+  // ------------------------------------------------------------ Neues Repository
+  // anlegen, als Ziel auswählen und gleich die Vorschau zum Hochladen zeigen
+  async create() {
+    if (await this.blocked()) return;
+    let text = await invoke('library_describe', { lib: App.lib, lang: I18N.lang === 'en' ? 'en' : 'de' }).catch(e => { console.warn(e); return ''; });
+    let v = { name: 'kicad-library', description: text, access: 'private' };
+    for (;;) {
+      v = await formDialog({
+        title: 'Neues Repository auf GitHub', ok: 'Anlegen und hochladen …', kind: 'info', ic: 'plus',
+        fields: [
+          { id: 'name', label: 'Name', value: v.name, placeholder: 'kicad-library' },
+          { id: 'description', label: 'Beschreibung', value: v.description },
+          { id: 'access', label: 'Sichtbarkeit', type: 'select', value: v.access, options: [['private', 'privat'], ['public', 'öffentlich']] },
+          { id: 'note', type: 'note', html: paras('Die Beschreibung ist aus dem Inhalt deiner Library erzeugt, du kannst sie ändern.', 'Vor dem Hochladen siehst du noch die Liste der Dateien.') },
+        ],
+        validate: x => !/^(?!\.)[A-Za-z0-9._-]{1,100}$/.test(x.name.trim()) ? 'Der Name darf nur Buchstaben ohne Umlaute, Ziffern, „-“, „_“ und „.“ enthalten.' : x.description.length > 350 ? 'Die Beschreibung darf höchstens 350 Zeichen haben.' : null,
+      });
+      if (!v) return;
+      const x = await this.run('Neues Repository auf GitHub', 'Repository wird angelegt', () => invoke('github_create_repo', { name: v.name.trim(), description: v.description.trim(), private: v.access !== 'public' }));
+      if (!x.e) {
+        await Settings.set('GitHubUploadRepo', x.r);
+        await this.setAuto(false);
+        this.repos = [{ name: x.r, private: v.access !== 'public' }, ...(this.repos || [])];
+        this.redraw();
+        await this.upload(x.r);
+        return;
+      }
+      if (this.cancelled(x.e)) return;
+      await msg.error('Das Repository konnte nicht angelegt werden:\n' + x.e);
+    }
   },
 
   // ------------------------------------------------------------ Hochladen

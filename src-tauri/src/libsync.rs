@@ -7,7 +7,7 @@
 //              den er berechnet wurde. Preise und Lagerbestände der Lieferanten werden nicht hochgeladen.
 //   Anmeldung: im Browser über den Git Credential Manager (Git für Windows) oder mit einem Zugriffstoken, das wie die
 //              anderen Schlüssel verschlüsselt gespeichert wird. Der Token geht nur an api.github.com.
-use crate::{env, extra, libedit, library};
+use crate::{env, extra, libedit, libmap, library};
 use base64::Engine;
 use reqwest::{Method, StatusCode};
 use serde::Serialize;
@@ -63,7 +63,7 @@ impl Drop for Running {
     }
 }
 
-fn check_cancel() -> Result<(), String> {
+pub(crate) fn check_cancel() -> Result<(), String> {
     if CANCEL.load(Ordering::SeqCst) { Err(CANCELLED.into()) } else { Ok(()) }
 }
 
@@ -76,7 +76,7 @@ pub struct Progress {
 
 pub type Report<'a> = &'a dyn Fn(Progress);
 
-fn say(r: Report, text: &str, done: u64, total: u64) {
+pub(crate) fn say(r: Report, text: &str, done: u64, total: u64) {
     r(Progress { text: text.into(), done, total });
 }
 
@@ -262,6 +262,7 @@ struct Head {
     repo: Repo,
     sha: String,
     private: bool,
+    about: String,
 }
 
 fn head(g: &Github, repo: &Repo, r: Report) -> Result<Head, String> {
@@ -287,7 +288,7 @@ fn head(g: &Github, repo: &Repo, r: Report) -> Result<Head, String> {
         }
         Err(f) => return Err(f.text),
     };
-    Ok(Head { repo, sha, private: v["private"].as_bool().unwrap_or(false) })
+    Ok(Head { repo, sha, private: v["private"].as_bool().unwrap_or(false), about: v["description"].as_str().unwrap_or("").into() })
 }
 
 // ================================================================== Anmeldung
@@ -444,6 +445,78 @@ fn list_repos(g: &Github) -> Result<Vec<RepoRow>, String> {
     Ok(out)
 }
 
+// Neues, leeres Repository im angemeldeten Konto; Ergebnis: „Besitzer/Name“
+pub fn create_repo(name: &str, description: &str, private: bool) -> Result<String, String> {
+    let _run = Running::start()?;
+    create_repo_with(&Github::new(API, need_token()?)?, name, description, private)
+}
+
+fn create_repo_with(g: &Github, name: &str, description: &str, private: bool) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 100 || name.starts_with('.') || name.to_lowercase().ends_with(".git") || !name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
+        return Err("Der Name darf nur Buchstaben ohne Umlaute, Ziffern, „-“, „_“ und „.“ enthalten.".into());
+    }
+    let text: String = description.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(350).collect();
+    let v = g.call(Method::POST, "/user/repos", Some(&json!({ "name": name, "description": text, "private": private, "auto_init": false })), &|_| {}).map_err(|f| match f.status {
+        422 => format!("Ein Repository „{}“ gibt es in diesem Konto schon.", name),
+        403 | 404 => "Die Anmeldung erlaubt das Anlegen von Repositories nicht. Bitte im Browser anmelden oder dem Zugriffstoken bei „Administration“ die Stufe „Read and write“ geben.".to_string(),
+        _ => f.text,
+    })?;
+    v["full_name"].as_str().map(String::from).ok_or_else(|| "Unerwartete Antwort von GitHub.".into())
+}
+
+// Beschreibung für ein neues Repository aus dem Inhalt der Library: Anzahl, häufigste Arten von Bauteilen, Dateien
+pub fn describe(lib: &Path, english: bool) -> Result<String, String> {
+    let scan = library::scan(lib);
+    let parts: Vec<&library::Part> = scan.parts.iter().filter(|p| !p.power).collect();
+    let sum = |f: fn(&library::LibStats) -> usize| scan.libs.iter().map(f).sum::<usize>();
+    Ok(description(&parts, [sum(|l| l.footprints), sum(|l| l.models), sum(|l| l.datasheets)], english))
+}
+
+const KINDS: [(&str, &str, &str); 22] = [
+    ("R", "Widerstände", "resistors"), ("C", "Kondensatoren", "capacitors"), ("L", "Induktivitäten", "inductors"), ("D", "Dioden und LEDs", "diodes and LEDs"),
+    ("LED", "Dioden und LEDs", "diodes and LEDs"), ("Q", "Transistoren", "transistors"), ("T", "Transformatoren", "transformers"), ("U", "ICs", "ICs"), ("IC", "ICs", "ICs"),
+    ("J", "Steckverbinder", "connectors"), ("P", "Steckverbinder", "connectors"), ("X", "Quarze und Oszillatoren", "crystals and oscillators"), ("Y", "Quarze und Oszillatoren", "crystals and oscillators"),
+    ("F", "Sicherungen", "fuses"), ("FB", "Ferrite", "ferrite beads"), ("SW", "Schalter", "switches"), ("S", "Schalter", "switches"), ("K", "Relais", "relays"), ("RL", "Relais", "relays"),
+    ("BT", "Batterien", "batteries"), ("RV", "Potentiometer", "potentiometers"), ("RN", "Widerstandsnetzwerke", "resistor networks"),
+];
+
+fn description(parts: &[&library::Part], files: [usize; 3], english: bool) -> String {
+    let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+    for p in parts {
+        let r = p.props.get("Reference").map(|x| x.trim_end_matches(|c: char| c.is_ascii_digit() || c == '?' || c == '*').to_uppercase()).unwrap_or_default();
+        if let Some(k) = KINDS.iter().find(|k| k.0 == r) {
+            *kinds.entry(if english { k.2 } else { k.1 }).or_default() += 1;
+        }
+    }
+    let mut v: Vec<(&str, usize)> = kinds.into_iter().collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let join = |v: Vec<String>, and: &str| match v.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} {} {}", rest.join(", "), and, last),
+        Some((last, _)) => last.clone(),
+        None => String::new(),
+    };
+    let and = if english { "and" } else { "und" };
+    let more = v.len() > 6;
+    let mut names: Vec<String> = v.iter().take(6).map(|x| x.0.to_string()).collect();
+    if more {
+        names.push(if english { "more" } else { "mehr" }.into());
+    }
+    let one = |n: usize, s: &str, m: &str| if n == 1 { format!("1 {}", s) } else { format!("{} {}", n, m) };
+    let count = if english { one(parts.len(), "part", "parts") } else { one(parts.len(), "Bauteil", "Bauteilen") };
+    let words = if english { [("footprint", "footprints"), ("3D model", "3D models"), ("datasheet", "datasheets")] } else { [("Footprint", "Footprints"), ("3D-Modell", "3D-Modelle"), ("Datenblatt", "Datenblätter")] };
+    let extra: Vec<String> = files.iter().zip(words).filter(|(n, _)| **n > 0).map(|(n, w)| one(*n, w.0, w.1)).collect();
+    let mut t = if english { format!("KiCad library with {}", count) } else { format!("KiCad-Library mit {}", count) };
+    if !names.is_empty() {
+        t += &format!(": {}", join(names, and));
+    }
+    t += ".";
+    if !extra.is_empty() {
+        t += &if english { format!(" Includes {}.", join(extra, and)) } else { format!(" Dazu {}.", join(extra, and)) };
+    }
+    t
+}
+
 // ================================================================== Zuletzt abgeglichener Stand
 // Einstellung GitHubSync: { "<Repository>#<Branch>|<Bibliotheksordner>": "<Commit>" }
 fn sync_key(repo: &Repo, lib: &Path) -> String {
@@ -476,7 +549,7 @@ fn remember(repo: &Repo, lib: &Path, sha: &str) {
 
 // ================================================================== Dateien der Library
 // Sicherungs-, Sperr- und Zwischendateien von KiCad und diesem Programm gehören nicht zur Library
-fn junk(name: &str) -> bool {
+pub(crate) fn junk(name: &str) -> bool {
     let n = name.to_lowercase();
     n.starts_with('.') || n.starts_with("_autosave-") || n.ends_with(".bak") || n.ends_with("-bak") || n.ends_with('~') || n.ends_with(".lck") || n.ends_with("-backups") || n.ends_with(".ked-neu") || ["fp-info-cache", "thumbs.db", "desktop.ini"].contains(&n.as_str())
 }
@@ -591,6 +664,8 @@ pub struct Plan {
     pub moved_on: bool, // auf GitHub liegt ein Commit, den dieser PC noch nicht geladen oder hochgeladen hat
     pub known: bool,    // mit diesem Repository wurde schon abgeglichen
     pub foreign: bool,  // das Repository hat Inhalt, aber noch keine Library
+    #[serde(skip)]
+    about: String,      // Beschreibung des Repositories
     pub id: String,     // Prüfsumme des Plans; hochgeladen wird nur, was der Nutzer gesehen hat
 }
 
@@ -662,6 +737,7 @@ fn make_plan(g: &Github, lib: &Path, repo: &Repo, r: Report) -> Result<(Plan, Ve
     p.branch = h.repo.branch;
     p.head = h.sha;
     p.private = h.private;
+    p.about = h.about;
     Ok((p, items))
 }
 
@@ -700,7 +776,7 @@ fn upload_with(g: &Github, lib: &Path, repo: &Repo, id: &str, message: &str, r: 
     let sha_of = |v: &Value| v["sha"].as_str().map(String::from).ok_or_else(|| "Unerwartete Antwort von GitHub.".to_string());
     if parent.is_empty() {
         // Ein leeres Repository nimmt nur eine einzelne Datei an, danach geht der normale Weg
-        let text = fs::read(lib.join("README.md")).map(|b| lf(&b)).unwrap_or_else(|_| format!("# {}\n", repo.name).into_bytes());
+        let text = fs::read(lib.join("README.md")).map(|b| lf(&b)).unwrap_or_else(|_| if p.about.is_empty() { format!("# {}\n", repo.name) } else { format!("# {}\n\n{}\n", repo.name, p.about) }.into_bytes());
         let v = g.call(Method::PUT, &format!("{}/contents/README.md", at), Some(&json!({ "message": "Initial commit", "content": b64(&text), "branch": repo.branch })), r)?;
         parent = sha_of(&v["commit"])?;
     }
@@ -768,6 +844,10 @@ pub struct Imported {
     pub kept_files: usize,       // nur lokal vorhandene Dateien, übernommen
     pub replaced: usize,         // Dateien und Bauteile, bei denen der Stand von GitHub den lokalen ersetzt hat
     pub doubles: Vec<String>,    // übernommene Bauteile, deren LCSC-Nummer es in der geladenen Library schon gibt
+    pub linked: usize,           // zugeordnete Footprints, Datenblätter und 3D-Modelle
+    pub database: usize,         // Bauteile aus einer Datenbank-Bibliothek
+    pub converted: usize,        // Bibliotheken aus älteren oder fremden Formaten
+    pub skipped: Vec<String>,    // nicht übernommen, mit Grund
     pub left: String,            // Ordner mit dem bisherigen Stand, falls er nicht in den Papierkorb ging
 }
 
@@ -814,9 +894,33 @@ fn clear(d: &Path) -> Result<(), String> {
 fn build_and_swap(lib: &Path, work: &Path, repo: &Repo, zip: &[u8], merge: bool, r: Report) -> Result<Imported, String> {
     let new = work.join("neu");
     fs::create_dir_all(&new).map_err(|e| format!("{}: {}", new.display(), e))?;
-    unpack(zip, &new, r)?;
-    check_library(&new, repo)?;
-    let mut out = Imported::default();
+    let mut found = libmap::Found::default();
+    let own = libmap::own_layout(zip_names(zip)?.iter().map(|x| x.as_str()));
+    if own {
+        unpack(zip, &new, r)?;
+        check_library(&new, repo)?;
+        for (_, f) in sym_files(&new)? {
+            let _ = libmap::upgrade_symbols(&f, &cli);
+        }
+    } else {
+        let raw = unpack_all(zip, &work.join("roh"), r)?;
+        libmap::arrange(&raw, &repo.name, &new, work, &cli, &mut found, r)?;
+        drop(raw);
+        let _ = clear(&work.join("roh"));
+        let (s, f) = (!sym_files(&new)?.is_empty(), new.join("footprints").is_dir());
+        if !s && !f {
+            return Err(format!("In {} wurden keine Symbole und keine Footprints für KiCad gefunden.", repo.full()));
+        }
+        if !s && !merge {
+            return Err(format!("{} enthält Footprints, aber keine Symbole. Es lässt sich nur integrieren, nicht als Ersatz laden.", repo.full()));
+        }
+        // die Lizenz der eigenen Library bleibt beim Integrieren stehen
+        if merge && lib.join("LICENSE").is_file() {
+            let _ = fs::remove_file(new.join("LICENSE"));
+        }
+    }
+    libmap::link(&new, !own, &mut found, r)?;
+    let mut out = Imported { linked: found.linked, database: found.database, converted: found.converted, skipped: found.skipped, ..Default::default() };
     if merge {
         merge_into(&new, lib, &mut out, r)?;
     }
@@ -828,6 +932,63 @@ fn build_and_swap(lib: &Path, work: &Path, repo: &Repo, zip: &[u8], merge: bool,
     check_cancel()?;
     say(r, "Library wird ausgetauscht", 0, 0);
     out.left = swap(lib, work, &new)?;
+    Ok(out)
+}
+
+#[cfg(not(test))]
+fn cli(a: &[&str]) -> Result<(), String> {
+    extra::run_cli(a)
+}
+// im Test nur mit angegebenem kicad-cli
+#[cfg(test)]
+fn cli(a: &[&str]) -> Result<(), String> {
+    let c = std::env::var("KED_TEST_CLI").map_err(|e| e.to_string())?;
+    let o = Command::new(c).args(a).output().map_err(|e| e.to_string())?;
+    if o.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&o.stderr).to_string()) }
+}
+
+fn broken(e: &dyn std::fmt::Display) -> String {
+    format!("Das ZIP von GitHub ist beschädigt: {}", e)
+}
+
+// Dateinamen im ZIP ohne den obersten Ordner
+fn zip_names(zip: &[u8]) -> Result<Vec<String>, String> {
+    let z = zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| broken(&e))?;
+    let v = z.file_names().filter_map(|n| n.ok()).filter_map(|n| n.split_once('/').map(|x| x.1.to_string())).filter(|n| !n.is_empty() && !n.ends_with('/')).collect();
+    Ok(v)
+}
+
+// Repository mit fremdem Aufbau: alles, was zu einer Library gehören kann, unter laufenden Nummern ablegen
+fn unpack_all(zip: &[u8], to: &Path, r: Report) -> Result<Vec<libmap::Raw>, String> {
+    fs::create_dir_all(to).map_err(|e| format!("{}: {}", to.display(), e))?;
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| broken(&e))?;
+    let (total, mut size) = (z.len() as u64, 0u64);
+    let mut out = Vec::new();
+    for i in 0..z.len() {
+        if i % 20 == 0 {
+            check_cancel()?;
+            say(r, "Dateien werden entpackt", i as u64, total);
+        }
+        let f = z.by_index(i).map_err(|e| broken(&e))?;
+        let Some(path) = f.name().ok().and_then(|n| n.split_once('/').map(|x| x.1.to_string())).filter(|p| f.is_file() && libmap::wanted(p)) else { continue };
+        let mut b = Vec::new();
+        f.take(MAX_UNPACKED - size + 1).read_to_end(&mut b).map_err(|e| broken(&e))?;
+        size += b.len() as u64;
+        if size > MAX_UNPACKED {
+            return Err("Das Repository ist zu groß (mehr als 4 GB).".into());
+        }
+        if b.starts_with(b"version https://git-lfs.github.com/spec/") {
+            // ohne 3D-Modelle und Datenblätter ist die Library trotzdem brauchbar
+            if path.to_lowercase().ends_with(".kicad_sym") || path.to_lowercase().ends_with(".kicad_mod") {
+                return Err(format!("Das Repository verwendet Git LFS, das unterstützt das Programm nicht: {}", path));
+            }
+            continue;
+        }
+        let file = to.join(i.to_string());
+        fs::write(&file, &b).map_err(|e| format!("{}: {}", file.display(), e))?;
+        out.push(libmap::Raw { path, file });
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(out)
 }
 
@@ -848,7 +1009,7 @@ fn zip_path(name: &str) -> Result<Option<String>, String> {
 }
 
 fn unpack(zip: &[u8], to: &Path, r: Report) -> Result<(), String> {
-    let bad = |e: &dyn std::fmt::Display| format!("Das ZIP von GitHub ist beschädigt: {}", e);
+    let bad = broken;
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| bad(&e))?;
     let (total, mut size) = (z.len() as u64, 0u64);
     let mut seen = BTreeSet::new();
@@ -881,7 +1042,7 @@ fn unpack(zip: &[u8], to: &Path, r: Report) -> Result<(), String> {
 }
 
 // Dateien von KiCad mit CRLF schreiben, wie KiCad unter Windows
-fn write_file(file: &Path, path: &str, b: &[u8]) -> Result<(), String> {
+pub(crate) fn write_file(file: &Path, path: &str, b: &[u8]) -> Result<(), String> {
     let text = |e: std::io::Error| format!("{}: {}", file.display(), e);
     fs::create_dir_all(file.parent().unwrap_or(file)).map_err(text)?;
     if path.rsplit('.').next().is_some_and(|x| x.starts_with("kicad_")) && !is_binary(path, b) {
@@ -897,13 +1058,13 @@ fn write_file(file: &Path, path: &str, b: &[u8]) -> Result<(), String> {
     fs::write(file, b).map_err(text)
 }
 
-fn read_lf(f: &Path) -> Result<String, String> {
+pub(crate) fn read_lf(f: &Path) -> Result<String, String> {
     let b = fs::read(f).map_err(|e| format!("{}: {}", f.display(), e))?;
     String::from_utf8(lf(&b)).map(|t| t.trim_start_matches('\u{feff}').to_string()).map_err(|_| format!("Die Symbolbibliothek {} ist nicht lesbar.", f.display()))
 }
 
 // vollständig: Kopf einer Symbolbibliothek und alle Klammern geschlossen
-fn sound(t: &str) -> bool {
+pub(crate) fn sound(t: &str) -> bool {
     let (mut depth, mut text, mut skip) = (0i64, false, false);
     for c in t.bytes() {
         match c {
@@ -978,7 +1139,7 @@ fn merge_into(new: &Path, lib: &Path, out: &mut Imported, r: Report) -> Result<(
     Ok(())
 }
 
-fn stem(path: &str) -> &str {
+pub(crate) fn stem(path: &str) -> &str {
     let n = path.rsplit('/').next().unwrap_or(path);
     n.rsplit_once('.').map(|x| x.0).unwrap_or(n)
 }
@@ -1129,6 +1290,7 @@ mod tests {
         trees: BTreeMap<String, Tree>,
         commits: BTreeMap<String, (String, String)>, // Commit -> (Baum, Vorgänger)
         head: String,
+        about: String,
         n: usize,
         limit: usize,   // so viele Anfragen zuerst mit „zu viele Anfragen“ ablehnen
         writes: usize,
@@ -1177,7 +1339,13 @@ mod tests {
             let p = path.strip_prefix("/repos/o/r").unwrap_or(path);
             let last = p.split('?').next().unwrap().rsplit('/').next().unwrap().to_string();
             match (m, p) {
-                ("GET", "") => ok(json!({ "full_name": "o/r", "default_branch": "main", "private": false })),
+                ("GET", "") => ok(json!({ "full_name": "o/r", "default_branch": "main", "private": false, "description": self.about })),
+                ("POST", "/user/repos") if b["name"] == "gibtes" => no(422),
+                ("POST", "/user/repos") => {
+                    assert_eq!((b["private"].as_bool(), b["auto_init"].as_bool()), (Some(true), Some(false)));
+                    self.about = b["description"].as_str().unwrap().into();
+                    ok(json!({ "full_name": "o/r" }))
+                }
                 ("GET", "/git/ref/heads/main") if self.head.is_empty() => no(409),
                 ("GET", "/git/ref/heads/main") => ok(json!({ "object": { "sha": self.head } })),
                 ("GET", x) if x.starts_with("/git/ref/") => no(404),
@@ -1420,6 +1588,25 @@ mod tests {
     }
 
     #[test]
+    fn new_repository_with_description() {
+        let f = fake("anlegen");
+        let part = |r: &str| library::Part { props: [("Reference".to_string(), r.to_string())].into(), ..Default::default() };
+        let l = [part("R"), part("R?"), part("C"), part("XYZ")];
+        let l: Vec<&library::Part> = l.iter().collect();
+        assert_eq!(description(&l, [3, 0, 1], true), "KiCad library with 4 parts: resistors and capacitors. Includes 3 footprints and 1 datasheet.");
+        assert_eq!(description(&l, [3, 2, 1], false), "KiCad-Library mit 4 Bauteilen: Widerstände und Kondensatoren. Dazu 3 Footprints, 2 3D-Modelle und 1 Datenblatt.");
+        assert_eq!(description(&[], [0, 0, 0], true), "KiCad library with 0 parts.");
+        assert!(create_repo_with(&f.g, "mit leer", "", true).unwrap_err().contains("Der Name darf"));
+        assert!(create_repo_with(&f.g, "gibtes", "", true).unwrap_err().contains("gibt es in diesem Konto schon"));
+        assert_eq!(create_repo_with(&f.g, "r", "Meine\n Library", true).unwrap(), "o/r");
+        f.write("symbols/T.kicad_sym", &lib_text(20241209, &[sym("A", "C1", "a", "")]));
+        f.write("footprints/T.pretty/F.kicad_mod", "(footprint)");
+        let p = f.plan();
+        f.upload(&p.id).unwrap();
+        assert_eq!(f.store.lock().unwrap().text("README.md"), "# r\n\nMeine Library\n");
+    }
+
+    #[test]
     fn failed_import_changes_nothing() {
         let f = fake("fehler");
         f.write("symbols/T.kicad_sym", &lib_text(1, &[sym("X", "C9", "x", "1")]));
@@ -1434,7 +1621,7 @@ mod tests {
                 assert!(!f.lib.join(STAGE).exists());
             }
         };
-        check(&[("README.md", "x")], "enthält keine Library");
+        check(&[("README.md", "x")], "keine Symbole und keine Footprints");
         check(&[("symbols/T.kicad_sym", "(kicad_symbol_lib (symbol \"A\")")], "beschädigt");
         check(&[("symbols/T.kicad_sym", "version https://git-lfs.github.com/spec/v1\n")], "Git LFS");
         check(&[("symbols/T.kicad_sym", "(kicad_symbol_lib)"), ("symbols/t.kicad_sym", "(kicad_symbol_lib)")], "Groß- und Kleinschreibung");
@@ -1507,6 +1694,84 @@ mod tests {
         let p = f.plan();
         assert!(p.foreign && p.deleted.is_empty());
         assert!(parse_url("o/r").and_then(|r| make_plan(&f.g, &f.lib, &Repo { branch: "fehlt".into(), ..r }, &|_| {})).err().unwrap().contains("fehlt"));
+    }
+
+    // Repository mit fremdem Aufbau: Ordnernamen, Tabellen, kaputte Verweise, Felder mit anderem Namen, Datenbank
+    #[test]
+    fn foreign_layout() {
+        let f = fake("fremd");
+        let s = |name: &str, fp: &str, more: &str| format!("\t(symbol \"{name}\"\n\t\t(property \"Reference\" \"R\"\n\t\t)\n\t\t(property \"Value\" \"{name}\"\n\t\t)\n\t\t(property \"Footprint\" \"{fp}\"\n\t\t)\n{more}\t)\n");
+        let p = |k: &str, v: &str| format!("\t\t(property \"{k}\" \"{v}\"\n\t\t)\n");
+        let a = lib_text(20241209, &[
+            s("R1", "Alt:R0402", &(p("Manufacturer Part Number", "RC0402") + &p("LCSC Part", "C123") + &p("Datasheet", "${X}/docs/r1.pdf"))),
+            s("J 5/2", "", ""), s("Basis", "", ""),
+        ]);
+        let db = std::env::temp_dir().join(format!("ked_db_{}", std::process::id()));
+        let _ = fs::remove_file(&db);
+        let c = rusqlite::Connection::open(&db).unwrap();
+        c.execute_batch("CREATE TABLE \"T 1\" (PN, Sym, Fp, Val, \"Manufacturer Part Number\", Author);
+            INSERT INTO \"T 1\" VALUES ('R_10K:1','Res:Basis','Chip SMD:R0402','10k \"x\"','AC10','ich');
+            INSERT INTO \"T 1\" VALUES ('Basis','Res:Basis','Chip SMD:R0402','b',NULL,NULL);
+            INSERT INTO \"T 1\" VALUES ('Weg','Res:Fehlt','Chip SMD:R0402','b',NULL,NULL);").unwrap();
+        drop(c);
+        let cfg = json!({ "source": { "connection_string": "Driver={SQLite3};Database=${CWD}/teile.sqlite;" }, "libraries": [{ "table": "T 1", "key": "PN", "symbols": "Sym", "footprints": "Fp",
+            "fields": [{ "column": "Val", "name": "Value" }, { "column": "Manufacturer Part Number", "name": "Manufacturer Part Number" }, { "column": "Author", "name": "Author" }] }] }).to_string();
+        {
+            let mut st = f.store.lock().unwrap();
+            st.put(&[
+                ("README.md", "fremd"), ("LICENSE.txt", "frei"), ("SchLib/Teile A.kicad_sym", &a), ("demo/x-cache.kicad_sym", &a),
+                ("sym-lib-table", "(sym_lib_table\n  (lib (name \"Res\")(type \"KiCad\")(uri \"${Y}/SchLib/Teile A.kicad_sym\")(options \"\")(descr \"\"))\n)"),
+                ("PcbLib/Chip SMD.pretty/R0402.kicad_mod", "(footprint \"R0402\"\n\t(model \"${Z}/r0402.step\"\n\t)\n)\n"),
+                ("PcbLib/Stecker/J 5_2.kicad_mod", "(module J (model C:/x/fehlt.wrl))\n"),
+                ("mech/r0402.STEP", "ISO"), ("mech/platine.step", "ISO"), ("docs/r1.pdf", "%PDF"), ("docs/anleitung.pdf", "%PDF"), ("db/teile.kicad_dbl", &cfg),
+            ]);
+            let s = st.blob(fs::read(&db).unwrap());
+            let mut t = st.now();
+            t.insert("db/teile.sqlite".into(), s);
+            st.head = st.commit(t);
+        }
+        let _ = fs::remove_file(&db);
+        f.write("LICENSE", "meine");
+        f.write("symbols/Eigen.kicad_sym", &lib_text(20241209, &[sym("E", "C9", "e", "")]));
+        let r = f.import(true).unwrap();
+        assert_eq!((r.database, r.kept_parts, r.parts), (2, 1, 5));
+        assert_eq!(r.skipped, ["1 Einträge der Datenbank ohne passendes Symbol"]);
+        assert_eq!(f.state().keys().cloned().collect::<Vec<_>>(), [
+            "3dmodels/mech.3dshapes/r0402.STEP", "LICENSE", "datasheets/docs/r1.pdf", "footprints/Chip SMD.pretty/R0402.kicad_mod",
+            "footprints/Stecker.pretty/J 5_2.kicad_mod", "symbols/Eigen.kicad_sym", "symbols/Res.kicad_sym",
+        ]);
+        assert_eq!(f.read("LICENSE"), "meine");
+        assert!(f.read("footprints/Chip SMD.pretty/R0402.kicad_mod").contains("(model \"${KICAD_LIBRARY}/3dmodels/mech.3dshapes/r0402.STEP\""));
+        let parts = library::scan(&f.lib).parts;
+        let get = |s: &str, k: &str| parts.iter().find(|p| p.symbol == s).unwrap_or_else(|| panic!("{}", s)).props.get(k).cloned().unwrap_or_default();
+        assert_eq!([get("R1", "Footprint"), get("R1", "MPN"), get("R1", "LCSC"), get("R1", "Datasheet")], ["Chip SMD:R0402", "RC0402", "C123", "${KICAD_LIBRARY}/datasheets/docs/r1.pdf"]);
+        assert_eq!(get("J 5/2", "Footprint"), "Stecker:J 5_2");
+        assert_eq!([get("R_10K_1", "Footprint"), get("R_10K_1", "MPN"), get("R_10K_1", "Value"), get("R_10K_1", "Reference"), get("R_10K_1", "Author")], ["Chip SMD:R0402", "AC10", "10k \"x\"", "R", ""]);
+        assert_eq!([get("Basis", "Footprint"), get("Basis", "Value")], ["Chip SMD:R0402", "b"]);
+        assert!(f.read("symbols/Res.kicad_sym").contains("(extends \"Basis\")"));
+
+        // ohne Symbole nur integrieren, ganz ohne Library bleibt alles, wie es ist
+        f.store.lock().unwrap().put(&[("x/A.pretty/A.kicad_mod", "(footprint \"A\")\n")]);
+        let before = f.state();
+        assert!(f.import(false).unwrap_err().contains("nur integrieren"));
+        f.store.lock().unwrap().put(&[("main.c", "int main;"), ("x.lib", "* spice")]);
+        assert!(f.import(true).unwrap_err().contains("keine Symbole"));
+        assert_eq!(f.state(), before);
+    }
+
+    // beliebiges Repository als ZIP: KED_FOREIGN_ZIP, Ergebnis bleibt in KED_FOREIGN_OUT; KED_TEST_CLI: kicad-cli
+    #[test]
+    #[ignore]
+    fn foreign_library() {
+        let out = PathBuf::from(std::env::var("KED_FOREIGN_OUT").unwrap());
+        let _ = fs::remove_dir_all(&out);
+        fs::create_dir_all(&out).unwrap();
+        let zip = fs::read(std::env::var("KED_FOREIGN_ZIP").unwrap()).unwrap();
+        let t = std::time::Instant::now();
+        let r = build_and_swap(&out, &out.join(STAGE), &parse_url("o/fremd").unwrap(), &zip, false, &|_| {}).unwrap();
+        println!("{:?} {:#?}", t.elapsed(), r);
+        let t = std::time::Instant::now();
+        println!("{} Bauteile, gelesen in {:?}", library::scan(&out).parts.len(), t.elapsed());
     }
 
     // echte Library aus einem ZIP von GitHub: KED_LIB_ZIP

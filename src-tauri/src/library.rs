@@ -104,19 +104,19 @@ fn count_dirs(base: &Path, suffix: &str, exts: &[&str], stats: &mut BTreeMap<Str
 }
 
 // ------------------------------------------------------------------ S-Ausdruck-Leser
-struct Reader {
-    s: Vec<char>,
+struct Reader<'a> {
+    s: &'a [u8],
     i: usize,
 }
 
-impl Reader {
+impl Reader<'_> {
     fn skip_ws(&mut self) {
-        while self.i < self.s.len() && self.s[self.i].is_whitespace() {
+        while self.i < self.s.len() && self.s[self.i].is_ascii_whitespace() {
             self.i += 1;
         }
     }
 
-    fn peek(&mut self) -> Option<char> {
+    fn peek(&mut self) -> Option<u8> {
         self.skip_ws();
         self.s.get(self.i).copied()
     }
@@ -125,46 +125,46 @@ impl Reader {
     fn atom(&mut self) -> Option<String> {
         self.skip_ws();
         let c = *self.s.get(self.i)?;
-        if c == '(' || c == ')' {
+        if c == b'(' || c == b')' {
             return None;
         }
-        if c == '"' {
+        if c == b'"' {
             self.i += 1;
-            let mut out = String::new();
+            let mut out = Vec::new();
             while self.i < self.s.len() {
                 let d = self.s[self.i];
                 self.i += 1;
-                if d == '\\' && self.i < self.s.len() {
+                if d == b'\\' && self.i < self.s.len() {
                     let e = self.s[self.i];
                     self.i += 1;
                     match e {
-                        'n' => out.push('\n'),
-                        't' => out.push('\t'),
+                        b'n' => out.push(b'\n'),
+                        b't' => out.push(b'\t'),
                         _ => out.push(e),
                     }
-                } else if d == '"' {
+                } else if d == b'"' {
                     break;
                 } else {
                     out.push(d);
                 }
             }
-            return Some(out);
+            return Some(String::from_utf8_lossy(&out).into_owned());
         }
         let st = self.i;
         while self.i < self.s.len() {
             let d = self.s[self.i];
-            if d.is_whitespace() || d == '(' || d == ')' {
+            if d.is_ascii_whitespace() || d == b'(' || d == b')' {
                 break;
             }
             self.i += 1;
         }
-        Some(self.s[st..self.i].iter().collect())
+        Some(String::from_utf8_lossy(&self.s[st..self.i]).into_owned())
     }
 }
 
 // alle Symbole der obersten Ebene mit ihren Feldern
 pub fn parse_symbols(text: &str, lib: &str) -> Vec<Part> {
-    let mut r = Reader { s: text.chars().collect(), i: 0 };
+    let mut r = Reader { s: text.trim_start_matches('\u{feff}').as_bytes(), i: 0 };
     let mut list: Vec<Part> = Vec::new();
     let mut stack: Vec<String> = Vec::new();
     let mut cur: Option<Part> = None;
@@ -173,7 +173,7 @@ pub fn parse_symbols(text: &str, lib: &str) -> Vec<Part> {
             Some(c) => c,
             None => break,
         };
-        if p == '(' {
+        if p == b'(' {
             r.i += 1;
             let head = r.atom().unwrap_or_default();
             stack.push(head.clone());
@@ -192,7 +192,7 @@ pub fn parse_symbols(text: &str, lib: &str) -> Vec<Part> {
                     c.power = true;
                 }
             }
-        } else if p == ')' {
+        } else if p == b')' {
             r.i += 1;
             if stack.len() == 2 && stack[1] == "symbol" {
                 if let Some(c) = cur.take() {

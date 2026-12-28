@@ -377,7 +377,7 @@ const LibDesk = {
     // Tabelle wird beim Öffnen des Reiters neu aufgebaut: danach die markierte Zeile sichtbar machen
     let tries = 0;
     const show = () => {
-      const tr = $('#lsBody tr.item.sel');
+      const tr = App.page === 'libstock' ? rowAt($('#lsTable'), (this.stockRows || []).findIndex(x => partKey(x) === this.stock.sel)) : null;
       if (tr && App.page === 'libstock') { tr.scrollIntoView({ block: 'center' }); $('#lsWrap').focus({ preventScroll: true }); return; }
       if (++tries < 40) setTimeout(show, 50);
     };
@@ -545,16 +545,18 @@ const LibDesk = {
       return r;
     });
     $('#lpCount').textContent = list.length === Parts.all.length ? `${nf0.format(list.length)} Bauteile` : `${nf0.format(list.length)} von ${nf0.format(Parts.all.length)} Bauteilen`;
-    $$('#lpBody tr.item').forEach(tr => {
+    const table = $('#lpTable');
+    eachRow(table, 'tr.item', tr => {
       const p = this.rows[+tr.dataset.r];
+      tr.classList.toggle('sel', this.sel.has(partKey(p)));
       tr.onmousedown = e => this.click(p, e);
       tr.oncontextmenu = e => { e.preventDefault(); if (!this.sel.has(partKey(p))) this.click(p, {}); this.menu(e.clientX, e.clientY); };
     });
-    $$('#lpBody .alt-tog[data-r]').forEach(x => {
+    eachRow(table, '.alt-tog[data-r]', x => {
       x.onmousedown = e => e.stopPropagation();
       x.onclick = e => { e.stopPropagation(); this.toggleAlt(this.rows[+x.dataset.r]); };
     });
-    $$('#lpBody tr.alt').forEach(tr => {
+    eachRow(table, 'tr.alt', tr => {
       const p = this.rows[+tr.dataset.p];
       tr.onmousedown = e => this.click(p, e);
       tr.oncontextmenu = e => { e.preventDefault(); if (!this.sel.has(partKey(p))) this.click(p, {}); this.menu(e.clientX, e.clientY); };
@@ -617,11 +619,13 @@ const LibDesk = {
     this.sel = new Set(p ? [partKey(p)] : []);
     this.anchor = p ? partKey(p) : null;
     if (p && !this.rows.includes(p)) { this.search = ''; this.libFilter = ''; this.stFilter = ''; this.grids.lp.collapsed.delete(p.library); this.renderList(); }
+    const g = this.grids.lp;
+    if (scroll === 'top' && p && g.grouped && this.rows.indexOf(p) > 3000) { g.collapsed = new Set(g.groups.filter(l => l !== p.library)); this.renderList(); }
     this.markRows();
     this.renderEditor();
     if (scroll && p) {
       const i = this.rows.indexOf(p);
-      const tr = $(`#lpBody tr.item[data-r="${i}"]`);
+      const tr = rowAt($('#lpTable'), i);
       if (tr && scroll === 'top') scrollRowTop($('#lpWrap'), tr);
       else if (tr) tr.scrollIntoView({ block: 'nearest' });
     }
@@ -1373,8 +1377,9 @@ const LibDesk = {
         : this.stock.onlyKnown ? 'Noch keine Bestände erfasst. „nur erfasste“ ausschalten, um alle Bauteile zu sehen.' : 'Keine Bauteile gefunden');
     const allStock = Parts.all.filter(p => !p._np).length;
     $('#lsCount').textContent = !allStock ? 'keine Bauteile vorhanden' : list.length === allStock ? `${nf0.format(list.length)} Bauteile` : `${nf0.format(list.length)} von ${nf0.format(allStock)} Bauteilen`;
-    $$('#lsBody tr.item').forEach(tr => {
+    eachRow($('#lsTable'), 'tr.item', tr => {
       const p = this.stockRows[+tr.dataset.r];
+      tr.classList.toggle('sel', this.stock.sel === partKey(p));
       tr.onmousedown = () => { this.stock.sel = partKey(p); $$('#lsBody tr.sel').forEach(x => x.classList.remove('sel')); tr.classList.add('sel'); this.renderStockLog(); };
       tr.ondblclick = e => { if (!e.target.closest('button')) this.bookDialog(p, 0); };
       tr.oncontextmenu = e => {
@@ -1573,8 +1578,9 @@ const LibDesk = {
     }).sort((a, b) => collator.compare(a.library, b.library) || a._i - b._i);
     this.statusRows = this.grids.st.render(list, (p, i, tds) => `<tr class="item${this.status.sel.has(partKey(p)) ? ' sel' : ''}${p._np ? ' np' : ''}" data-r="${i}">${tds}</tr>`, 'Keine Bauteile');
     $('#stCount').textContent = list.length === Parts.all.length ? `${nf0.format(list.length)} Bauteile` : `${nf0.format(list.length)} von ${nf0.format(Parts.all.length)} Bauteilen`;
-    $$('#stBody tr.item').forEach(tr => {
+    eachRow($('#stTable'), 'tr.item', tr => {
       const p = this.statusRows[+tr.dataset.r];
+      tr.classList.toggle('sel', this.status.sel.has(partKey(p)));
       tr.onmousedown = e => {
         const k = partKey(p);
         if (e.button === 2 && this.status.sel.has(k)) return;
@@ -1713,7 +1719,7 @@ const LibDesk = {
     this.renderStatus();
     this.queryStatus(list);
     const first = this.statusRows.findIndex(p => st.sel.has(partKey(p)));
-    const tr = $(`#stBody tr.item[data-r="${first}"]`);
+    const tr = rowAt($('#stTable'), first);
     if (tr) scrollRowTop($('#stWrap'), tr);
     $('#stWrap').focus({ preventScroll: true });
   },
@@ -1965,7 +1971,7 @@ const LibDesk = {
     const f = this.check.sev;
     const list = all.filter(x => !f || x.sev === f || (f.startsWith('cat:') && x.cat === f.slice(4)));
     this.checkRows = this.grids.lc.render(list, (x, i, tds) => `<tr class="item" data-r="${i}">${tds}</tr>`);
-    $$('#lcBody tr.item').forEach(tr => {
+    eachRow($('#lcTable'), 'tr.item', tr => {
       const x = this.checkRows[+tr.dataset.r];
       tr.ondblclick = () => { const p = this.find(x.key); if (p) this.edit(p); };
       tr.onmousedown = () => { $$('#lcBody tr.sel').forEach(t => t.classList.remove('sel')); tr.classList.add('sel'); };

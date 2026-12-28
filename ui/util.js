@@ -515,6 +515,62 @@ function attachColDrag(table, onMove) {
 // und nach Bibliothek gruppieren (Kategorien auf-/zuklappen). Einstellungen werden je Tabelle gespeichert.
 // shared: Objekt mit colW, hidden, order und saveCols(), dessen Spalteneinstellungen die Tabelle mitbenutzt
 // Spalten: { key, head, headText() für wechselnde Überschriften, w, num, fixed (nicht ausblendbar), menu, headHtml, get(x) zum Sortieren, td(x, i) liefert die Zelle }
+// Sehr lange Tabellen: gezeichnet werden zuerst nur die obersten Zeilen, der Rest beim Rollen. rows = HTML je Zeile,
+// pos[i] = Stelle der Zeile mit data-r="i" in rows
+const ROWS_STEP = 400;
+function setRows(t, rows, pos, empty) {
+  const body = $('tbody', t), wrap = t.parentElement;
+  if (t._rows) t._rows.seen.disconnect();
+  body.innerHTML = rows.slice(0, ROWS_STEP).join('') || empty;
+  const L = t._rows = { rows, pos, n: Math.min(ROWS_STEP, rows.length), binds: [], h: 0, end: null, rest: null };
+  L.seen = new IntersectionObserver(l => {
+    if (!L.end || !l.some(x => x.isIntersecting)) return;
+    // wer weit nach unten springt, bekommt alles bis dorthin
+    const below = wrap.getBoundingClientRect().bottom - L.end.getBoundingClientRect().top;
+    addRows(t, L.n + ROWS_STEP + Math.max(0, Math.ceil(below / L.h)));
+  }, { root: wrap, rootMargin: '800px 0px' });
+  if (L.n === rows.length) return;
+  L.h = Math.max(16, body.offsetHeight / L.n);
+  L.end = h('<div></div>');                         // hält den Platz der fehlenden Zeilen frei
+  L.rest = document.createElement('tr');
+  L.rest.innerHTML = '<td style="padding:0;border:0;max-width:none"></td>';
+  L.rest.firstChild.colSpan = $$('colgroup col', t).length || 1;
+  L.rest.firstChild.appendChild(L.end);
+  L.end.style.height = `${(rows.length - L.n) * L.h}px`;
+  body.appendChild(L.rest);
+  L.seen.observe(L.end);
+}
+function addRows(t, upto) {
+  const L = t._rows;
+  upto = Math.min(upto, L.rows.length);
+  if (upto <= L.n) return;
+  const x = document.createElement('tbody');
+  x.innerHTML = L.rows.slice(L.n, upto).join('');
+  const add = [...x.children];
+  L.n = upto;
+  L.rest.before(...add);
+  L.seen.disconnect();
+  if (L.n < L.rows.length) {
+    L.end.style.height = `${(L.rows.length - L.n) * L.h}px`;
+    L.seen.observe(L.end);
+  } else {
+    L.rest.remove();
+    L.end = null;
+  }
+  L.binds.forEach(([sel, fn]) => add.forEach(r => { if (r.matches(sel)) fn(r); $$(sel, r).forEach(fn); }));
+}
+// fn für alle Zeilen (oder Teile davon), auch für die später gezeichneten
+function eachRow(t, sel, fn) {
+  t._rows.binds.push([sel, fn]);
+  $$('tbody ' + sel, t).forEach(fn);
+}
+// Zeile data-r="i", bei Bedarf gezeichnet
+function rowAt(t, i) {
+  if (i < 0 || !t || !t._rows) return null;
+  addRows(t, (t._rows.pos[i] ?? -1) + 1);
+  return $(`tr.item[data-r="${i}"]`, t);
+}
+
 class GridTable {
   constructor(o) {
     Object.assign(this, { group: x => x.library, unit: n => `${n} Bauteile`, empty: 'Keine Bauteile gefunden' }, o);
@@ -625,8 +681,8 @@ class GridTable {
       else this.sortCol = null;
       this.onChange();
     });
-    const rows = [], shown = [];
-    const row = x => { const i = shown.length; shown.push(x); rows.push(tr(x, i, cols.map(c => c.td(x, i)).join(''))); };
+    const rows = [], shown = [], pos = [];
+    const row = x => { const i = shown.length; shown.push(x); pos.push(rows.length); rows.push(tr(x, i, cols.map(c => c.td(x, i)).join(''))); };
     const sorted = this.sorted(list);
     if (this.grouped) {
       const by = new Map();
@@ -638,8 +694,8 @@ class GridTable {
         if (open) items.forEach(row);
       });
     } else { this.groups = []; sorted.forEach(row); }
-    $('tbody', t).innerHTML = rows.join('') || `<tr><td class="empty" colspan="${cols.length}" style="max-width:none">${esc(empty || this.empty)}</td></tr>`;
-    $$('tr.group', t).forEach(r => r.onclick = () => {
+    setRows(t, rows, pos, `<tr><td class="empty" colspan="${cols.length}" style="max-width:none">${esc(empty || this.empty)}</td></tr>`);
+    eachRow(t, 'tr.group', r => r.onclick = () => {
       const g = r.dataset.g;
       if (this.collapsed.has(g)) this.collapsed.delete(g); else this.collapsed.add(g);
       this.onChange();

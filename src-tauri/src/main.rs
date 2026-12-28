@@ -26,6 +26,7 @@ mod kicad;
 mod kicadedit;
 mod libedit;
 mod library;
+mod libmap;
 mod libsync;
 mod lifecycle;
 mod ollama;
@@ -630,6 +631,17 @@ fn github_logout() {
 #[tauri::command]
 async fn github_repos() -> Result<Vec<libsync::RepoRow>, String> {
     blocking(libsync::repos).await?
+}
+
+#[tauri::command]
+async fn github_create_repo(name: String, description: String, private: bool) -> Result<String, String> {
+    blocking(move || libsync::create_repo(&name, &description, private)).await?
+}
+
+// Vorschlag für die Beschreibung eines neuen Repositories
+#[tauri::command]
+async fn library_describe(lib: String, lang: String) -> Result<String, String> {
+    blocking(move || libsync::describe(Path::new(&lib), lang == "en")).await?
 }
 
 #[tauri::command]
@@ -1383,7 +1395,7 @@ fn main() {
             github_account,
             github_login,
             github_logout,
-            github_repos,
+            github_create_repo, library_describe, github_repos,
             library_import,
             library_upload_plan,
             library_upload,

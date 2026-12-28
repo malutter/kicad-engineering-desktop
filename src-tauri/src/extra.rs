@@ -17,7 +17,7 @@ fn kicad_cli() -> Result<String, String> {
         .ok_or_else(|| "kicad-cli wurde nicht gefunden (KiCad installieren).".to_string())
 }
 
-fn run_cli(args: &[&str]) -> Result<(), String> {
+pub(crate) fn run_cli(args: &[&str]) -> Result<(), String> {
     let mut c = Command::new(kicad_cli()?);
     c.args(args);
     env::no_window(&mut c);
