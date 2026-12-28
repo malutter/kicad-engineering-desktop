@@ -16,6 +16,7 @@ mod aiown;
 mod aipart;
 mod airules;
 mod aisource;
+mod aitemplate;
 mod arrange;
 mod env;
 mod extra;

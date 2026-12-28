@@ -5,7 +5,7 @@
 use crate::aiapi::{self, Api, Other, Provider, Style};
 use crate::aifind::{self, Class, Found, Simple};
 use crate::aipart::{self, Draft, Facts, Order, PartSpec, SourceSpec};
-use crate::{aichange, aicheck, aidraft, aiident, aidraw, aimd, aiown, aisource};
+use crate::{aichange, aicheck, aidraft, aiident, aidraw, aimd, aiown, airules, aisource, aitemplate};
 use crate::env;
 use crate::extra;
 use crate::libedit;
@@ -715,6 +715,7 @@ struct Job<'a, 'e> {
     failed: u32,                         // Abgaben, die die Prüfung nicht bestanden haben
     footprints: Vec<String>,             // vom Programm gefundene Footprints
     doubted: bool,                       // Ablehnung wegen des Footprints schon einmal hinterfragt
+    boxed: bool,                         // Kasten statt Schaltzeichen schon einmal zurückgewiesen
     next: Option<Next>,                  // Wechsel des Ablaufs, den ein Werkzeug verlangt
     english: bool,
     done: Option<Draft>,
@@ -1154,6 +1155,7 @@ fn run_inner(meter: &mut Meter, req: &Request, base_url: Option<&str>, part: &mu
         failed: 0,
         footprints: Vec::new(),
         doubted: false,
+        boxed: false,
         next: None,
         english: req.lang == "en",
         done: None,
@@ -1285,9 +1287,9 @@ Du hast keinen Datei- oder Git-Zugriff. Du liest mit den Werkzeugen und gibst da
 Das Programm hat schon erledigt: Duplikate geprüft, Daten von LCSC und Mouser geholt, Datenblatt geladen. Es trägt diese Felder selbst ein: Footprint, Datasheet, Datasheet URL, LCSC, Price, Stock, Mouser, Lifecycle. Gib sie nicht an.\n\n\
 Die Arbeitsanweisung unten bestimmt Namen, Felder und Darstellung: zuerst die Hauptdatei, dann die Datei zur Kategorie.\n\n\
 Das Programm hat auch das ähnlichste Symbol und passende Footprints herausgesucht. Kenndaten, die LCSC eindeutig nennt, hat es schon in die Felder übernommen. Prüfe diese Vorschläge zuerst. Passen sie, gib direkt ab. Weitere Lesewerkzeuge kosten den Nutzer Geld: Nutze sie nur, wenn eine Angabe fehlt, und rufe alles, was du brauchst, in einem Schritt zusammen ab. Vom Datenblatt liegen nur die wichtigen Seiten bei. Einzelne Werte findest du mit search_datasheet, weitere Seiten mit read_datasheet_pages.\n\n\
-Für ein neues IC-Symbol gibst du nur die Pinliste ab (graphics.source „pins“), das Programm zeichnet Rechteck und Pins. Passt wirklich kein Footprint oder braucht das Symbol ein eigenes Schaltzeichen (source „custom“), rufe vorher einmal start_drawing auf. Das Programm sucht dann noch online und fragt den Nutzer.\n\n\
+Für ein neues IC-Symbol gibst du nur die Pinliste ab (graphics.source „pins“), das Programm zeichnet Rechteck und Pins. Transistoren, Dioden und LEDs bekommen nie einen Kasten: Passt kein Symbol der Library, nimm die mitgelieferte Vorlage (graphics.source „template“). Passt wirklich kein Footprint oder braucht das Symbol ein eigenes Schaltzeichen (source „custom“), rufe vorher einmal start_drawing auf. Das Programm sucht dann noch online und fragt den Nutzer.\n\n\
 Zu selbst Gezeichnetem bekommst du nach der Abgabe ein Bild. Sieh es genau an: Stimmt alles, rufe accept_preview auf, sonst gib verbessert neu ab.\n\n\
-Reihenfolge für Symbol und Footprint: zuerst ein passendes vorhandenes Bauteil der Library, dann KiCad, erst dann selbst nach dem Datenblatt erstellen. Vergleiche Pinbelegung und Maße auch bei übernommenen Teilen mit dem Datenblatt.\n\n\
+Reihenfolge für Symbol und Footprint: zuerst ein passendes vorhandenes Bauteil der Library, beim Symbol dann die mitgelieferte Vorlage, dann KiCad, erst dann selbst nach dem Datenblatt erstellen. Vergleiche Pinbelegung und Maße auch bei übernommenen Teilen mit dem Datenblatt.\n\n\
 Lies vor der Abgabe die Pinbelegung noch einmal frisch aus dem Datenblatt ab (richtige Gehäusevariante, Ansicht von oben) und trage sie in datasheet_pins ein.\n\n\
 Nutze die Websuche nur für Angaben, die weder im Datenblatt noch bei LCSC oder Mouser stehen. Was du nicht belegen kannst, bekommt „see datasheet“ oder „n/a“ und einen Eintrag in uncertain.\n\n\
 Lehnt das Programm eine Abgabe ab, behebe die genannte Ursache und gib erneut ab. Frage den Nutzer nur mit ask_library und nur, wenn keine vorhandene Bibliothek passt. Lässt sich das Bauteil nicht sinnvoll anlegen, rufe reject mit dem Grund auf.\n\
@@ -1425,9 +1427,9 @@ fn tools(slot: u8) -> Vec<ToolUnion> {
                     "style_library": s("Bibliothek des Vorlagensymbols, normalerweise die Zielbibliothek"),
                     "style_symbol": s("Ähnlichstes vorhandenes Symbol. Es bestimmt Feldreihenfolge, Textpositionen, Schriftgrößen und Sichtbarkeit."),
                     "graphics": { "type": "object", "description": "Grafik und Pins", "required": ["source"], "properties": {
-                        "source": { "type": "string", "enum": ["style", "library", "kicad", "pins", "custom"], "description": "style = vom Vorlagensymbol, library = von einem anderen Symbol der Library, kicad = von einem KiCad-Symbol, pins = neues IC-Symbol, das Programm zeichnet es aus der Pinliste, custom = selbst gezeichnetes Schaltzeichen" },
+                        "source": { "type": "string", "enum": ["style", "template", "library", "kicad", "pins", "custom"], "description": "style = vom Vorlagensymbol, template = mitgeliefertes festes Schaltzeichen für Transistor, Diode und LED, library = von einem anderen Symbol der Library, kicad = von einem KiCad-Symbol, pins = neues IC-Symbol, das Programm zeichnet es aus der Pinliste, custom = selbst gezeichnetes Schaltzeichen" },
                         "pins": { "type": "array", "description": "bei pins: alle Pins, auch das Exposed Pad, je Seite in der Reihenfolge von oben nach unten oder von links nach rechts. Seiten und Gruppen nach „Pins eines neuen IC-Symbols anordnen“.", "items": obj(json!({ "number": s("Padnummer"), "name": s("Name wie im Datenblatt, Low-aktiv als ~{NAME}"), "type": { "type": "string", "enum": ["power_in", "power_out", "input", "output", "bidirectional", "open_collector", "open_emitter", "passive", "tri_state", "no_connect"] }, "side": { "type": "string", "enum": ["left", "right", "top", "bottom"] }, "gap": { "type": "boolean", "description": "true = vor diesem Pin beginnt eine neue Gruppe" } }), &["number", "name", "type", "side"]) },
-                        "library": s("bei library und kicad"), "symbol": s("bei library und kicad"),
+                        "library": s("bei library und kicad"), "symbol": s("bei library und kicad; bei template der Name der Vorlage, z. B. N-Kanal"),
                         "graphic_items": s("bei custom: S-Ausdrücke der Grafik hintereinander, z. B. (rectangle (start …) (end …) (stroke …) (fill …))"),
                         "pin_items": s("bei custom: S-Ausdrücke aller Pins hintereinander, z. B. (pin power_in line (at -12.7 5.08 0) (length 2.54) (name \"VIN\" (effects (font (size 1.27 1.27)))) (number \"1\" (effects (font (size 1.27 1.27)))))") } },
                     "fields": field,
@@ -2052,7 +2054,21 @@ impl Job<'_, '_> {
                 Ok("Beendet.".into())
             }
             "submit_part" if self.order.slot == 1 => {
-                let drawn = matches!(v["graphics"]["source"].as_str(), Some("pins" | "custom"));
+                let mut spec = serde_json::from_value::<PartSpec>(v.clone()).map_err(|e| format!("Ungültige Eingabe: {}", e));
+                // Transistoren, Dioden und LEDs bekommen ihr festes Schaltzeichen, auch wenn die KI etwas anderes abgibt
+                let kind = class.map(|c| c.lib).unwrap_or("");
+                if let Ok(s) = &mut spec {
+                    let data = aifind::params(lcsc).iter().map(|(k, v)| format!(" {} {}", k, v)).collect::<String>();
+                    if let Some(t) = aitemplate::enforce(s, kind, &format!("{}{}", airules::text_of(lcsc), data)) {
+                        self.log(format!("Nimmt die mitgelieferte Vorlage {}", t));
+                    } else if s.graphics.source == "pins" && aitemplate::fixed(kind) && !self.boxed {
+                        self.boxed = true;
+                        let why = format!("Für {} zeichnet das Programm keinen Kasten mit Pins. Bitte graphics.source „template“ und als graphics.symbol eine dieser Vorlagen: {}. Passt keine, ein KiCad-Symbol mit dem richtigen Schaltzeichen nehmen (source „kicad“) oder es zeichnen (source „custom“).", kind, aitemplate::titles(kind).join("; "));
+                        return Ok(c.error_result(why));
+                    }
+                }
+                let source = spec.as_ref().map(|s| s.graphics.source.clone()).unwrap_or_default();
+                let drawn = matches!(source.as_str(), "pins" | "custom");
                 if drawn && !self.symbol_ok {
                     let spent = self.meter.usd();
                     self.allow_drawing(true, false, m, |x| spent + if x.id == m.id { x.estimate(2_000.0, 1.0, 1000.0) } else { x.estimate(20_000.0, 3.0, 2500.0) })?;
@@ -2064,7 +2080,7 @@ impl Job<'_, '_> {
                 }
                 self.log("Prüft Symbol und Footprint");
                 self.pending = None;
-                match serde_json::from_value::<PartSpec>(v.clone()).map_err(|e| format!("Ungültige Eingabe: {}", e)).and_then(|s| self.prepare(s)) {
+                match spec.and_then(|s| self.prepare(s)) {
                     Ok(d) => {
                         let own_fp = v["footprint"]["source"].as_str() == Some("custom");
                         if self.reviews < REVIEWS && (drawn || own_fp) {
@@ -2145,6 +2161,14 @@ impl Job<'_, '_> {
                 s.symbol_name = n.clone();
             }
             s.datasheet_existing = t.sheet.clone().unwrap_or_default();
+        }
+        // ohne Vorbild aus der Library bestimmt die Vorlage auch die Felder
+        if s.graphics.source == "template" && aipart::symbol_block(&self.order.lib, if s.style_library.trim().is_empty() { &s.library } else { &s.style_library }, s.style_symbol.trim()).is_err() {
+            let kind = if s.graphics.library.trim().is_empty() { &s.library } else { &s.graphics.library };
+            if let Some(t) = aitemplate::find(kind, &s.graphics.symbol) {
+                s.style_symbol = t.label();
+                s.style_library = aipart::TEMPLATE.into();
+            }
         }
         if self.simple.is_none() && !s.fields.is_empty() {
             // Kennbuchstabe wie bei der Vorlage, Footprint-Filter nach dem Footprint
@@ -2227,7 +2251,7 @@ impl Job<'_, '_> {
         match aipart::safe_name(&a, "Bibliothek") {
             Ok(n) => {
                 self.order.new_library = Some(n.clone());
-                Ok(c.result(format!("Der Nutzer möchte die neue Bibliothek {}. Verwende sie als library und wähle style_library und style_symbol aus einer vorhandenen Bibliothek.", n)))
+                Ok(c.result(format!("Der Nutzer möchte die neue Bibliothek {}. Verwende sie als library und wähle style_library und style_symbol aus einer vorhandenen Bibliothek. Mit einer mitgelieferten Vorlage bleiben beide leer.", n)))
             }
             Err(e) => Ok(c.error_result(e)),
         }

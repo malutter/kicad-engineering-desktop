@@ -3,7 +3,7 @@
 // Footprints, wählt die wichtigen Seiten des Datenblatts und kürzt Texte, bevor sie an die KI gehen.
 use crate::aipart::{self, arg, children, second_arg};
 use crate::airules::{self, Input};
-use crate::{aimd, aisource};
+use crate::{aimd, aisource, aitemplate};
 use crate::library::{self, Part};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -607,8 +607,12 @@ pub fn find(lib: &Path, lcsc: &Value, class: Option<Class>, own: Option<&str>, s
             out.push_str(&format!("\nKiCad-Symbole ähnlicher Typen:\n{}\n", hits.join("\n")));
         }
     }
-    // Bibliothek neu oder leer: Symbolvorlagen aus der Kategoriedatei
-    if let Some(c) = class.filter(|_| !parts.iter().any(|p| own_lib.as_deref() == Some(p.library.as_str()))) {
+    // feste Schaltzeichen: Vorlagen immer nennen, sonst nur bei neuer oder leerer Bibliothek
+    if let Some(c) = class.filter(|c| aitemplate::fixed(c.lib)) {
+        f.symbol = true;
+        let fits = aitemplate::titles(c.lib);
+        out.push_str(&format!("\nFeste Schaltzeichen für {}, mit graphics.source „template“ und als graphics.symbol: {}. Nimm eines davon, wenn kein Symbol der Library in Art und Pinbelegung passt. Die Pinnummern setzt das Programm aus datasheet_pins ein. Hat die Bibliothek noch kein Symbol, bleiben style_library und style_symbol leer.\n", c.lib, fits.join("; ")));
+    } else if let Some(c) = class.filter(|_| !parts.iter().any(|p| own_lib.as_deref() == Some(p.library.as_str()))) {
         let t: Vec<String> = aimd::templates(c.lib).into_iter().map(|t| format!("{}: {}", c.lib, t.0)).collect();
         if !t.is_empty() {
             f.symbol = true;

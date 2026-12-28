@@ -812,3 +812,9 @@ I18N.build({
   'Die Angaben der KI bestehen die Prüfung nicht': 'The data from the AI does not pass the check',
   'Das Programm hat den Auftrag beendet, weil die KI die Fehler auch nach mehreren Versuchen nicht behoben hat. Bitte erneut versuchen oder ein anderes Modell wählen. Der letzte Grund steht unten.': 'The program ended the job because the AI did not fix the errors after several attempts. Please try again or choose a different model. The last reason is shown below.',
 });
+
+// Ergänzungen 0.3.18: feste Schaltzeichen
+I18N.build({
+  'mitgelieferte Vorlage, {0}': 'built-in template, {0}',
+  'Nimmt die mitgelieferte Vorlage {0}': 'Uses the built-in template {0}',
+});

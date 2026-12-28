@@ -19,7 +19,7 @@ Geht nur mit, wenn weder die Library noch KiCad noch die Vorlage der Kategorie e
 - Referenz und Wert stehen bei ICs im Rahmen, größer als die Pinnamen und mit etwa 1,27 mm Abstand zu ihnen.
 - Pinlänge 3,81 mm bei Microcontrollern, 2,54 mm bei Spannungsreglern. Bei Peripherie wie beim ähnlichsten vorhandenen Symbol.
 - Drehung der Pins: links `0`, rechts `180`, unten `90`, oben `270`.
-- Bei Einzelhalbleitern und passiven Teilen das übliche Schaltzeichen zeichnen, kein Rechteck. Linienstärke und Größe vom ähnlichsten Symbol der Library.
+- Transistoren, Dioden und LEDs nicht zeichnen, sondern die Vorlage der Kategorie nehmen (`graphics.source` „template“). Nur wenn keine passt, und bei anderen passiven Teilen, das übliche Schaltzeichen zeichnen, kein Rechteck. Linienstärke und Größe vom ähnlichsten Symbol der Library.
 
 ## 3. Pins
 

@@ -30,7 +30,7 @@ Quelle: **LCSC** = Kennwert der LCSC-Abfrage, **Regel** = berechnet oder fest, *
 
 ## Symbol
 
-Einfarbig: Vorlage kopieren, Pin 1 Kathode, Pin 2 Anode, am Datenblatt prüfen. RGB: Pinbelegung immer aus dem Datenblatt. Sichtbar: Referenz, Wert, `Package`, `Mounting`.
+Das Schaltzeichen liegt fest und wird nie gezeichnet, auch nicht als Kasten mit Pins. Hat die Library kein passendes Symbol, `graphics.source` „template“ mit der Vorlage `Einfarbig` (Anschlüsse K, A) oder `RGB, gemeinsame Anode` (BK, GK, RK, A) nehmen. Die KI liefert nur die Pinbelegung in `datasheet_pins`, mit genau diesen Namen. Einfarbig ist meist Pin 1 Kathode, Pin 2 Anode, immer am Datenblatt prüfen. Sichtbar: Referenz, Wert, `Package`, `Mounting`.
 
 ## Footprint
 

@@ -31,7 +31,16 @@ Quelle: **LCSC** = Kennwert der LCSC-Abfrage, **Regel** = berechnet oder fest, *
 
 ## Symbol
 
-Zweipolig: Pin 1 Kathode, Pin 2 Anode, Vorlage kopieren. SOT-23 und andere mehrpolige Gehäuse: Pinbelegung immer am Datenblatt ablesen und die Vorlage mit derselben Belegung wählen. Sichtbar: Referenz, Wert.
+Das Schaltzeichen liegt fest und wird nie gezeichnet, auch nicht als Kasten mit Pins. Hat die Library kein Symbol gleicher Art **und** gleicher Pinbelegung, `graphics.source` „template“ mit einer dieser Vorlagen nehmen:
+
+| Vorlage (`graphics.symbol`) | Anschlüsse |
+| --- | --- |
+| `Schottky, zweipolig`, `Gleichrichter, zweipolig`, `Zener, zweipolig`, `TVS, unidirektional` | K, A |
+| `TVS, bidirektional` | ohne Polung |
+| `Doppelt, gemeinsame Anode` | K1, K2, A |
+| `Doppelt, gemeinsame Kathode` | A1, A2, K |
+
+Kleinsignal- und Schaltdioden nehmen `Gleichrichter, zweipolig`. Die KI liefert nur die Pinbelegung in `datasheet_pins`, mit genau diesen Namen. Das Programm setzt die Nummern in die Vorlage ein. Zweipolig: Pin 1 Kathode, Pin 2 Anode. SOT-23 und andere mehrpolige Gehäuse: Pinbelegung immer am Datenblatt ablesen. Sichtbar: Referenz, Wert.
 
 ## Footprint
 
@@ -51,13 +60,13 @@ KiCad-Modell gleichen Namens (`.step`).
 
 ## Besonderheiten
 
-Bidirektionale TVS haben keine Kathode. Dafür gibt es noch keine Vorlage, KiCad `Device:D_TVS` verwenden.
+Bidirektionale TVS haben keine Kathode. ESD-Arrays, Brückengleichrichter und Dioden in Reihe haben keine Vorlage, Symbol aus KiCad `Diode`, `Power_Protection` oder `Diode_Bridge` nehmen.
 
 <!-- ENDE DES TEILS FÜR DIE KI -->
 
 ## Nur für das Programm: Symbolvorlage
 
-Wird nur gebraucht, wenn die Library kein passendes Symbol hat. Das Programm setzt die Werte in `<…>` ein und ergänzt die unsichtbaren Felder. Dieser Teil geht nicht an die KI.
+Wird gebraucht, wenn die Library kein passendes Symbol hat. Das Programm setzt die Werte in `<…>` und die Pinnummern aus dem Datenblatt ein und ergänzt die unsichtbaren Felder. Die KI bekommt nur die Namen der Vorlagen, nicht diesen Teil.
 
 ### Schottky, zweipolig
 
@@ -113,6 +122,208 @@ Quelle: `Diode:D_Schottky_B5819W`
 				(pts
 					(xy 1.27 -1.27) (xy 1.27 1.27) (xy -1.27 0) (xy 1.27 -1.27)
 				)
+				(stroke
+					(width 0.254)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+		)
+		(symbol "<Symbolname>_1_1"
+			(pin passive line
+				(at -3.81 0 0)
+				(length 2.54)
+				(name "K"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(number "1"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+			)
+			(pin passive line
+				(at 3.81 0 180)
+				(length 2.54)
+				(name "A"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(number "2"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+			)
+		)
+		(embedded_fonts no)
+	)
+```
+
+### Gleichrichter, zweipolig
+
+Rahmen und Schrift wie „Schottky, zweipolig“
+
+```
+(symbol "<Symbolname>"
+		(pin_numbers
+			(hide yes)
+		)
+		(pin_names
+			(hide yes)
+		)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(duplicate_pin_numbers_are_jumpers no)
+		(property "Reference" "<Reference>"
+			(at 0 2.286 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.016 1.016)
+				)
+			)
+		)
+		(property "Value" "<Value>"
+			(at 0 -2.54 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.016 1.016)
+				)
+			)
+		)
+		(symbol "<Symbolname>_0_1"
+			(polyline
+				(pts (xy -1.27 1.27) (xy -1.27 -1.27))
+				(stroke
+					(width 0.254)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+			(polyline
+				(pts (xy 1.27 -1.27) (xy 1.27 1.27) (xy -1.27 0) (xy 1.27 -1.27))
+				(stroke
+					(width 0.254)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+		)
+		(symbol "<Symbolname>_1_1"
+			(pin passive line
+				(at -3.81 0 0)
+				(length 2.54)
+				(name "K"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(number "1"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+			)
+			(pin passive line
+				(at 3.81 0 180)
+				(length 2.54)
+				(name "A"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(number "2"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+			)
+		)
+		(embedded_fonts no)
+	)
+```
+
+### Zener, zweipolig
+
+Rahmen und Schrift wie „Schottky, zweipolig“
+
+```
+(symbol "<Symbolname>"
+		(pin_numbers
+			(hide yes)
+		)
+		(pin_names
+			(hide yes)
+		)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(duplicate_pin_numbers_are_jumpers no)
+		(property "Reference" "<Reference>"
+			(at 0 2.286 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.016 1.016)
+				)
+			)
+		)
+		(property "Value" "<Value>"
+			(at 0 -2.54 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.016 1.016)
+				)
+			)
+		)
+		(symbol "<Symbolname>_0_1"
+			(polyline
+				(pts (xy -0.762 1.27) (xy -1.27 1.27) (xy -1.27 -1.27))
+				(stroke
+					(width 0.254)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+			(polyline
+				(pts (xy 1.27 -1.27) (xy 1.27 1.27) (xy -1.27 0) (xy 1.27 -1.27))
 				(stroke
 					(width 0.254)
 					(type default)
@@ -250,6 +461,117 @@ Quelle: `Diode:D_TVS_ESD5Z5V0`
 				(at 3.81 0 180)
 				(length 2.54)
 				(name "A"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(number "2"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+			)
+		)
+		(embedded_fonts no)
+	)
+```
+
+### TVS, bidirektional
+
+Rahmen und Schrift wie „Schottky, zweipolig“, ohne Polung
+
+```
+(symbol "<Symbolname>"
+		(pin_numbers
+			(hide yes)
+		)
+		(pin_names
+			(hide yes)
+		)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(duplicate_pin_numbers_are_jumpers no)
+		(property "Reference" "<Reference>"
+			(at 0 2.286 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.016 1.016)
+				)
+			)
+		)
+		(property "Value" "<Value>"
+			(at 0 -2.54 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.016 1.016)
+				)
+			)
+		)
+		(symbol "<Symbolname>_0_1"
+			(polyline
+				(pts (xy 0.508 1.27) (xy 0 0.762) (xy 0 -0.762) (xy -0.508 -1.27))
+				(stroke
+					(width 0.254)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+			(polyline
+				(pts (xy -2.54 1.27) (xy -2.54 -1.27) (xy 0 0) (xy -2.54 1.27))
+				(stroke
+					(width 0.254)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+			(polyline
+				(pts (xy 2.54 1.27) (xy 2.54 -1.27) (xy 0 0) (xy 2.54 1.27))
+				(stroke
+					(width 0.254)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+		)
+		(symbol "<Symbolname>_1_1"
+			(pin passive line
+				(at -3.81 0 0)
+				(length 1.27)
+				(name "~"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(number "1"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+			)
+			(pin passive line
+				(at 3.81 0 180)
+				(length 1.27)
+				(name "~"
 					(effects
 						(font
 							(size 1.27 1.27)

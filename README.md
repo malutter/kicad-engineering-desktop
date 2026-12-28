@@ -12,15 +12,14 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.17
+## What's new in 0.3.18
 
-- **New IC symbols:** reference and part name are inside the frame, in larger text than the pin names. The frame is as
-  small as the texts allow.
-- **Pin sides and groups:** supply and other basic wiring at the top left and right, reset on the left, pins with a
-  resistor to ground at the bottom left, ground and exposed pad at the bottom. The AI also gets the pin groups of the ICs
-  in your library.
-- **Footprint names:** the program accepts library and name in one field, such as `Package_SO:HTSSOP-56…`, and finds a
-  missing library itself.
+- **Built-in templates work again:** since 0.3.17, the program could not find its own symbol templates. A MOSFET in a new
+  library was therefore drawn as a box with pins.
+- **Fixed symbols for transistors, diodes and LEDs:** the drawing always comes from a template, the pin numbers come from
+  the datasheet. If the AI submits a box anyway, the program uses the matching template.
+- **New templates:** NPN, PNP, rectifier, Zener diode and bidirectional TVS diode. One N-channel and one P-channel template
+  now cover all packages.
 
 ## Getting started
 
@@ -286,6 +285,7 @@ before saving.
 | Finding the part | An LCSC number or a complete MPN is looked up directly at LCSC without AI. For everything else, the AI searches the parts catalog of JLCPCB. Every suggestion is checked at LCSC before it is shown. |
 | Symbol | Copied from a part of the same kind in the library, also from another package size. With three or more pins, the pinout is checked against the datasheet. If there is no such part, the full process with the AI runs. |
 | Pin arrangement | Supply, enable, decoupling, bootstrap and crystal pins go to the top left and right, reset inputs to the left, pins that very likely get a resistor to ground to the bottom left, ground and exposed pad to the bottom. The program enforces the sides of reset inputs and the exposed pad. For everything else, the AI gets the pin order and groups of up to three ICs from the library, those in the selected library first, and then the groups of the part category. |
+| Transistors, diodes, LEDs | If the library has no matching symbol, the program uses a built-in template and enters the pin numbers from the datasheet. Several pins of one connection, such as the source pins of a DFN-8, lie on top of each other. Parts without a template, such as IGBTs or dual MOSFETs, use a KiCad symbol. |
 | Frame of a new IC symbol | Reference and value are inside the frame in black, 1.778 mm high (pin names 1.27 mm), with a distance to the pin names. The program chooses the smallest frame in which no texts touch. Symbols copied from the library or KiCad keep their look. |
 | Pads of a drawn footprint | The AI gets the position of pad 1, the counting direction and the origin of up to three footprints from the library. Dimensions and pad numbers always come from the datasheet. |
 | Your own files | Up to 8 files: PDF (up to 50 MB), PNG or JPG (up to 3.7 MB), TXT, MD or CSV (up to 1 MB). Short files go to the AI completely. From longer ones it gets the first and the most relevant pages and reads others when needed. If a file contradicts the datasheet, the datasheet applies and the preview mentions it. The files are not added to the library; a draft keeps copies until it is saved or deleted. |

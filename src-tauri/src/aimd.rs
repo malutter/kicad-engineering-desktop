@@ -95,8 +95,7 @@ pub fn templates(lib: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-// Vorlage „<Kategorie>: <Überschrift>“
-pub fn template(name: &str) -> Option<String> {
-    let (lib, title) = name.split_once(':')?;
-    templates(lib.trim()).into_iter().find(|t| t.0 == title.trim()).map(|t| t.1)
+// Kategorien mit eigener Datei, also „Transistor“ zu „09_Transistor.md“
+pub fn categories() -> impl Iterator<Item = &'static str> {
+    FILES.iter().filter(|f| f.0.starts_with("kategorien/")).filter_map(|f| f.0.trim_end_matches(".md").rsplit('_').next())
 }

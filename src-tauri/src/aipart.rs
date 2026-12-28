@@ -2,7 +2,7 @@
 // Zwischenordner ablegen (Vorschau) und nach der Bestätigung in die Library übernehmen.
 // Die KI schreibt nie selbst in die Library. Alles läuft über die Prüfungen in dieser Datei.
 use crate::aidraw::{self, PinSpec};
-use crate::{aimd, aisource};
+use crate::{aisource, aitemplate};
 use crate::env;
 use crate::extra;
 use crate::libedit;
@@ -114,7 +114,7 @@ pub(crate) fn esc(s: &str) -> String {
 }
 
 // gestapelte Pinnummern von KiCad 10, z. B. „[1,3-5]“
-fn expand_number(n: &str) -> Vec<String> {
+pub(crate) fn expand_number(n: &str) -> Vec<String> {
     let Some(inner) = n.strip_prefix('[').and_then(|x| x.strip_suffix(']')) else { return vec![n.to_string()] };
     let mut out = Vec::new();
     for p in inner.split(',').map(str::trim).filter(|p| !p.is_empty()) {
@@ -243,9 +243,13 @@ fn known_library(lib: &Path, name: &str) -> Result<String, String> {
 pub const TEMPLATE: &str = "Vorlage";
 
 pub(crate) fn symbol_block(lib: &Path, library: &str, symbol: &str) -> Result<String, String> {
-    // Symbolvorlage aus einer Kategoriedatei, wenn die Library noch nichts Ähnliches hat
-    if library == TEMPLATE {
-        return aimd::template(symbol).ok_or_else(|| format!("Die Vorlage „{}“ gibt es nicht.", symbol));
+    // Symbolvorlage aus einer Kategoriedatei, auch wenn die KI statt „Vorlage“ die noch fehlende Bibliothek nennt
+    if library == TEMPLATE || !libraries(lib).iter().any(|l| l == library.trim()) {
+        match aitemplate::find(library, symbol) {
+            Some(t) => return Ok(t.block),
+            None if library == TEMPLATE => return Err(format!("Die Vorlage „{}“ gibt es nicht.", symbol)),
+            None => {}
+        }
     }
     let library = known_library(lib, library)?;
     let t = lf(&read(&sym_path(lib, &library))?);
@@ -606,7 +610,7 @@ pub struct Position {
 #[derive(Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct Graphics {
-    pub source: String,  // style | library | kicad | pins | custom
+    pub source: String,  // style | template | library | kicad | pins | custom
     pub library: String,
     pub symbol: String,
     pub pins: Vec<PinSpec>, // bei pins: Das Programm zeichnet Rechteck und Pins
@@ -790,7 +794,8 @@ struct Built {
     origin: String,
 }
 
-fn build_symbol(o: &Order, s: &PartSpec, program: &[(String, String)]) -> Result<Built, String> {
+// pads: Pads des Footprints, für die Pinnummern fester Schaltzeichen
+fn build_symbol(o: &Order, s: &PartSpec, program: &[(String, String)], pads: &BTreeSet<String>) -> Result<Built, String> {
     let name = s.symbol_name.trim();
     let style_lib = if s.style_library.trim().is_empty() { &s.library } else { &s.style_library };
     let style = symbol_block(&o.lib, style_lib, s.style_symbol.trim()).map_err(|e| format!("style_symbol: {}", e))?;
@@ -801,6 +806,17 @@ fn build_symbol(o: &Order, s: &PartSpec, program: &[(String, String)]) -> Result
 
     // Grafik und Pins
     let g = &s.graphics;
+    // mitgelieferte Vorlage: Nummern aus dem Datenblatt, Lage und Schrift der sichtbaren Felder wie in der Vorlage
+    let from_library = libraries(&o.lib).iter().any(|l| l == style_lib.trim());
+    let template = match g.source.as_str() {
+        "template" => {
+            let kind = if g.library.trim().is_empty() { &s.library } else { &g.library };
+            Some(aitemplate::find(kind, &g.symbol).ok_or_else(|| format!("graphics.symbol: Die Vorlage „{}“ gibt es nicht.", g.symbol))?)
+        }
+        "" | "style" if !from_library => aitemplate::find(style_lib, &s.style_symbol),
+        _ => None,
+    };
+    let template = template.map(|t| aitemplate::numbered(&t, &s.datasheet_pins, pads).map(|b| (t.label(), b))).transpose()?;
     let from_block = |block: &str| -> Vec<String> {
         children(block)
             .into_iter()
@@ -818,6 +834,11 @@ fn build_symbol(o: &Order, s: &PartSpec, program: &[(String, String)]) -> Result
     let mut positions = s.positions.clone();
     let mut framed = false; // Referenz und Wert stehen groß im Rahmen
     let (subs, pin_flags, origin) = match g.source.as_str() {
+        _ if template.is_some() => {
+            positions.clear();
+            let (label, b) = template.as_ref().unwrap();
+            (from_block(b), flags(b), format!("mitgelieferte Vorlage, {}", label))
+        }
         "pins" => {
             let text = |k: &str| s.fields.iter().find(|f| f.name.trim() == k).map(|f| f.value.trim()).unwrap_or_default();
             let d = aidraw::symbol(&g.pins, s.library == "Microcontroller", text("Reference"), text("Value"))?;
@@ -852,7 +873,7 @@ fn build_symbol(o: &Order, s: &PartSpec, program: &[(String, String)]) -> Result
             let subs = vec![format!("(symbol \"{0}_0_1\"{1}\n\t\t)", esc(name), gi), format!("(symbol \"{0}_1_1\"{1}\n\t\t)", esc(name), pi)];
             (subs, flags(&style), "nach Datenblatt erstellt".to_string())
         }
-        x => return Err(format!("graphics.source „{}“ ist unbekannt (style, library, kicad, pins oder custom).", x)),
+        x => return Err(format!("graphics.source „{}“ ist unbekannt (style, template, library, kicad, pins oder custom).", x)),
     };
     if subs.is_empty() {
         return Err("Die gewählte Grafik enthält keine Untersymbole.".into());
@@ -952,10 +973,11 @@ fn build_symbol(o: &Order, s: &PartSpec, program: &[(String, String)]) -> Result
             out.push_str(&format!("\n\t\t{}", x));
         }
     }
+    let shown: Vec<(String, String)> = template.iter().flat_map(|(_, b)| children(b)).filter(|(h, _)| *h == "property").map(|(_, x)| (arg(x), x.to_string())).collect();
     let mut rows = Vec::new();
     for k in &order {
         let v = val(k);
-        let pat = style_props.iter().find(|x| &x.0 == k).map(|x| x.2.as_str()).unwrap_or(&hidden);
+        let pat = shown.iter().find(|x| &x.0 == k).map(|x| x.1.as_str()).or_else(|| style_props.iter().find(|x| &x.0 == k).map(|x| x.2.as_str())).unwrap_or(&hidden);
         let mut p = prop_from(pat, k, &v);
         if let Some(pos) = positions.iter().find(|x| x.field.trim() == k) {
             p = set_position(&p, pos);
@@ -1240,12 +1262,12 @@ pub fn prepare_part(o: &Order, s: &PartSpec) -> Result<Draft, String> {
         program.push((format!("Price Mouser (EUR, {} pcs)", f.qty), f.mouser_price.clone()));
         program.push(("Stock (Mouser)".into(), f.mouser_stock.clone()));
     }
-    let b = build_symbol(o, &s, &program)?;
+    let pads = pads_of(&fp.text);
+    let b = build_symbol(o, &s, &program, &pads)?;
 
     // Pins gegen Pads und gegen die zweite Ablesung aus dem Datenblatt
     let pins = pins_of(&b.block);
     let nums: BTreeSet<String> = pins.iter().map(|p| p.0.clone()).collect();
-    let pads = pads_of(&fp.text);
     let nc: BTreeSet<String> = s.unconnected_pads.iter().map(|x| x.trim().to_string()).collect();
     let no_pin = match_pads(&nums, &pads, &nc, &fp.name)?;
     let read_again: BTreeMap<String, String> = s.datasheet_pins.iter().flat_map(|p| expand_number(p.number.trim()).into_iter().map(move |n| (n, p.name.trim().to_string()))).collect();
@@ -1256,6 +1278,11 @@ pub fn prepare_part(o: &Order, s: &PartSpec) -> Result<Draft, String> {
         if !wrong.is_empty() {
             return Err(format!("Die Pinbelegung der Vorlage passt nicht zum Datenblatt: Pin {}. Bitte template_mismatch aufrufen.", wrong.join(", ")));
         }
+    }
+    // vorhandenes Transistor- oder Diodensymbol mit anderer Belegung: sonst sähe man den Fehler erst auf der Platine
+    let wrong = aitemplate::contradictions(&pins, &read_again);
+    if !wrong.is_empty() {
+        return Err(format!("Die Pinbelegung des gewählten Symbols passt nicht zum Datenblatt: Pin {}. Nimm die mitgelieferte Vorlage (graphics.source „template“), das Programm setzt die Nummern aus datasheet_pins dort ein.", wrong.join(", ")));
     }
     let two = s.from_template && nums.len() <= 2;
     let lost: Vec<&String> = nums.iter().filter(|n| !read_again.contains_key(*n)).collect();
@@ -1358,6 +1385,13 @@ pub(crate) fn fetch_footprint(f: &mut Source) -> Result<(), String> {
 pub(crate) fn split_name(library: &mut String, name: &mut String) {
     let clean = |t: &str, end: &str| t.trim().trim_matches(':').trim().trim_end_matches(end).to_string();
     let (mut l, mut n) = (clean(library, ".pretty"), clean(name, ".kicad_mod"));
+    // der Name einer mitgelieferten Vorlage enthält selbst einen Doppelpunkt: „Transistor: N-Kanal“
+    if l == TEMPLATE || n.starts_with(&format!("{}:", TEMPLATE)) {
+        n = n.strip_prefix(&format!("{}:", TEMPLATE)).unwrap_or(&n).trim().to_string();
+        *library = TEMPLATE.into();
+        *name = n;
+        return;
+    }
     if let Some((a, b)) = n.clone().rsplit_once(':') {
         l = clean(a, ".pretty");
         n = clean(b, ".kicad_mod");
@@ -1401,7 +1435,7 @@ pub(crate) fn pin_key(n: &str) -> (u32, String) {
 
 // Kopf einer Symboldatei bis vor das erste Symbol
 fn library_head(lib: &Path, library: &str) -> Result<String, String> {
-    if library == TEMPLATE {
+    if !libraries(lib).iter().any(|l| l == library) {
         return Ok(libedit::new_head(lib));
     }
     head_of(&sym_path(lib, library))
@@ -1750,6 +1784,10 @@ mod tests {
             assert_eq!(split(l, n), want, "{} {}", l, n);
         }
         assert_eq!(split("", "HTSSOP-56"), (String::new(), "HTSSOP-56".into()));
+        // mitgelieferte Vorlagen bleiben ganz, sonst sind sie nicht mehr zu finden
+        let t = (TEMPLATE.to_string(), "Transistor: N-Kanal".to_string());
+        assert_eq!(split(TEMPLATE, "Transistor: N-Kanal"), t);
+        assert_eq!(split("", "Vorlage: Transistor: N-Kanal"), t);
     }
 
     #[test]

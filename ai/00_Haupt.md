@@ -18,7 +18,7 @@ Die KI bekommt nur, was danach offen ist: fehlende Merkmale, Pinbelegung, Abweic
 
 1. Nichts raten. Was nicht belegt ist, bekommt `see datasheet` oder `n/a` und einen Eintrag unter „unsicher“.
 2. Bei Widerspruch zwischen LCSC und Datenblatt gilt das Datenblatt. Die Abweichung nennen.
-3. Vorhandenes geht vor: Symbol der Library, dann KiCad, dann die Vorlage der Kategorie. Selbst zeichnen nur, wenn das Programm es freigegeben hat (`start_drawing`).
+3. Vorhandenes geht vor: Symbol der Library, dann die Vorlage der Kategorie, dann KiCad. Transistoren, Dioden und LEDs haben ein festes Schaltzeichen und werden nie als Kasten mit Pins angelegt. Selbst zeichnen nur, wenn das Programm es freigegeben hat (`start_drawing`).
 4. Zuerst im Datenblatttext suchen. Seiten nur lesen, wenn die Suche nichts ergibt, und alle Anfragen in einem Schritt stellen.
 5. Neues IC-Symbol: Pins nach „Pins eines neuen IC-Symbols anordnen“ setzen, die ICs der Library sind das Vorbild.
 6. In Listen steht ein Footprint oder Symbol als `Bibliothek:Name`. Bei der Abgabe gehören beide in getrennte Felder, ohne Doppelpunkt.
