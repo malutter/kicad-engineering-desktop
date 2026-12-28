@@ -470,14 +470,14 @@ pub fn apply(o: &Order, old: &Draft, c: &Change) -> Result<Draft, String> {
 
     // Footprint
     let mut fp_text = old_fp.clone();
-    if let Some(f) = &c.use_footprint {
+    if let Some(mut f) = c.use_footprint.clone() {
         if !c.footprint.is_empty() || !c.footprint_name.trim().is_empty() {
             return Err("use_footprint geht nicht zusammen mit footprint oder footprint_name.".into());
         }
         if !matches!(f.source.as_str(), "library" | "kicad") {
             return Err("use_footprint.source: library oder kicad.".into());
         }
-        aipart::fetch_footprint(f)?;
+        aipart::fetch_footprint(&mut f)?;
         // bisherigen Footprint samt 3D-Modell verwerfen
         for sub in ["footprints", "3dmodels"] {
             let _ = fs::remove_dir_all(o.stage.join(sub));

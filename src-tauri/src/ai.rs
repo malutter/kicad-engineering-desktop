@@ -1426,16 +1426,16 @@ fn tools(slot: u8) -> Vec<ToolUnion> {
                     "style_symbol": s("Ähnlichstes vorhandenes Symbol. Es bestimmt Feldreihenfolge, Textpositionen, Schriftgrößen und Sichtbarkeit."),
                     "graphics": { "type": "object", "description": "Grafik und Pins", "required": ["source"], "properties": {
                         "source": { "type": "string", "enum": ["style", "library", "kicad", "pins", "custom"], "description": "style = vom Vorlagensymbol, library = von einem anderen Symbol der Library, kicad = von einem KiCad-Symbol, pins = neues IC-Symbol, das Programm zeichnet es aus der Pinliste, custom = selbst gezeichnetes Schaltzeichen" },
-                        "pins": { "type": "array", "description": "bei pins: alle Pins, auch das Exposed Pad, je Seite in der Reihenfolge von oben nach unten oder von links nach rechts. Anordnung wie bei den genannten ICs der Library, sonst Versorgung und Eingänge links, Ausgänge rechts, Masse unten; Microcontroller: VDD oben.", "items": obj(json!({ "number": s("Padnummer"), "name": s("Name wie im Datenblatt, Low-aktiv als ~{NAME}"), "type": { "type": "string", "enum": ["power_in", "power_out", "input", "output", "bidirectional", "open_collector", "open_emitter", "passive", "tri_state", "no_connect"] }, "side": { "type": "string", "enum": ["left", "right", "top", "bottom"] }, "gap": { "type": "boolean", "description": "true = vor diesem Pin beginnt eine neue Gruppe" } }), &["number", "name", "type", "side"]) },
+                        "pins": { "type": "array", "description": "bei pins: alle Pins, auch das Exposed Pad, je Seite in der Reihenfolge von oben nach unten oder von links nach rechts. Seiten und Gruppen nach „Pins eines neuen IC-Symbols anordnen“.", "items": obj(json!({ "number": s("Padnummer"), "name": s("Name wie im Datenblatt, Low-aktiv als ~{NAME}"), "type": { "type": "string", "enum": ["power_in", "power_out", "input", "output", "bidirectional", "open_collector", "open_emitter", "passive", "tri_state", "no_connect"] }, "side": { "type": "string", "enum": ["left", "right", "top", "bottom"] }, "gap": { "type": "boolean", "description": "true = vor diesem Pin beginnt eine neue Gruppe" } }), &["number", "name", "type", "side"]) },
                         "library": s("bei library und kicad"), "symbol": s("bei library und kicad"),
                         "graphic_items": s("bei custom: S-Ausdrücke der Grafik hintereinander, z. B. (rectangle (start …) (end …) (stroke …) (fill …))"),
                         "pin_items": s("bei custom: S-Ausdrücke aller Pins hintereinander, z. B. (pin power_in line (at -12.7 5.08 0) (length 2.54) (name \"VIN\" (effects (font (size 1.27 1.27)))) (number \"1\" (effects (font (size 1.27 1.27)))))") } },
                     "fields": field,
                     "omitted_fields": list("Felder der Vorlage, die für dieses Bauteil nicht zutreffen"),
-                    "positions": { "type": "array", "description": "Neue Positionen sichtbarer Felder in mm, falls die der Vorlage nicht zur Grafik passen (bei ICs über und unter dem Rechteck)", "items": obj(json!({ "field": s("Feldname"), "x": { "type": "number" }, "y": { "type": "number" }, "rotation": { "type": "number", "enum": [0, 90] } }), &["field", "x", "y", "rotation"]) },
-                    "footprint": { "type": "object", "required": ["source", "name"], "properties": {
+                    "positions": { "type": "array", "description": "Neue Positionen sichtbarer Felder in mm, falls die der Vorlage nicht zur Grafik passen (bei source „pins“ setzt das Programm Referenz und Wert selbst)", "items": obj(json!({ "field": s("Feldname"), "x": { "type": "number" }, "y": { "type": "number" }, "rotation": { "type": "number", "enum": [0, 90] } }), &["field", "x", "y", "rotation"]) },
+                    "footprint": { "type": "object", "required": ["source", "library", "name"], "properties": {
                         "source": { "type": "string", "enum": ["library", "kicad", "custom"], "description": "library = schon in der Library (auch aus einer anderen Bibliothek, wird dann kopiert), kicad = Footprint aus KiCad oder EasyEDA, auch online geladene, custom = selbst nach dem Lötpad des Herstellers erstellt" },
-                        "library": s("Bibliothek, in der der Footprint liegt"), "name": s("Name ohne Endung"),
+                        "library": s("Bibliothek, in der der Footprint liegt, nur der Teil vor dem Doppelpunkt, z. B. Package_SO; bei custom leer"), "name": s("Name ohne Bibliothek und ohne Endung"),
                         "content": s("bei custom: vollständiger Text der .kicad_mod-Datei ohne (model …)") } },
                     "model": { "type": "object", "description": "3D-Modell. Bei einem Footprint, der schon in der Zielbibliothek liegt, bleibt dessen Modell.", "required": ["source"], "properties": {
                         "source": { "type": "string", "enum": ["footprint", "library", "kicad", "custom", "none"], "description": "footprint = das im gewählten Footprint eingetragene, library = Datei der Library, kicad = Datei aus KiCad, custom = selbst erstelltes VRML" },
@@ -1479,6 +1479,12 @@ fn tools(slot: u8) -> Vec<ToolUnion> {
 pub(crate) fn look(meter: &Meter, order: &Order, texts: &[String], c: &ToolUseBlock) -> Option<Result<String, String>> {
     let (v, lib) = (&c.input, order.lib.as_path());
     let g = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
+    // Bibliothek und Name, auch wenn beides in einem Feld steht
+    let pair = |k: &str| {
+        let (mut l, mut n) = (g("library"), g(k));
+        aipart::split_name(&mut l, &mut n);
+        (l, n)
+    };
     let full = v["full"].as_bool() == Some(true);
     let short = |t: String, f: fn(&str) -> String| if full { aifind::dense(&t) } else { f(&t) };
     Some(match c.name.as_str() {
@@ -1488,11 +1494,13 @@ pub(crate) fn look(meter: &Meter, order: &Order, texts: &[String], c: &ToolUseBl
         }
         "read_symbol" => {
             meter.log(format!("Liest Symbol {}", g("symbol")));
-            aipart::read_symbol(lib, &g("library"), &g("symbol")).map(|t| short(t, aifind::short_symbol))
+            let (l, n) = pair("symbol");
+            aipart::read_symbol(lib, &l, &n).map(|t| short(t, aifind::short_symbol))
         }
         "read_footprint" => {
             meter.log(format!("Liest Footprint {}", g("footprint")));
-            aipart::read_footprint(lib, &g("library"), &g("footprint")).map(|t| short(t, aifind::short_footprint))
+            let (l, n) = pair("footprint");
+            aipart::read_footprint(lib, &l, &n).map(|t| short(t, aifind::short_footprint))
         }
         "search_kicad" => {
             meter.log(format!("Sucht in KiCad: {}", g("query")));
@@ -1502,11 +1510,12 @@ pub(crate) fn look(meter: &Meter, order: &Order, texts: &[String], c: &ToolUseBl
         }
         "read_kicad_symbol" => {
             meter.log(format!("Liest KiCad-Symbol {}", g("symbol")));
-            aipart::read_kicad_symbol(&g("library"), &g("symbol")).map(|t| short(t, aifind::short_symbol))
+            let (l, n) = pair("symbol");
+            aipart::read_kicad_symbol(&l, &n).map(|t| short(t, aifind::short_symbol))
         }
         "read_kicad_footprint" => {
             meter.log(format!("Liest KiCad-Footprint {}", g("footprint")));
-            let (l, n) = (g("library"), g("footprint"));
+            let (l, n) = pair("footprint");
             aipart::read_kicad_footprint(&l, &n).or_else(|e| aisource::kicad_get(&l, &n).map_err(|_| e).and_then(|_| aipart::read_kicad_footprint(&l, &n))).map(|t| short(t, aifind::short_footprint))
         }
         "search_datasheet" => {
@@ -1784,8 +1793,16 @@ impl Job<'_, '_> {
 
     // Bauteil zusammensetzen und prüfen; ergänzt, was das Programm weiß
     fn prepare(&self, s: PartSpec) -> Result<Draft, String> {
+        let mut s = s;
+        aipart::split_name(&mut s.style_library, &mut s.style_symbol);
+        aipart::split_name(&mut s.graphics.library, &mut s.graphics.symbol);
+        if self.simple.is_none() {
+            aipart::fetch_footprint(&mut s.footprint)?;
+        }
         let mut s = self.complete(s);
-        aipart::fetch_footprint(&s.footprint)?;
+        if self.simple.is_some() {
+            aipart::fetch_footprint(&mut s.footprint)?;
+        }
         let r = aipart::prepare_part(&self.order, &s);
         match r {
             // ohne installierte 3D-Modelle soll die Übernahme nicht scheitern

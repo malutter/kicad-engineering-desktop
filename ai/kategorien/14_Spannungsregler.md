@@ -31,9 +31,11 @@ Quelle: **LCSC** = Kennwert der LCSC-Abfrage, **Regel** = berechnet oder fest, *
 
 Reihenfolge: gleiche Typreihe in der Library, dann KiCad-Symbol, erst dann neu.
 
-Neu heißt: Die KI liefert nur eine Pinliste mit Nummer, Name, Typ und Seite. Das Programm zeichnet daraus Rechteck und Pins:
-- Pins auf 1,27-mm-Raster, Abstand 2,54 mm
-- Versorgung und Eingänge links, Ausgänge rechts, Masse unten
+Neu heißt: Die KI liefert nur eine Pinliste mit Nummer, Name, Typ und Seite. Das Programm zeichnet daraus Rechteck und Pins, setzt Referenz und Wert in den Rahmen und hält ihn so klein wie möglich:
+- Seiten und Reihenfolge nach „Pins eines neuen IC-Symbols anordnen“
+- Gruppen links von oben: Eingang mit Enable, interne Versorgung (VCC, INTVCC), Takt und Synchronisation, Softstart und Kompensation, unten die Einstellpins mit Widerstand nach Masse
+- Gruppen rechts von oben: Bootstrap mit Schaltknoten und Gate-Treibern, Ausgang, Strommessung (SENSE+, SENSE-), Rückkopplung (FB), Meldungen (PG)
+- Bei mehreren Kanälen je Kanal eine eigene Folge dieser Gruppen
 - Typ: `power_in`, `power_out`, `input`, `output`, `bidirectional`, `open_collector`, `passive`, `no_connect`
 - mehrere Pins gleicher Funktion einzeln aufführen, Exposed Pad mit eigener Nummer
 
@@ -55,7 +57,7 @@ Wird nur gebraucht, wenn die Library kein passendes Symbol hat. Das Programm set
 
 ### LDO, 3-polig
 
-Quelle: `Spannungsregler:AMS1117-5.0`
+Quelle: `Spannungsregler:AMS1117-5.0`, Rahmen und Schrift für Referenz und Wert vergrößert
 
 ```
 (symbol "<Symbolname>"
@@ -65,31 +67,31 @@ Quelle: `Spannungsregler:AMS1117-5.0`
 		(in_pos_files yes)
 		(duplicate_pin_numbers_are_jumpers no)
 		(property "Reference" "<Reference>"
-			(at 0 3.81 0)
+			(at 0 6.096 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
 				(font
-					(size 0.889 0.889)
+					(size 1.27 1.27)
 					(color 0 0 0 1)
 				)
 			)
 		)
 		(property "Value" "<Value>"
-			(at 0 2.286 0)
+			(at 0 3.81 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
 				(font
-					(size 0.889 0.889)
+					(size 1.27 1.27)
 					(color 0 0 0 1)
 				)
 			)
 		)
 		(symbol "<Symbolname>_0_1"
 			(rectangle
-				(start -6.35 5.08)
-				(end 6.35 -2.54)
+				(start -8.89 7.62)
+				(end 8.89 -2.54)
 				(stroke
 					(width 0.254)
 					(type default)
@@ -119,7 +121,7 @@ Quelle: `Spannungsregler:AMS1117-5.0`
 				)
 			)
 			(pin power_out line
-				(at 8.89 0 180)
+				(at 11.43 0 180)
 				(length 2.54)
 				(name "VOUT"
 					(effects
@@ -137,7 +139,7 @@ Quelle: `Spannungsregler:AMS1117-5.0`
 				)
 			)
 			(pin power_in line
-				(at -8.89 0 0)
+				(at -11.43 0 0)
 				(length 2.54)
 				(name "VIN"
 					(effects

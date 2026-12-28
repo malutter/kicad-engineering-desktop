@@ -433,7 +433,13 @@ fn pin_sides(block: &str) -> Option<String> {
     let row = |(v, side): (&mut Vec<(f64, String)>, &str)| {
         v.sort_by(|a, b| a.0.total_cmp(&b.0));
         let more = if v.len() > 12 { ", …" } else { "" };
-        (!v.is_empty()).then(|| format!("{} {}{}", side, v.iter().take(12).map(|x| x.1.as_str()).collect::<Vec<_>>().join(", "), more))
+        let mut t = String::new();
+        for (i, (at, name)) in v.iter().take(12).enumerate() {
+            // größerer Abstand als sonst: Dort beginnt eine neue Gruppe
+            t.push_str(if i == 0 { "" } else if at - v[i - 1].0 > 2.6 { " / " } else { ", " });
+            t.push_str(name);
+        }
+        (!v.is_empty()).then(|| format!("{} {}{}", side, t, more))
     };
     let t: Vec<String> = sides.iter_mut().zip(["links", "rechts", "oben", "unten"]).filter_map(row).collect();
     Some(t.join(" | ").chars().take(300).collect())
@@ -456,7 +462,7 @@ fn arrangement(lib: &Path, parts: &[&Part], own_lib: Option<&str>) -> String {
     if out.is_empty() {
         return String::new();
     }
-    format!("\nAnordnung der Pins bei vorhandenen ICs der Library, Vorbild für ein neues Symbol (links und rechts von oben nach unten, oben und unten von links nach rechts):\n{}\n", out.join("\n"))
+    format!("\nAnordnung der Pins bei vorhandenen ICs der Library, Vorbild für ein neues Symbol (links und rechts von oben nach unten, oben und unten von links nach rechts, „/“ trennt Gruppen):\n{}\n", out.join("\n"))
 }
 
 // Lage von Pad 1, Zählrichtung und Ursprung eines Footprints; None: weniger als vier nummerierte Pads
@@ -989,7 +995,7 @@ mod tests {
             pin("EN", -10.0, -2.54, 0, 1, ""), pin("VIN", -10.0, 2.54, 0, 2, ""), pin("SW", 10.0, 2.54, 180, 3, ""),
             pin("GND", 0.0, -10.0, 90, 4, ""), pin("VDD", 0.0, 10.0, 270, 5, ""), pin("NC", 5.0, 10.0, 270, 6, "(hide yes)")
         );
-        assert_eq!(pin_sides(&s).as_deref(), Some("links VIN, EN | rechts SW | oben VDD | unten GND"));
+        assert_eq!(pin_sides(&s).as_deref(), Some("links VIN / EN | rechts SW | oben VDD | unten GND"));
         assert_eq!(pin_sides("(symbol \"R\" (symbol \"R_1_1\"))"), None);
     }
 

@@ -770,6 +770,19 @@ fn set_position(prop: &str, p: &Position) -> String {
     }
 }
 
+// Referenz und Wert eines gezeichneten Symbols: sichtbar, mittig, schwarz und größer als die Pinnamen
+fn in_frame(prop: &str) -> String {
+    let mut p = prop.to_string();
+    for (h, x) in children(prop) {
+        if h == "effects" {
+            p = p.replacen(x, &format!("(effects\n\t\t\t\t(font\n\t\t\t\t\t(size {0} {0})\n\t\t\t\t\t(color 0 0 0 1)\n\t\t\t\t)\n\t\t\t)", aidraw::TEXT), 1);
+        } else if h == "hide" {
+            p = p.replacen(x, "(hide no)", 1);
+        }
+    }
+    p
+}
+
 // ================================================================== Symbol zusammensetzen
 struct Built {
     block: String,
@@ -803,11 +816,12 @@ fn build_symbol(o: &Order, s: &PartSpec, program: &[(String, String)]) -> Result
     };
     let flags = |block: &str| -> Vec<String> { children(block).into_iter().filter(|(h, _)| matches!(*h, "pin_numbers" | "pin_names")).map(|(_, x)| x.to_string()).collect() };
     let mut positions = s.positions.clone();
+    let mut framed = false; // Referenz und Wert stehen groß im Rahmen
     let (subs, pin_flags, origin) = match g.source.as_str() {
         "pins" => {
-            // Schriftgröße der Referenz bestimmt den Abstand über dem Rechteck
-            let size = sc.iter().filter(|(h, x)| *h == "property" && arg(x) == "Reference").find_map(|(_, x)| x.split("(size ").nth(1)?.split([' ', ')']).next()?.parse::<f64>().ok()).unwrap_or(1.27);
-            let d = aidraw::symbol(&g.pins, s.library == "Microcontroller", size)?;
+            let text = |k: &str| s.fields.iter().find(|f| f.name.trim() == k).map(|f| f.value.trim()).unwrap_or_default();
+            let d = aidraw::symbol(&g.pins, s.library == "Microcontroller", text("Reference"), text("Value"))?;
+            framed = true;
             positions.retain(|p| !d.positions.iter().any(|x| x.field == p.field.trim()));
             positions.extend(d.positions);
             let subs = vec![format!("(symbol \"{0}_0_1\"\n\t\t\t{1}\n\t\t)", esc(name), d.graphics), format!("(symbol \"{0}_1_1\"\n\t\t\t{1}\n\t\t)", esc(name), d.pins.trim_end())];
@@ -945,6 +959,9 @@ fn build_symbol(o: &Order, s: &PartSpec, program: &[(String, String)]) -> Result
         let mut p = prop_from(pat, k, &v);
         if let Some(pos) = positions.iter().find(|x| x.field.trim() == k) {
             p = set_position(&p, pos);
+            if framed && matches!(k.as_str(), "Reference" | "Value") {
+                p = in_frame(&p);
+            }
         }
         // die Herkunft des Status steht nicht im Symbol, sondern in den Daten des Programms
         if !lifecycle::is_private(k) {
@@ -1318,11 +1335,54 @@ pub(crate) fn stage_symbol(stage: &Path, library: &str, head: &str, name: &str, 
 }
 
 // Footprint aus KiCad: fehlt er in der Installation, online laden
-pub(crate) fn fetch_footprint(f: &Source) -> Result<(), String> {
-    if f.source == "kicad" && f.library != aisource::EASYEDA && read_kicad_footprint(&f.library, &f.name).is_err() {
-        aisource::kicad_get(&f.library, &f.name).map_err(|e| format!("footprint: {}:{} gibt es weder im installierten KiCad noch online ({}).", f.library, f.name, e))?;
+pub(crate) fn fetch_footprint(f: &mut Source) -> Result<(), String> {
+    if !matches!(f.source.as_str(), "library" | "kicad") {
+        return Ok(());
+    }
+    split_name(&mut f.library, &mut f.name);
+    if f.source != "kicad" || f.library == aisource::EASYEDA {
+        return Ok(());
+    }
+    if f.library.is_empty() {
+        f.library = library_of(&f.name)?;
+    }
+    if read_kicad_footprint(&f.library, &f.name).is_err() {
+        aisource::kicad_get(&f.library, &f.name).map_err(|e| {
+            format!("footprint: In der KiCad-Bibliothek „{}“ gibt es keinen Footprint „{}“ ({}). footprint.library enthält nur die Bibliothek, footprint.name nur den Namen, beide genau wie in der Trefferliste vor und nach dem Doppelpunkt. Mit search_kicad lässt sich der Name suchen.", f.library, f.name, e)
+        })?;
     }
     Ok(())
+}
+
+// „Package_SO:HTSSOP-56“ steht in Listen und bei KiCad in einem Stück, die KI trägt es oft so in eines der Felder ein
+pub(crate) fn split_name(library: &mut String, name: &mut String) {
+    let clean = |t: &str, end: &str| t.trim().trim_matches(':').trim().trim_end_matches(end).to_string();
+    let (mut l, mut n) = (clean(library, ".pretty"), clean(name, ".kicad_mod"));
+    if let Some((a, b)) = n.clone().rsplit_once(':') {
+        l = clean(a, ".pretty");
+        n = clean(b, ".kicad_mod");
+    } else if let Some((a, b)) = l.clone().rsplit_once(':') {
+        l = clean(a, ".pretty");
+        if n.is_empty() {
+            n = clean(b, ".kicad_mod");
+        }
+    }
+    *library = l;
+    *name = n;
+}
+
+// Bibliothek zu einem Footprint aus KiCad, wenn die KI sie weggelassen hat
+fn library_of(name: &str) -> Result<String, String> {
+    let find = |v: Vec<(String, String)>| -> Vec<String> { v.into_iter().filter(|x| x.1 == name).map(|x| x.0).collect() };
+    let mut v = find(kicad_footprints());
+    if v.is_empty() {
+        v = find(aisource::kicad_list(None, name, "").unwrap_or_default());
+    }
+    match &v[..] {
+        [l] => Ok(l.clone()),
+        [] => Err(format!("footprint.library ist leer, und den Footprint „{}“ findet das Programm in KiCad nicht. Trage in footprint.library die Bibliothek ein, zum Beispiel Package_SO, und in footprint.name den genauen Namen aus der Trefferliste.", name)),
+        _ => Err(format!("footprint.library ist leer. Den Footprint „{}“ gibt es in mehreren Bibliotheken: {}. Trage eine davon in footprint.library ein.", name, v.join(", "))),
+    }
 }
 
 pub(crate) fn check_symbol_name(lib: &Path, name: &str) -> Result<(), String> {
@@ -1672,4 +1732,30 @@ pub fn pdf_extract(p: &Path, pages: &[usize]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     d.save_to(&mut out).map_err(|e| format!("Das PDF lässt sich nicht teilen: {}", e))?;
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn library_and_name_in_one_field() {
+        let split = |l: &str, n: &str| {
+            let (mut l, mut n) = (l.to_string(), n.to_string());
+            split_name(&mut l, &mut n);
+            (l, n)
+        };
+        let want = ("Package_SO".to_string(), "HTSSOP-56".to_string());
+        for (l, n) in [("Package_SO", "HTSSOP-56"), ("", "Package_SO:HTSSOP-56"), (":Package_SO", "HTSSOP-56"), ("Package_SO", "Package_SO:HTSSOP-56"), ("Package_SO:HTSSOP-56", ""), ("Package_SO.pretty", "HTSSOP-56.kicad_mod"), ("", ":Package_SO:HTSSOP-56")] {
+            assert_eq!(split(l, n), want, "{} {}", l, n);
+        }
+        assert_eq!(split("", "HTSSOP-56"), (String::new(), "HTSSOP-56".into()));
+    }
+
+    #[test]
+    fn frame_text_is_visible_and_large() {
+        let p = in_frame(&prop_from(DEFAULT_PROP, "Value", "X"));
+        assert!(p.contains("(size 1.778 1.778)") && p.contains("(hide no)") && !p.contains("1.016"));
+        single_list(&p).unwrap();
+    }
 }

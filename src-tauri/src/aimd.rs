@@ -8,7 +8,7 @@ macro_rules! md {
     ($($n:literal),* $(,)?) => { [$(($n, include_str!(concat!("../../ai/", $n)))),*] };
 }
 
-const FILES: [(&str, &str); 22] = md![
+const FILES: [(&str, &str); 23] = md![
     "00_Haupt.md",
     "kategorien/01_Widerstand.md",
     "kategorien/02_Kondensator.md",
@@ -28,6 +28,7 @@ const FILES: [(&str, &str); 22] = md![
     "kategorien/16_Peripherie.md",
     "kategorien/17_Sonstiges.md",
     "zeichnen/Symbol_zeichnen.md",
+    "zeichnen/Pins_anordnen.md",
     "zeichnen/Footprint_zeichnen.md",
     "zeichnen/3D-Modell_zeichnen.md",
     "Weitere_Quelle.md",
@@ -51,7 +52,11 @@ fn category_file(lib: &str) -> &'static str {
 }
 
 pub fn category(lib: &str) -> String {
-    for_ai(category_file(lib))
+    let t = for_ai(category_file(lib));
+    if matches!(lib, "Spannungsregler" | "Microcontroller" | "Peripherie") {
+        return format!("{}\n\n{}", t, for_ai("zeichnen/Pins_anordnen.md"));
+    }
+    t
 }
 
 pub fn drawing(symbol: bool, footprint: bool) -> String {
@@ -68,7 +73,8 @@ pub fn drawing(symbol: bool, footprint: bool) -> String {
 
 // Zeichenregeln ohne den Ablauf der Neuanlage; what: Symbol oder Footprint
 pub fn drawing_rules(what: &str) -> String {
-    crate::aifind::md_without(&for_ai(&format!("zeichnen/{}_zeichnen.md", what)), &["Ablauf"])
+    let t = crate::aifind::md_without(&for_ai(&format!("zeichnen/{}_zeichnen.md", what)), &["Ablauf"]);
+    if what == "Symbol" { format!("{}\n\n{}", t, for_ai("zeichnen/Pins_anordnen.md")) } else { t }
 }
 
 pub fn source() -> String {

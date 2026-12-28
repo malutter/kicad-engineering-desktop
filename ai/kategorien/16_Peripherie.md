@@ -27,9 +27,11 @@ Quelle: **LCSC** = Kennwert der LCSC-Abfrage, **Regel** = berechnet oder fest, *
 
 Reihenfolge: gleiche Typreihe in der Library, dann KiCad-Symbol, erst dann neu.
 
-Neu heißt: Die KI liefert nur eine Pinliste mit Nummer, Name, Typ und Seite. Das Programm zeichnet daraus Rechteck und Pins:
-- Pins auf 1,27-mm-Raster, Abstand 2,54 mm
-- Versorgung und Eingänge links, Ausgänge rechts, Masse unten
+Neu heißt: Die KI liefert nur eine Pinliste mit Nummer, Name, Typ und Seite. Das Programm zeichnet daraus Rechteck und Pins, setzt Referenz und Wert in den Rahmen und hält ihn so klein wie möglich:
+- Seiten und Reihenfolge nach „Pins eines neuen IC-Symbols anordnen“
+- Gruppen links von oben: Versorgung mit Enable, Reset, Schnittstelle zum Microcontroller (SPI, I2C, UART), Steuereingänge; ganz unten Adress- und Einstellpins mit Widerstand nach Masse
+- Gruppen rechts von oben: Pins für Abblockkondensatoren und Quarz, dann die Seite zur Last oder zum Stecker, z. B. Kanäle, Bus, Motor, zuletzt Meldungen (INT, FAULT)
+- Mehrere gleiche Kanäle in gleicher Reihenfolge untereinander
 - Typ: `power_in`, `power_out`, `input`, `output`, `bidirectional`, `open_collector`, `passive`, `no_connect`
 - mehrere Pins gleicher Funktion einzeln aufführen, Exposed Pad mit eigener Nummer
 
@@ -51,4 +53,4 @@ Die Library enthält hier bisher nur ein Bauteil. Die Felder je IC-Art (Sensor, 
 
 ## Nur für das Programm: Symbolvorlage
 
-Eine feste Vorlage gibt es für diese Kategorie nicht. Das Programm zeichnet das Rechteck aus der Pinliste (Linie 0,254 mm, Hintergrundfüllung, Pinlänge 2,54 mm). Referenz und Wert stehen links oben am Rechteck, Schriftgröße 1,778 mm, schwarz.
+Eine feste Vorlage gibt es für diese Kategorie nicht. Das Programm zeichnet das Rechteck aus der Pinliste (Linie 0,254 mm, Hintergrundfüllung, Pinlänge 2,54 mm). Referenz und Wert stehen im Rahmen, Schriftgröße 1,778 mm, schwarz.

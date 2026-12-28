@@ -14,9 +14,9 @@ Geht nur mit, wenn weder die Library noch KiCad noch die Vorlage der Kategorie e
 
 - Ein IC ist ein Rechteck mit 0,254 mm Linie und `(fill (type background))`, der Ursprung liegt in der Mitte.
 - Die Anschlusspunkte liegen auf dem 1,27-mm-Raster, der Abstand der Pins beträgt 2,54 mm. Zwischen Gruppen bleibt ein Platz frei.
-- Zuerst gilt die Anordnung der mitgegebenen ICs der Library. Ohne Vorbild: Versorgung und Eingänge links, Ausgänge rechts, Masse unten. Microcontroller: VDD oben, Masse unten, Ports nach Buchstaben und Nummer gruppiert, links und rechts etwa gleich viele.
-- Zusammengehörige Signale stehen zusammen, z. B. USB D+ und D-, Quarzanschlüsse, SPI, I2C.
-- Die Breite richtet sich nach den längsten gegenüberliegenden Pinnamen, damit sie sich nicht berühren.
+- Seite, Reihenfolge und Gruppen der Pins bei ICs: „Pins eines neuen IC-Symbols anordnen“.
+- Der Rahmen eines ICs ist so klein wie möglich. Gegenüberliegende Pinnamen berühren sich nicht.
+- Referenz und Wert stehen bei ICs im Rahmen, größer als die Pinnamen und mit etwa 1,27 mm Abstand zu ihnen.
 - Pinlänge 3,81 mm bei Microcontrollern, 2,54 mm bei Spannungsreglern. Bei Peripherie wie beim ähnlichsten vorhandenen Symbol.
 - Drehung der Pins: links `0`, rechts `180`, unten `90`, oben `270`.
 - Bei Einzelhalbleitern und passiven Teilen das übliche Schaltzeichen zeichnen, kein Rechteck. Linienstärke und Größe vom ähnlichsten Symbol der Library.
@@ -54,11 +54,10 @@ Sichtbar sind nur diese Felder, alle anderen bekommen `(hide yes)`.
 | Batterie, Taster | Referenz, Wert / `MPN` | 1,016 / 0,762 mm |
 | Taktgeber | Referenz, Wert / `Package` | 1,016 / 0,762 mm |
 | Transistor | Referenz, Wert / `Package` | 0,889 / 0,762 mm |
-| Spannungsregler | Referenz, Wert, schwarz | 0,889 mm |
-| Microcontroller, Peripherie | Referenz, Wert, schwarz | 1,778 mm |
+| Spannungsregler, Microcontroller, Peripherie | Referenz, Wert, schwarz | 1,778 mm |
 | Steckverbinder | Referenz, Wert, bei Buchsen auch `Mounting` | wie ein vorhandenes Symbol |
 
-Bei Reglern stehen Referenz und Wert über dem Rechteck. Bei großen ICs stehen sie im Rechteck, wo keine Pinnamen sind.
+Von der Library übernommene Symbole behalten ihre Schriftgrößen.
 
 ## 5. Prüfung am Bild
 
