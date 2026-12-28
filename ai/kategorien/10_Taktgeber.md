@@ -1,10 +1,17 @@
 # Kategorie: Taktgeber
 
-Bibliothek `Taktgeber`, Referenz `Y / X`
+Bibliothek `Taktgeber`, Referenz `Y`, Oszillatoren `X`
 
 ## Zuordnung
 
 LCSC-Kategorien „Crystals“, „Ceramic Resonators“ (Y) und „Oscillators“ (X).
+
+## Referenz
+
+| Präfix | Stichwort in der LCSC-Kategorie |
+| --- | --- |
+| `X` | oscillator |
+| `Y` | crystal, resonator |
 
 ## Name und Wert
 

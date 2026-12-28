@@ -818,3 +818,9 @@ I18N.build({
   'mitgelieferte Vorlage, {0}': 'built-in template, {0}',
   'Nimmt die mitgelieferte Vorlage {0}': 'Uses the built-in template {0}',
 });
+
+// Ergänzungen 0.3.19: Referenzpräfix
+I18N.build({
+  '„{0}“ ist kein gültiger Referenz-Präfix': '“{0}” is not a valid reference prefix',
+  'Kein Referenz-Präfix eingetragen': 'No reference prefix entered',
+});

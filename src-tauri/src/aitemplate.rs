@@ -318,6 +318,21 @@ mod tests {
             let value = children(&d.block).into_iter().find(|(h, x)| *h == "property" && arg(x) == "Value").unwrap().1.to_string();
             assert!(value.contains("(at 3.048 0 90)") && !value.contains("(hide yes)"), "{}", value);
         }
+        // ohne Angabe der KI, mit Platzhalter oder falschem Buchstaben: Das Programm trägt Q ein
+        let lcsc = serde_json::json!({ "catalogName": "MOSFETs", "parentCatalogName": "Transistors/Thyristors" });
+        for given in [None, Some("<Reference>"), Some("U")] {
+            let mut s = spec(serde_json::json!({ "source": "template", "symbol": "Transistor: N-Kanal" }), full);
+            s.fields.retain(|f| f.name != "Reference");
+            if let Some(v) = given {
+                s.fields.push(aipart::Field { name: "Reference".into(), value: v.into() });
+            }
+            if given != Some("U") {
+                assert!(prepare_part(&o, &s).is_err());
+            }
+            crate::airef::apply(&o.lib, crate::aifind::classify(&lcsc), &lcsc, &mut s);
+            let d = prepare_part(&o, &s).unwrap();
+            assert_eq!(aipart::property(&d.block, "Reference").as_deref(), Some("Q"));
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 

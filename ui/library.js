@@ -1898,6 +1898,7 @@ const LibDesk = {
       const fp = prop(p, 'Footprint').trim();
       const ref = prop(p, 'Reference');
       const virtualRef = /^#/.test(ref);
+      if (!virtualRef && !/^[A-Za-z]+[\d?*]*$/.test(ref.trim())) add(p, 'err', 'Referenz', ref.trim() ? `„${ref}“ ist kein gültiger Referenz-Präfix` : 'Kein Referenz-Präfix eingetragen');
       if (!fp) { if (!virtualRef) add(p, 'warn', 'Footprint', 'Kein Footprint eingetragen'); }
       else {
         const lib = fp.split(':')[0].toLowerCase();

@@ -95,6 +95,24 @@ pub fn templates(lib: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+// Referenzpräfix einer Kategorie: der feste aus der Kopfzeile („Referenz `Q`“) und die Zeilen der Tabelle „Referenz“
+// mit Stichwörtern der LCSC-Kategorie, z. B. X zu „oscillator“
+pub fn references(lib: &str) -> (Option<String>, Vec<(String, Vec<String>)>) {
+    let t = load(category_file(lib));
+    let tick = |x: &str| x.split('`').nth(1).and_then(crate::airef::clean);
+    let fixed = t.lines().find(|l| l.starts_with("Bibliothek ")).and_then(|l| l.split_once("Referenz ")).and_then(|x| tick(x.1));
+    let table = t.split("\n## Referenz\n").nth(1).unwrap_or("").split("\n## ").next().unwrap_or("");
+    let rows = table
+        .lines()
+        .filter_map(|l| {
+            let mut c = l.trim().trim_matches('|').split('|').map(str::trim);
+            let p = c.next().and_then(tick)?;
+            Some((p, c.next()?.split(',').map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty()).collect()))
+        })
+        .collect();
+    (fixed, rows)
+}
+
 // Kategorien mit eigener Datei, also „Transistor“ zu „09_Transistor.md“
 pub fn categories() -> impl Iterator<Item = &'static str> {
     FILES.iter().filter(|f| f.0.starts_with("kategorien/")).filter_map(|f| f.0.trim_end_matches(".md").rsplit('_').next())

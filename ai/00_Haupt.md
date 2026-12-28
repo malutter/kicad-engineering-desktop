@@ -8,6 +8,7 @@ Das Programm erledigt ohne KI:
 - Duplikate prüfen (LCSC-Nummer und MPN, auch 2. und 3. Quelle)
 - LCSC und Mouser abfragen: Hersteller, MPN, Preis, Lager, Status, Mouser-Nummer, Kenndaten, Datenblatt
 - Kategorie, Bibliothek und Vorlagensymbol bestimmen
+- Referenzpräfix (`Reference`) nach der Kategoriedatei eintragen
 - Footprint und 3D-Modell suchen und übernehmen
 - alle Merkmale füllen, die in der Kategoriedatei mit „LCSC“, „Regel“ oder „Vorlage“ gekennzeichnet sind
 - Symbol zusammensetzen, prüfen, Vorschau zeigen, speichern
@@ -37,7 +38,7 @@ Feldnamen sind englisch und exakt so geschrieben. Reihenfolge:
 
 Bei weiteren Quellen stehen gleichartige Felder untereinander, zum Beispiel `LCSC`, `LCSC 2`, `LCSC 3`. Das Programm stellt diese Reihenfolge beim Speichern selbst her.
 
-Gruppe 5, `LCSC`, `Mouser`, `Lifecycle` sowie `Footprint`, `Datasheet` und `Datasheet URL` trägt immer das Programm ein. `<N>` ist die in der Library verwendete Stückzahl.
+`Reference`, Gruppe 5, `LCSC`, `Mouser`, `Lifecycle` sowie `Footprint`, `Datasheet` und `Datasheet URL` trägt immer das Programm ein. Nur wenn es nach `Reference` fragt, gibt die KI die Buchstaben ohne Nummer an. `<N>` ist die in der Library verwendete Stückzahl.
 
 ## 4. Schreibweise
 

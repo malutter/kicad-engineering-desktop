@@ -300,6 +300,12 @@ fn check_symbol(old: &[Node], new: &[Node]) -> Result<Vec<Row>, String> {
             return Err(format!("symbol: Das Feld „{}“ darf nicht fehlen oder leer sein.", b.name));
         }
     }
+    // Referenzpräfix: nur Buchstaben, was am vorhandenen Bauteil schon anders war, darf bleiben
+    if let Some(r) = after.iter().find(|r| r.name == "Reference") {
+        if crate::airef::clean(&r.value).as_deref() != Some(r.value.trim()) && !before.iter().any(|b| b.name == r.name && b.value == r.value) {
+            return Err(format!("symbol: „{}“ ist kein gültiger Referenzpräfix. Nur die Buchstaben angeben, z. B. Q, R oder U.", r.value));
+        }
+    }
     // was am vorhandenen Bauteil schon doppelt war, darf es bleiben
     let key = |n: &Node| (n.unit.clone(), pin_info(&n.text).0);
     let mut twice: BTreeSet<(String, String)> = BTreeSet::new();

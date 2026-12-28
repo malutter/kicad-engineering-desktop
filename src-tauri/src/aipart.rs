@@ -264,6 +264,13 @@ pub(crate) fn property(block: &str, name: &str) -> Option<String> {
     children(block).into_iter().find(|(h, x)| *h == "property" && arg(x) == name).map(|(_, x)| second_arg(x))
 }
 
+// Referenzpräfixe aller Symbole einer Bibliothek; leer, wenn es sie noch nicht gibt
+pub(crate) fn references(lib: &Path, library: &str) -> Vec<String> {
+    let Ok(t) = read(&sym_path(lib, library)) else { return Vec::new() };
+    let t = lf(&t);
+    extra::top_symbols(&t).into_iter().filter_map(|(_, s, e)| property(&t[s..=e], "Reference")).collect()
+}
+
 // ================================================================== Lesen für die KI
 fn clip(mut t: String, max: usize) -> String {
     if t.len() > max {
@@ -924,6 +931,14 @@ fn build_symbol(o: &Order, s: &PartSpec, program: &[(String, String)], pads: &BT
             "Es fehlen Felder: {}. Unbekannte Werte als „see datasheet“ oder „n/a“ eintragen. Passt ein Feld der Vorlage nicht zu diesem Bauteil, seinen Namen unter omitted_fields angeben.",
             missing.join(", ")
         ));
+    }
+    // Platzhalter der mitgelieferten Vorlagen („<Reference>“) dürfen nicht im Symbol landen
+    if let Some((k, v)) = values.iter().find(|(k, v)| *v == format!("<{}>", k)) {
+        return Err(format!("Das Feld „{}“ enthält noch den Platzhalter {} der Vorlage.", k, v));
+    }
+    let reference = values.iter().find(|v| v.0 == "Reference").map(|v| v.1.as_str()).unwrap_or_default();
+    if crate::airef::clean(reference).as_deref() != Some(reference) {
+        return Err(format!("„{}“ ist kein gültiger Referenzpräfix. Im Feld Reference nur die Buchstaben angeben, z. B. Q, R oder U.", reference));
     }
     // Reste der Vorlage
     let style_val = |k: &str| style_props.iter().find(|x| x.0 == k).map(|x| x.1.clone()).unwrap_or_default();

@@ -12,14 +12,13 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.18
+## What's new in 0.3.19
 
-- **Built-in templates work again:** since 0.3.17, the program could not find its own symbol templates. A MOSFET in a new
-  library was therefore drawn as a box with pins.
-- **Fixed symbols for transistors, diodes and LEDs:** the drawing always comes from a template, the pin numbers come from
-  the datasheet. If the AI submits a box anyway, the program uses the matching template.
-- **New templates:** NPN, PNP, rectifier, Zener diode and bidirectional TVS diode. One N-channel and one P-channel template
-  now cover all packages.
+- **Window position and size:** the program now also saves them when it closes for an update. The window no longer grows
+  slightly with every start.
+- **Reference prefix:** the program sets it from the part category, for example `Q` for every transistor. Parts created
+  from a built-in template, such as the DMN3300U, could get the placeholder `<Reference>` instead.
+- ***Check library*** reports parts with a missing or invalid reference prefix.
 
 ## Getting started
 
@@ -179,7 +178,7 @@ Tips:
 | Manage parts | Add, edit, duplicate, rename, move and delete parts. Ctrl+S saves. The table has the same columns as *Parts* in the Engineering Desktop; width, order and hidden columns apply to both. Right-click → *Collapse all parts* closes all opened 2nd / 3rd sources. |
 | Stock | Book receipts, withdrawals and stocktaking. CSV import and export. |
 | Part status | Query and set the status (Mass Production, NRND, EOL, Gesperrt). *Cancel query* stops a running query; results already received are kept. |
-| Check library | Find missing footprints, 3D models, datasheets and duplicates. |
+| Check library | Find missing footprints, 3D models, datasheets and reference prefixes, and duplicates. |
 
 - **New part:** pick a library and a template; an LCSC number fills in manufacturer, MPN and datasheet.
 - **Create part with AI:** creates a part from an LCSC number, MPN or description (see [below](#create-part-with-ai)).
@@ -286,6 +285,7 @@ before saving.
 | Symbol | Copied from a part of the same kind in the library, also from another package size. With three or more pins, the pinout is checked against the datasheet. If there is no such part, the full process with the AI runs. |
 | Pin arrangement | Supply, enable, decoupling, bootstrap and crystal pins go to the top left and right, reset inputs to the left, pins that very likely get a resistor to ground to the bottom left, ground and exposed pad to the bottom. The program enforces the sides of reset inputs and the exposed pad. For everything else, the AI gets the pin order and groups of up to three ICs from the library, those in the selected library first, and then the groups of the part category. |
 | Transistors, diodes, LEDs | If the library has no matching symbol, the program uses a built-in template and enters the pin numbers from the datasheet. Several pins of one connection, such as the source pins of a DFN-8, lie on top of each other. Parts without a template, such as IGBTs or dual MOSFETs, use a KiCad symbol. |
+| Reference prefix | Set by the program from the part category: `R` resistors and shunts, `C` capacitors, `F` fuses, `FB` ferrite beads, `D` diodes and LEDs, `Q` transistors, `Y` crystals and resonators, `X` oscillators, `SW` switches, `BT` batteries, `J` connectors, `U` ICs. Inductors, relays, transformers and similar parts also have a fixed prefix. In your own IC libraries, the prefix already used there applies. The AI only chooses it for unknown kinds of parts. |
 | Frame of a new IC symbol | Reference and value are inside the frame in black, 1.778 mm high (pin names 1.27 mm), with a distance to the pin names. The program chooses the smallest frame in which no texts touch. Symbols copied from the library or KiCad keep their look. |
 | Pads of a drawn footprint | The AI gets the position of pad 1, the counting direction and the origin of up to three footprints from the library. Dimensions and pad numbers always come from the datasheet. |
 | Your own files | Up to 8 files: PDF (up to 50 MB), PNG or JPG (up to 3.7 MB), TXT, MD or CSV (up to 1 MB). Short files go to the AI completely. From longer ones it gets the first and the most relevant pages and reads others when needed. If a file contradicts the datasheet, the datasheet applies and the preview mentions it. The files are not added to the library; a draft keeps copies until it is saved or deleted. |
@@ -355,7 +355,7 @@ needs an MPN, LCSC number or Mouser number.
    the top right: first the download with its progress, then the installation. The program closes when this window
    appears and starts again by itself. If the download fails, the previous version starts again.
 
-The update keeps library, settings, own stock and reports.
+The update keeps library, settings, own stock, reports, and the position and size of the window.
 
 ## Keyboard shortcuts
 

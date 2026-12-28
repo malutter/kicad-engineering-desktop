@@ -14,6 +14,7 @@ mod aiident;
 mod aimd;
 mod aiown;
 mod aipart;
+mod airef;
 mod airules;
 mod aisource;
 mod aitemplate;
@@ -840,6 +841,7 @@ fn start_build(app: AppHandle, state: State<AppState>, restart: Option<bool>) ->
     extra::start_build(lib.as_deref(), restart)?;
     if restart {
         // Programm beenden, damit build.cmd die .exe ersetzen kann
+        save_main_window(&app);
         state.force_close.store(true, Ordering::SeqCst);
         runner::stop(&app);
         let a = app.clone();
@@ -991,6 +993,7 @@ fn tool_running(app: AppHandle) -> bool {
 // Fenster wirklich schließen (nach Rückfrage in der Oberfläche)
 #[tauri::command]
 fn quit_app(app: AppHandle, state: State<AppState>) {
+    save_main_window(&app); // app.exit löst kein CloseRequested aus, auch nicht vor einem Update
     state.force_close.store(true, Ordering::SeqCst);
     runner::stop(&app);
     exit_watchdog(4000);
@@ -998,18 +1001,51 @@ fn quit_app(app: AppHandle, state: State<AppState>) {
 }
 
 // ================================================================== Fenstergröße merken
-fn save_window(w: &tauri::Window) {
-    let max = w.is_maximized().unwrap_or(false);
-    let old = env::get_setting("TauriWindow").unwrap_or_default();
-    let mut parts: Vec<String> = old.split(',').map(|x| x.to_string()).collect();
-    if !max {
-        if let (Ok(p), Ok(sz)) = (w.outer_position(), w.outer_size()) {
-            parts = vec![p.x.to_string(), p.y.to_string(), sz.width.to_string(), sz.height.to_string()];
+// Einstellung TauriWindow: x, y, Breite, Höhe (Außenmaß des nicht maximierten Fensters in Pixeln), maximiert (1/0)
+fn save_main_window(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("main") else { return };
+    let mut max = w.is_maximized().unwrap_or(false);
+    let rect = if max || w.is_minimized().unwrap_or(false) {
+        normal_rect(&w).map(|(r, restore_max)| {
+            max |= restore_max;
+            r
+        })
+    } else {
+        match (w.outer_position(), w.outer_size()) {
+            (Ok(p), Ok(s)) => Some([p.x, p.y, s.width as i32, s.height as i32]),
+            _ => None,
         }
+    };
+    if let Some([x, y, b, h]) = rect {
+        env::set_setting("TauriWindow", &format!("{},{},{},{},{}", x, y, b, h, if max { 1 } else { 0 }));
     }
-    if parts.len() >= 4 {
-        env::set_setting("TauriWindow", &format!("{},{},{},{},{}", parts[0], parts[1], parts[2], parts[3], if max { 1 } else { 0 }));
+}
+
+// Lage und Größe, die ein maximiertes oder minimiertes Fenster beim Wiederherstellen bekommt, und ob es dann maximiert ist
+fn normal_rect(w: &WebviewWindow) -> Option<([i32; 4], bool)> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Placement {
+        length: u32,
+        flags: u32,
+        show: u32,
+        min: [i32; 2],
+        max: [i32; 2],
+        normal: [i32; 4], // links, oben, rechts, unten
     }
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowPlacement(h: *mut std::ffi::c_void, p: *mut Placement) -> i32;
+    }
+    let mut p = Placement { length: std::mem::size_of::<Placement>() as u32, ..Default::default() };
+    let h = w.hwnd().ok()?;
+    if unsafe { GetWindowPlacement(h.0 as *mut std::ffi::c_void, &mut p) } == 0 {
+        return None;
+    }
+    // Die Werte zählen ab dem Arbeitsbereich (ohne Taskleiste), nicht ab der Bildschirmecke
+    let (dx, dy) = w.current_monitor().ok().flatten().map(|m| (m.work_area().position.x - m.position().x, m.work_area().position.y - m.position().y)).unwrap_or((0, 0));
+    let [l, t, r, b] = p.normal;
+    (r > l && b > t).then_some(([l + dx, t + dy, r - l, b - t], p.flags & 2 != 0)) // WPF_RESTORETOMAXIMIZED
 }
 
 fn restore_window(w: &tauri::WebviewWindow) {
@@ -1030,8 +1066,16 @@ fn restore_window(w: &tauri::WebviewWindow) {
                 })
                 .unwrap_or(false);
             if on_screen {
-                let _ = w.set_size(PhysicalSize::new(p[2] as u32, p[3] as u32));
-                let _ = w.set_position(PhysicalPosition::new(p[0] as i32, p[1] as i32));
+                let at = PhysicalPosition::new(p[0] as i32, p[1] as i32);
+                // zuerst auf den richtigen Bildschirm: Bei anderer Skalierung ändert Windows dabei die Größe
+                let _ = w.set_position(at);
+                // gespeichert ist das Außenmaß, set_size erwartet das Innenmaß (sonst wächst das Fenster bei jedem Start um den Rahmen)
+                let frame = match (w.outer_size(), w.inner_size()) {
+                    (Ok(o), Ok(i)) => (o.width.saturating_sub(i.width), o.height.saturating_sub(i.height)),
+                    _ => (0, 0),
+                };
+                let _ = w.set_size(PhysicalSize::new((p[2] as u32).saturating_sub(frame.0), (p[3] as u32).saturating_sub(frame.1)));
+                let _ = w.set_position(at);
             }
             if p.len() >= 5 && p[4] == 1 {
                 let _ = w.maximize();
@@ -1201,6 +1245,7 @@ fn restart_app(app: AppHandle, state: State<AppState>) -> Result<(), String> {
     let exe = env::installed_exe();
     let exe = if exe.is_file() { exe } else { std::env::current_exe().map_err(|e| e.to_string())? };
     std::process::Command::new(&exe).arg("--restart").spawn().map_err(|e| e.to_string())?;
+    save_main_window(&app);
     state.force_close.store(true, Ordering::SeqCst);
     runner::stop(&app);
     app.exit(0);
@@ -1275,7 +1320,7 @@ fn main() {
                 exit_watchdog(4000);
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
-                save_window(window);
+                save_main_window(window.app_handle());
                 let app = window.app_handle();
                 let force = app.state::<AppState>().force_close.load(Ordering::SeqCst);
                 if !force && runner::is_running(app) {

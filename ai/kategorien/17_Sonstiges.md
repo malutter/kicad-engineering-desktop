@@ -1,10 +1,27 @@
 # Kategorie: Sonstiges
 
-Bibliothek `(Rückfrage)`, Referenz `je nach Bauteil`
+Bibliothek `(Rückfrage)`, Referenz nach der Tabelle unten
 
 ## Zuordnung
 
 Alles, was in keine andere Datei passt: Spulen, Übertrager, Relais, Filter, Summer.
+
+## Referenz
+
+| Präfix | Stichwort in der LCSC-Kategorie |
+| --- | --- |
+| `T` | transformer |
+| `FL` | filter, common mode |
+| `K` | relay |
+| `BZ` | buzzer |
+| `LS` | speaker |
+| `MK` | microphone |
+| `AE` | antenna |
+| `M` | motor |
+| `L` | inductor, coil, choke |
+| `H` | hardware, screw, standoff, spacer |
+
+Bei anderen Bauteilen gilt der Präfix der Symbole in der gewählten Bibliothek. Haben die keinen gemeinsamen, gibt die KI in `Reference` den in KiCad üblichen an.
 
 ## Name und Wert
 

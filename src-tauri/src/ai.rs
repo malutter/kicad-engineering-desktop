@@ -716,6 +716,8 @@ struct Job<'a, 'e> {
     footprints: Vec<String>,             // vom Programm gefundene Footprints
     doubted: bool,                       // Ablehnung wegen des Footprints schon einmal hinterfragt
     boxed: bool,                         // Kasten statt Schaltzeichen schon einmal zurückgewiesen
+    class: Option<Class>,                // Art des Bauteils nach der LCSC-Kategorie
+    kind: Value,                         // LCSC-Kategorie und Oberkategorie, für den Referenzpräfix
     next: Option<Next>,                  // Wechsel des Ablaufs, den ein Werkzeug verlangt
     english: bool,
     done: Option<Draft>,
@@ -1156,6 +1158,8 @@ fn run_inner(meter: &mut Meter, req: &Request, base_url: Option<&str>, part: &mu
         footprints: Vec::new(),
         doubted: false,
         boxed: false,
+        class: aifind::classify(&lcsc),
+        kind: json!({ "catalogName": lcsc["catalogName"], "parentCatalogName": lcsc["parentCatalogName"] }),
         next: None,
         english: req.lang == "en",
         done: None,
@@ -1284,7 +1288,7 @@ fn system_text(class: Option<Class>, slot: u8, english: bool) -> String {
         "Du arbeitest im Programm KiCad Engineering Desktop und bereitest ein Bauteil für die KiCad-Library des Nutzers vor.\n{task}\n\n\
 <ablauf>\n\
 Du hast keinen Datei- oder Git-Zugriff. Du liest mit den Werkzeugen und gibst das Ergebnis strukturiert ab. Das Programm setzt daraus die Dateien zusammen, prüft sie und zeigt dem Nutzer eine Vorschau. Gespeichert wird erst nach seiner Bestätigung.\n\n\
-Das Programm hat schon erledigt: Duplikate geprüft, Daten von LCSC und Mouser geholt, Datenblatt geladen. Es trägt diese Felder selbst ein: Footprint, Datasheet, Datasheet URL, LCSC, Price, Stock, Mouser, Lifecycle. Gib sie nicht an.\n\n\
+Das Programm hat schon erledigt: Duplikate geprüft, Daten von LCSC und Mouser geholt, Datenblatt geladen. Es trägt diese Felder selbst ein: Reference, Footprint, Datasheet, Datasheet URL, LCSC, Price, Stock, Mouser, Lifecycle. Gib sie nicht an. Reference nennst du nur, wenn das Programm danach fragt.\n\n\
 Die Arbeitsanweisung unten bestimmt Namen, Felder und Darstellung: zuerst die Hauptdatei, dann die Datei zur Kategorie.\n\n\
 Das Programm hat auch das ähnlichste Symbol und passende Footprints herausgesucht. Kenndaten, die LCSC eindeutig nennt, hat es schon in die Felder übernommen. Prüfe diese Vorschläge zuerst. Passen sie, gib direkt ab. Weitere Lesewerkzeuge kosten den Nutzer Geld: Nutze sie nur, wenn eine Angabe fehlt, und rufe alles, was du brauchst, in einem Schritt zusammen ab. Vom Datenblatt liegen nur die wichtigen Seiten bei. Einzelne Werte findest du mit search_datasheet, weitere Seiten mit read_datasheet_pages.\n\n\
 Für ein neues IC-Symbol gibst du nur die Pinliste ab (graphics.source „pins“), das Programm zeichnet Rechteck und Pins. Transistoren, Dioden und LEDs bekommen nie einen Kasten: Passt kein Symbol der Library, nimm die mitgelieferte Vorlage (graphics.source „template“). Passt wirklich kein Footprint oder braucht das Symbol ein eigenes Schaltzeichen (source „custom“), rufe vorher einmal start_drawing auf. Das Programm sucht dann noch online und fragt den Nutzer.\n\n\
@@ -2171,17 +2175,13 @@ impl Job<'_, '_> {
             }
         }
         if self.simple.is_none() && !s.fields.is_empty() {
-            // Kennbuchstabe wie bei der Vorlage, Footprint-Filter nach dem Footprint
-            if !has(&s, "Reference") {
-                if let Some(v) = aipart::symbol_block(&self.order.lib, s.style_library.trim(), s.style_symbol.trim()).ok().and_then(|b| aipart::property(&b, "Reference")) {
-                    s.fields.push(aipart::Field { name: "Reference".into(), value: v });
-                }
-            }
+            // Footprint-Filter nach dem Footprint
             let fp = s.footprint.name.trim();
             if !has(&s, "ki_fp_filters") && !fp.is_empty() {
                 s.fields.push(aipart::Field { name: "ki_fp_filters".into(), value: format!("{}*", fp) });
             }
         }
+        crate::airef::apply(&self.order.lib, self.class, &self.kind, &mut s);
         if s.datasheet_file.trim().is_empty() {
             let v = |k: &str, d: &str| s.fields.iter().find(|f| f.name.trim() == k).map(|f| f.value.clone()).unwrap_or_else(|| d.to_string());
             let clean = |t: String| -> String { t.chars().map(|c| if c.is_alphanumeric() || "+-.".contains(c) { c } else { '_' }).collect() };
