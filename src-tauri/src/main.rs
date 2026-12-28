@@ -26,6 +26,7 @@ mod kicad;
 mod kicadedit;
 mod libedit;
 mod library;
+mod libsync;
 mod lifecycle;
 mod ollama;
 mod runner;
@@ -609,6 +610,51 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())
 }
 
+// ================================================================== Library über GitHub (libsync.rs)
+#[tauri::command]
+async fn github_account() -> Result<libsync::Account, String> {
+    blocking(libsync::account).await
+}
+
+// token leer: Anmeldung im Browser
+#[tauri::command]
+async fn github_login(token: String) -> Result<String, String> {
+    blocking(move || libsync::login(&token)).await?
+}
+
+#[tauri::command]
+fn github_logout() {
+    libsync::logout()
+}
+
+#[tauri::command]
+async fn github_repos() -> Result<Vec<libsync::RepoRow>, String> {
+    blocking(libsync::repos).await?
+}
+
+#[tauri::command]
+async fn library_import(app: AppHandle, lib: String, url: String, merge: bool) -> Result<libsync::Imported, String> {
+    if runner::is_running(&app) {
+        return Err("Im Reiter Werkzeuge läuft gerade eine Aufgabe. Bitte warten, bis sie fertig ist.".into());
+    }
+    blocking(move || libsync::import(Path::new(&lib), &url, merge, &|p| { let _ = app.emit("library-sync", p); })).await?
+}
+
+#[tauri::command]
+async fn library_upload_plan(app: AppHandle, lib: String, repo: String) -> Result<libsync::Plan, String> {
+    blocking(move || libsync::plan(Path::new(&lib), &repo, &|p| { let _ = app.emit("library-sync", p); })).await?
+}
+
+#[tauri::command]
+async fn library_upload(app: AppHandle, lib: String, repo: String, id: String, message: String) -> Result<libsync::Uploaded, String> {
+    blocking(move || libsync::upload(Path::new(&lib), &repo, &id, &message, &|p| { let _ = app.emit("library-sync", p); })).await?
+}
+
+#[tauri::command]
+fn library_sync_cancel() {
+    libsync::cancel()
+}
+
 fn ai_failed(message: String) -> ai::AiError {
     ai::AiError { code: "api".into(), detail: message, ..Default::default() }
 }
@@ -970,6 +1016,9 @@ fn run_tool(
     args: Vec<Vec<String>>,
     envs: HashMap<String, String>,
 ) -> Result<(), String> {
+    if libsync::importing() {
+        return Err("Es läuft gerade ein Abgleich mit GitHub. Bitte warten, bis er fertig ist.".into());
+    }
     let lib = state.lib.lock().unwrap().clone();
     let scripts = state.scripts.lock().unwrap().clone();
     let (dir, _) = match scripts {
@@ -1331,6 +1380,14 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            github_account,
+            github_login,
+            github_logout,
+            github_repos,
+            library_import,
+            library_upload_plan,
+            library_upload,
+            library_sync_cancel,
             system_language,
             init,
             readme,

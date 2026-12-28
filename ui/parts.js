@@ -285,6 +285,7 @@ const Parts = {
   },
 
   load(scan) {
+    GitHubLib.touch();
     this.all = scan.parts.filter(p => !p.power).map((p, i) => {
       p._i = i;
       p._price = parseNum(propPrefix(p, 'Price LCSC (EUR, '));

@@ -464,7 +464,7 @@ pub fn read_revision(pro: &str) -> String {
 }
 
 // ================================================================== Git
-fn git_exe() -> PathBuf {
+pub(crate) fn git_exe() -> PathBuf {
     for var in ["ProgramW6432", "ProgramFiles"] {
         if let Some(p) = env::env_path(var) {
             let g = p.join("Git").join("cmd").join("git.exe");

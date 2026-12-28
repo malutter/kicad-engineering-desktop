@@ -12,13 +12,14 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.19
+## What's new in 0.3.20
 
-- **Window position and size:** the program now also saves them when it closes for an update. The window no longer grows
-  slightly with every start.
-- **Reference prefix:** the program sets it from the part category, for example `Q` for every transistor. Parts created
-  from a built-in template, such as the DMN3300U, could get the placeholder `<Reference>` instead.
-- ***Check library*** reports parts with a missing or invalid reference prefix.
+- **Library on GitHub:** *Settings → Library on GitHub* loads a library from a GitHub link and uploads the local library
+  to a repository of your GitHub account (see [below](#library-on-github)).
+- **Create part with AI:** a suggested part can be selected again if the library only has a part with the same MPN from
+  another manufacturer, for example a BSS123.
+- **2nd / 3rd source:** a click on the existing part only selects it. *Find alternatives* or a double-click starts the
+  search.
 
 ## Getting started
 
@@ -265,11 +266,13 @@ before saving.
 
 1. Click *Create part with AI …* on the *Library* page or *Create with AI* under *Manage parts*.
 2. Enter an LCSC number, MPN, link or description and choose *New part*, *2nd source* or *3rd source*. For a new
-   part you can also choose the library. For a further source, leave the first field empty and click the existing part:
-   the AI looks for alternatives with matching values, package and pinout. A 3rd source needs a 2nd source first.
+   part you can also choose the library. For a further source, leave the first field empty, click the existing part and
+   then *Find alternatives*, or double-click the part: the AI looks for alternatives with matching values, package and
+   pinout. A 3rd source needs a 2nd source first.
    Under *Your own files* you can add documents for the AI, also by drag and drop.
 3. Confirm the part that was found. If the input is not unique, the window lists the parts that match with
-   manufacturer, package, stock and price. Parts already in the library are marked.
+   manufacturer, package, stock and price. Parts already in the library are marked and cannot be selected. A part with
+   the same MPN from another manufacturer can be selected; the window shows the existing one.
 4. The window shows each step, the time and the cost so far. If no library fits, the program asks which one to use or
    what to call a new one. It also asks before a part gets expensive and before the AI draws anything. In that window you
    can choose the model for this part.
@@ -295,7 +298,7 @@ before saving.
 | Rules for the AI | MD files in [ai/](https://github.com/malutter/kicad-engineering-desktop/tree/main/ai). The AI only gets the files it needs. |
 | Price and stock | Entered from LCSC and Mouser when the part is created, for the price break from *Settings → Prices and stock*. LCSC prices are in euros. |
 | Checks | Pins against pads, pinout against the datasheet, and whether KiCad can read symbol and footprint. If a check fails, the log shows the reason and the AI corrects its data. The job stops after 3 failed checks with a model on your own PC and after 8 with the others. |
-| Saving | Only changes the local library, never Git. The symbol file is backed up first; the last 20 backups are kept. |
+| Saving | Changes the local library. It is only uploaded to GitHub if *Upload changes automatically* is on (see [Library on GitHub](#library-on-github)). The symbol file is backed up first; the last 20 backups are kept. |
 | Undo | *Back* removes the symbol or the added fields again. New footprint, 3D model and datasheet files stay. |
 | Drafts | Kept in the program data with all versions, outside the library. *Drafts* on the *Library* page and under *Manage parts* opens or deletes them; opening costs nothing. *Save* puts the part into the library and removes the draft. |
 | New library | Registered in KiCad automatically, as soon as KiCad is closed |
@@ -333,6 +336,41 @@ needs an MPN, LCSC number or Mouser number.
 | Not checked | Price and stock; use *Check prices & stock* for these |
 | Cost | Each check is a request to the AI and counts toward the limits from *Settings → AI access*. |
 
+### Library on GitHub
+
+Under *Settings → Library on GitHub* you can load a library from a GitHub repository and upload your own. The repository
+needs the folders `symbols` and `footprints`, as in
+[kicad-component-library](https://github.com/malutter/kicad-component-library).
+
+#### Load a library
+
+Paste the link to the repository and click *Load library …*. A public repository needs no sign-in. Then choose:
+
+| Option | Result |
+|---|---|
+| Merge | The library from GitHub is loaded, and parts and files that exist only on this PC are added to it. If a part or file exists on both sides, the version from GitHub is used. |
+| Replace | The local library is deleted and the library from GitHub takes its place. |
+
+In both cases the previous library goes to the Windows Recycle Bin. Own stock and projects do not change. The download is
+checked first; if something is wrong with it, the local library stays as it is. Run *Check prices & stock* afterwards,
+because prices and stock are not stored on GitHub.
+
+#### Upload the library
+
+1. Click *Sign in to GitHub …*. The browser sign-in needs [Git for Windows](https://git-scm.com/download/win) and uses its
+   account if it is already signed in. You can also use an access token; it is stored encrypted on this PC.
+2. Choose the repository under *Upload to* and click *Upload …*.
+3. The program lists new, changed and deleted files and warns if GitHub has a version that this PC has not loaded yet.
+   Confirm the list to upload the changes as one commit.
+
+*Upload changes automatically* uploads one minute after the last change to the library. It can be switched on after an
+upload by hand. If GitHub has a newer version or more than 20 files would be deleted, the program does not upload and
+shows a notice.
+
+Symbols, footprints, 3D models, datasheets, templates and drawing sheets are uploaded, as well as `README.md` and
+`LICENSE`. Prices and stock stay on this PC. If the library folder is itself a Git clone, the program does not touch its
+`.git` folder. The clone does not get the uploaded commits by itself.
+
 ## Settings
 
 | Section | Contents |
@@ -342,6 +380,7 @@ needs an MPN, LCSC number or Mouser number.
 | Prices and stock | Price break (quantity the prices apply to; a change updates all parts), critical stock level (red below it), both 100 after a new installation; Mouser on/off, Mouser API key |
 | Check prices automatically | Daily or weekly at a set time |
 | AI access | Model, overview of the API keys of all providers including Mouser (stored encrypted on this PC, only the last four characters are shown), setup guide for the models from other providers, comparison of the free models, cost limit per part, amount from which the program asks first, connection check with waiting time (up to 2 minutes, with Ollama up to 5 minutes, can be cancelled), usage and estimated cost of this program, cost history of up to 500 requests, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
+| Library on GitHub | Load a library from a link, sign in to GitHub, upload the local library (see [Library on GitHub](#library-on-github)) |
 | Version | Installed and latest version, check at start, *Check for updates* |
 
 ## Updates

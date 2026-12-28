@@ -433,6 +433,9 @@ const SettingsPage = {
       srow('Projekte:', txt(App.projectsRoot), btn('folder', 'Wechseln …', () => App.changeProjRoot())),
     )]);
 
+    // Library von GitHub laden, auf GitHub hochladen (ui/github.js)
+    await GitHubLib.settings({ sec, srow, wide, say, group, btn, chk });
+
     // Darstellung
     const th = h(`<div class="seg theme-seg">${[['Light', 'Hell'], ['Auto', 'Automatisch'], ['Dark', 'Dunkel']].map(([k, t]) => `<button data-k="${k}" class="${App.themeMode === k ? 'on' : ''}">${t}</button>`).join('')}</div>`);
     $$('button', th).forEach(b => b.onclick = () => App.setTheme(b.dataset.k));

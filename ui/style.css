@@ -1350,3 +1350,20 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 .ai-hist .ai-tab .num { text-align: right; font-variant-numeric: tabular-nums; }
 .ai-hist .ai-tab thead th { position: sticky; top: 0; background: var(--surface); }
 .ai-hist .ai-tab tfoot td { position: sticky; bottom: 0; background: var(--surface); font-weight: 650; border: 0; color: var(--text); box-shadow: inset 0 1px var(--border-strong); }
+
+/* ================================================================ Library auf GitHub */
+.srow .s-main > .gh-url, .srow .s-main > .gh-repo { flex: 1; min-width: 0; max-width: 560px; }
+.gh-line { display: flex; justify-content: space-between; gap: 12px; margin: 2px 0 8px; }
+.gh-n { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gh-bar { height: 6px; border-radius: 3px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; margin-bottom: 6px; }
+.gh-bar i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 3px; transition: width .2s; }
+.gh-bar.open i { width: 30%; animation: gh-open 1.4s ease-in-out infinite alternate; }
+@keyframes gh-open { from { transform: translateX(-20%); } to { transform: translateX(260%); } }
+.dialog.wide:has(.gh-plan) { width: min(760px, calc(100vw - 40px)); }
+.gh-plan { display: flex; flex-direction: column; gap: 10px; }
+.gh-list { max-height: 40vh; overflow: auto; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+.gh-h { margin: 6px 0 4px; }
+.gh-f { overflow-wrap: anywhere; padding: 1px 0; user-select: text; }
+.gh-msg { display: flex; flex-direction: column; gap: 5px; }
+.dialog .gh-more { margin-top: 10px; }
+.gh-note { padding-left: 201px; }

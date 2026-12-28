@@ -5,7 +5,7 @@ Diese Datei geht bei jeder Anlage mit KI mit. Dazu kommt genau eine Datei aus `k
 ## 1. Wer macht was
 
 Das Programm erledigt ohne KI:
-- Duplikate prüfen (LCSC-Nummer und MPN, auch 2. und 3. Quelle)
+- Duplikate prüfen (LCSC-Nummer, oder MPN beim selben Hersteller, auch 2. und 3. Quelle)
 - LCSC und Mouser abfragen: Hersteller, MPN, Preis, Lager, Status, Mouser-Nummer, Kenndaten, Datenblatt
 - Kategorie, Bibliothek und Vorlagensymbol bestimmen
 - Referenzpräfix (`Reference`) nach der Kategoriedatei eintragen

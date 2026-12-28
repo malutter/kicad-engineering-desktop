@@ -287,7 +287,7 @@ const AiPart = {
       ps.forEach(p => {
         const bad = problem(p);
         const r = h(`<div class="ai-it${f.part === p ? ' on' : ''}${bad ? ' off' : ''}" role="option"><span class="ai-n"><b data-no-i18n>${esc(p.symbol)}</b><span class="muted small" data-no-i18n>${esc([p.library, prop(p, 'Manufacturer'), prop(p, 'MPN')].filter(Boolean).join(' · '))}</span></span>${bad ? `<span class="muted small">${esc(bad)}</span>` : ''}</div>`);
-        if (!bad) { r.onclick = () => { f.part = p; label(); $$('.ai-it', list).forEach(x => x.classList.toggle('on', x === r)); err.textContent = ''; if (!no.value.trim()) start(); }; r.ondblclick = start; }
+        if (!bad) { r.onclick = () => { f.part = p; label(); $$('.ai-it', list).forEach(x => x.classList.toggle('on', x === r)); err.textContent = ''; }; r.ondblclick = start; }
         list.appendChild(r);
       });
       if (!n) list.appendChild(h('<div class="muted small ai-none">Keine Bauteile gefunden</div>'));
@@ -309,7 +309,7 @@ const AiPart = {
       $('#aiPick', el).hidden = n === 1;
       $('#aiIntoRow', el).hidden = n !== 1;
       $('#aiInfo', el).innerHTML = paras(n === 1 ? 'Die KI sucht das gemeinte Bauteil heraus, du bestätigst es. Eine LCSC-Nummer oder vollständige MPN findet das Programm auch ohne KI.'
-        : 'Das vorhandene Bauteil anklicken: Ist das Feld „Bauteil“ leer, sucht die KI sofort gleichwertige Alternativen und du wählst eine aus. Mit LCSC-Nummer, MPN oder Beschreibung sucht sie genau dieses Teil.', n === 1
+        : 'Das vorhandene Bauteil anklicken und die Suche mit „Alternativen suchen“ oder einem Doppelklick starten. Ist das Feld „Bauteil“ leer, sucht die KI gleichwertige Alternativen und du wählst eine aus. Mit LCSC-Nummer, MPN oder Beschreibung sucht sie genau dieses Teil.', n === 1
         ? 'Das Programm prüft auf Duplikate, holt die Daten von LCSC und Mouser und lädt das Datenblatt. Gibt es ein ähnliches Bauteil, übernimmt es dessen Symbol und füllt die Felder selbst. Die KI ergänzt nur, was fehlt. Muss sie zeichnen oder wird es teurer als eingestellt, fragt das Programm vorher.'
         : 'Die KI vergleicht Gehäuse und Pinbelegung beider Datenblätter. Passen sie, kommen nur die Felder der weiteren Quelle zum vorhandenen Symbol dazu.',
       'Gespeichert wird erst, wenn du die Vorschau bestätigst.', `Modell: ${this.modelName(this.status)} · Kostengrenze ${this.usd(this.status.max_cost)} pro Bauteil`);
@@ -423,7 +423,8 @@ const AiPart = {
         <div class="ai-cd" data-no-i18n>${esc(c.description || c.category)}</div>
         ${c.reason ? `<div class="ai-cw muted small" data-no-i18n>${esc(c.reason)}</div>` : ''}
         <div class="ai-cm small"><a href="#" data-href="https://www.lcsc.com/product-detail/${esc(c.lcsc)}.html" title="Produktseite bei LCSC öffnen" data-no-i18n>${esc(c.lcsc)}</a>${c.stock == null ? '' : `<span class="muted">${esc(c.stock > 0 ? `${nf0.format(c.stock)} Stück bei LCSC` : 'bei LCSC nicht auf Lager')}</span>`}${c.price ? `<span class="muted" data-no-i18n>${esc(c.price)}</span>` : ''}</div>
-        ${e ? `<div class="ai-ce small"><span>Schon in der Bibliothek:</span> <b data-no-i18n>${esc(e.library + ':' + e.symbol)}</b><button class="btn small">Bauteil zeigen</button></div>` : ''}</div></div>`);
+        ${e ? `<div class="ai-ce small"><span>Schon in der Bibliothek:</span> <b data-no-i18n>${esc(e.library + ':' + e.symbol)}</b><button class="btn small">Bauteil zeigen</button></div>` : ''}
+        ${c.similar ? `<div class="ai-ce small muted">${esc(`Gleiche MPN von ${c.similar.maker} schon vorhanden: ${c.similar.library}:${c.similar.symbol}`)}</div>` : ''}</div></div>`);
       if (e) $('.ai-ce button', n).onclick = () => { this.close(); this.showPart(e.library + ':' + e.symbol); };
       else {
         n.onclick = ev => { if (ev.target.closest('a')) return; sel = c; mark(); };

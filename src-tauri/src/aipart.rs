@@ -476,22 +476,46 @@ pub struct Hit {
     pub field: String,
 }
 
-// LCSC-Nummer oder MPN schon vorhanden (auch als 2. oder 3. Quelle)?
-pub fn find_part(lib: &Path, lcsc: &str, mpn: &str) -> Option<Hit> {
-    let norm = |x: &str| x.split_whitespace().collect::<String>().to_uppercase();
-    let (l, m) = (norm(lcsc), norm(mpn));
-    let parts = library::scan(lib).parts;
-    let find = |keys: [&str; 3], v: &str| {
-        if v.is_empty() {
-            return None;
+// LCSC-Nummer oder MPN schon vorhanden (auch als 2. oder 3. Quelle)? Standardtypen wie BSS123 gibt es unter derselben
+// MPN von vielen Herstellern. Dieselbe MPN zählt deshalb nur beim selben Hersteller oder wenn einer der beiden fehlt.
+pub fn find_part(lib: &Path, lcsc: &str, mpn: &str, maker: &str) -> Option<Hit> {
+    find_source(lib, |p, n| same_text(source(p, "LCSC", n), lcsc))
+        .or_else(|| find_source(lib, |p, n| {
+            let m = source(p, "Manufacturer", n);
+            same_text(source(p, "MPN", n), mpn) && (m.trim().is_empty() || maker.trim().is_empty() || same_maker(m, maker))
+        }).map(|h| Hit { field: h.field.replace("LCSC", "MPN"), ..h }))
+}
+
+// Bauteil eines anderen Herstellers mit derselben MPN, dazu dessen Name
+pub fn same_mpn(lib: &Path, mpn: &str, maker: &str) -> Option<(Hit, String)> {
+    let mut found = String::new();
+    let h = find_source(lib, |p, n| {
+        let m = source(p, "Manufacturer", n);
+        let hit = same_text(source(p, "MPN", n), mpn) && !m.trim().is_empty() && !same_maker(m, maker);
+        if hit {
+            found = m.trim().to_string();
         }
-        parts.iter().find_map(|p| {
-            keys.iter()
-                .find(|k| p.props.get(**k).map(|x| norm(x) == v).unwrap_or(false))
-                .map(|k| Hit { library: p.library.clone(), symbol: p.symbol.clone(), field: k.to_string() })
-        })
-    };
-    find(["LCSC", "LCSC 2", "LCSC 3"], &l).or_else(|| find(["MPN", "MPN 2", "MPN 3"], &m))
+        hit
+    })?;
+    Some((Hit { field: h.field.replace("LCSC", "MPN"), ..h }, found))
+}
+
+fn same_text(a: &str, b: &str) -> bool {
+    let norm = |x: &str| x.split_whitespace().collect::<String>().to_uppercase();
+    !norm(b).is_empty() && norm(a) == norm(b)
+}
+
+fn source<'a>(p: &'a library::Part, key: &str, n: u8) -> &'a str {
+    let k = if n == 1 { key.to_string() } else { format!("{} {}", key, n) };
+    p.props.get(&k).map(|v| v.as_str()).unwrap_or("")
+}
+
+fn find_source(lib: &Path, mut hit: impl FnMut(&library::Part, u8) -> bool) -> Option<Hit> {
+    library::scan(lib).parts.iter().find_map(|p| {
+        let n = (1..=3).find(|n| hit(p, *n))?;
+        let field = if n == 1 { "LCSC".to_string() } else { format!("LCSC {}", n) };
+        Some(Hit { library: p.library.clone(), symbol: p.symbol.clone(), field })
+    })
 }
 
 pub fn part_props(lib: &Path, library: &str, symbol: &str) -> Result<std::collections::HashMap<String, String>, String> {
@@ -574,9 +598,18 @@ fn worse<'a>(a: &'a str, b: &'a str) -> bool {
     r(b) > r(a)
 }
 
-// ähnlich genug für denselben Hersteller: „YAGEO“ und „Yageo Group“
+// ähnlich genug für denselben Hersteller: „YAGEO“ und „Yageo Group“, „onsemi“ und „ON Semiconductor“
 fn same_maker(a: &str, b: &str) -> bool {
-    let w = |s: &str| s.split(|c: char| !c.is_alphanumeric()).find(|x| !x.is_empty()).unwrap_or("").to_lowercase();
+    let w = |s: &str| {
+        let first = s.split(|c: char| !c.is_alphanumeric()).find(|x| !x.is_empty()).unwrap_or("").to_lowercase();
+        match first.as_str() {
+            "on" => "onsemi".to_string(),
+            "stmicroelectronics" => "st".to_string(),
+            "texas" => "ti".to_string(),
+            "alpha" => "aos".to_string(),
+            _ => first,
+        }
+    };
     !w(a).is_empty() && w(a) == w(b)
 }
 
@@ -1239,7 +1272,8 @@ pub fn prepare_part(o: &Order, s: &PartSpec) -> Result<Draft, String> {
     let name = s.symbol_name.trim().to_string();
     check_symbol_name(&o.lib, &name)?;
     let mpn = s.fields.iter().find(|f| f.name.trim() == "MPN").map(|f| f.value.trim().to_string()).unwrap_or_default();
-    if let Some(h) = find_part(&o.lib, &o.facts.lcsc, &mpn) {
+    let maker = s.fields.iter().find(|f| f.name.trim() == "Manufacturer").map(|f| f.value.trim().to_string()).unwrap_or_default();
+    if let Some(h) = find_part(&o.lib, &o.facts.lcsc, &mpn, if maker.is_empty() { &o.facts.maker } else { &maker }) {
         return Err(format!("Das Bauteil gibt es schon: {}:{} (Feld {}).", h.library, h.symbol, h.field));
     }
     let mouser = s.mouser_confirmed && !o.facts.mouser_number.is_empty();
@@ -1487,7 +1521,7 @@ pub fn prepare_source(o: &Order, s: &SourceSpec) -> Result<Draft, String> {
     if s.package_check.trim().is_empty() || s.pinout_check.trim().is_empty() {
         return Err("package_check und pinout_check müssen den Vergleich mit dem vorhandenen Bauteil nennen.".into());
     }
-    if let Some(h) = find_part(&o.lib, &o.facts.lcsc, mpn) {
+    if let Some(h) = find_part(&o.lib, &o.facts.lcsc, mpn, maker) {
         return Err(format!("Das Bauteil gibt es schon: {}:{} (Feld {}).", h.library, h.symbol, h.field));
     }
     let (n, f) = (o.slot, &o.facts);
@@ -1690,7 +1724,7 @@ pub fn commit(lib: &Path, d: &Draft, backup_dir: &Path) -> Result<Saved, String>
     let file = sym_path(lib, &d.library);
     // seit der Prüfung kann sich die Library geändert haben
     let lcsc = d.fields.iter().find(|r| r.name == "LCSC" || r.name == format!("LCSC {}", d.slot)).map(|r| r.value.clone()).unwrap_or_default();
-    if let Some(h) = find_part(lib, &lcsc, "") {
+    if let Some(h) = find_part(lib, &lcsc, "", "") {
         return Err(format!("Das Bauteil gibt es inzwischen: {}:{}.", h.library, h.symbol));
     }
     let mut made: Vec<PathBuf> = Vec::new();
@@ -1786,6 +1820,27 @@ pub fn pdf_extract(p: &Path, pages: &[usize]) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_mpn_of_another_maker_is_a_new_part() {
+        let lib = std::env::temp_dir().join(format!("ked_mpn_{}", std::process::id()));
+        fs::create_dir_all(lib.join("symbols")).unwrap();
+        fs::write(lib.join("symbols/Transistor.kicad_sym"), "(kicad_symbol_lib\n\t(symbol \"Q_NMOS_BSS123\"\n\t\t(property \"MPN\" \"BSS123\")\n\t\t(property \"Manufacturer\" \"ON Semiconductor\")\n\t\t(property \"LCSC\" \"C1\")\n\t\t(property \"MPN 2\" \"BSS123-7-F\")\n\t\t(property \"Manufacturer 2\" \"DIODES\")\n\t\t(property \"LCSC 2\" \"C2\")\n\t)\n\t(symbol \"X\"\n\t\t(property \"MPN\" \"OHNE\")\n\t)\n)\n").unwrap();
+        let field = |l: &str, m: &str, who: &str| find_part(&lib, l, m, who).map(|h| h.field);
+        assert_eq!(field("C9", "BSS123", "JSCJ"), None);
+        assert_eq!(field("C9", "BSS123", "onsemi").as_deref(), Some("MPN"));
+        assert_eq!(field("C1", "BSS123", "JSCJ").as_deref(), Some("LCSC"));
+        assert_eq!(field("C2", "", "").as_deref(), Some("LCSC 2"));
+        assert_eq!(field("C9", "bss123-7-f", "Diodes Incorporated").as_deref(), Some("MPN 2"));
+        // ohne Hersteller bleibt es beim Vergleich der MPN
+        assert_eq!(field("C9", "BSS123", "").as_deref(), Some("MPN"));
+        assert_eq!(field("C9", "OHNE", "JSCJ").as_deref(), Some("MPN"));
+        assert_eq!(field("", "", ""), None);
+        let (h, who) = same_mpn(&lib, "BSS123", "JSCJ").unwrap();
+        assert_eq!((h.symbol.as_str(), who.as_str()), ("Q_NMOS_BSS123", "ON Semiconductor"));
+        assert!(same_mpn(&lib, "BSS123", "onsemi").is_none());
+        let _ = fs::remove_dir_all(&lib);
+    }
 
     #[test]
     fn library_and_name_in_one_field() {

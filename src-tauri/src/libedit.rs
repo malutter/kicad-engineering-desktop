@@ -48,7 +48,7 @@ fn line_range(t: &str, s: usize, e: usize) -> (usize, usize) {
 }
 
 // Block am Ende der Datei (vor der letzten schließenden Klammer) einfügen
-fn append_block(t: &str, block: &str) -> Result<String, String> {
+pub(crate) fn append_block(t: &str, block: &str) -> Result<String, String> {
     let end = t.rfind(')').ok_or("Die Symbolbibliothek ist beschädigt (keine schließende Klammer).")?;
     let mut head = t[..end].to_string();
     while head.ends_with(|c: char| c.is_whitespace()) {

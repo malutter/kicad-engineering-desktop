@@ -43,6 +43,14 @@ pub struct Candidate {
     pub price: String,
     pub reason: String,                  // warum die KI das Teil vorschlägt
     pub existing: Option<aipart::Hit>,   // schon in der Library
+    pub similar: Option<Similar>,        // dieselbe MPN eines anderen Herstellers ist schon in der Library
+}
+
+#[derive(Serialize, Clone, Default)]
+pub struct Similar {
+    pub library: String,
+    pub symbol: String,
+    pub maker: String,
 }
 
 #[derive(Serialize, Default)]
@@ -80,11 +88,14 @@ fn candidate(lib: &Path, code: &str, reason: &str, qty: u32) -> Result<Candidate
     let v: Value = serde_json::from_str(&extra::lcsc_lookup(code)?).map_err(|e| e.to_string())?;
     let t = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
     let first = |a: &[&str]| a.iter().map(|k| t(k)).find(|x| !x.is_empty()).unwrap_or_default();
-    let mpn = t("productModel");
+    let (mpn, maker) = (t("productModel"), t("brandNameEn"));
+    let existing = aipart::find_part(lib, code, &mpn, &maker);
+    let similar = if existing.is_none() { aipart::same_mpn(lib, &mpn, &maker) } else { None };
     Ok(Candidate {
-        existing: aipart::find_part(lib, code, &mpn),
+        existing,
+        similar: similar.map(|(h, maker)| Similar { library: h.library, symbol: h.symbol, maker }),
         lcsc: code.into(),
-        maker: t("brandNameEn"),
+        maker,
         package: t("encapStandard"),
         description: first(&["productIntroEn", "productDescEn", "productNameEn"]).chars().take(300).collect(),
         category: first(&["catalogName", "parentCatalogName"]),

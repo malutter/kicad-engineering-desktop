@@ -1045,11 +1045,11 @@ fn run_inner(meter: &mut Meter, req: &Request, base_url: Option<&str>, part: &mu
 
     // 2. Duplikate
     step("duplicate", "run", "");
-    let dup = |mpn: &str| match aipart::find_part(&lib, &code, mpn) {
+    let dup = |mpn: &str, maker: &str| match aipart::find_part(&lib, &code, mpn, maker) {
         Some(h) => Err(err("duplicate", format!("{}:{} ({})", h.library, h.symbol, h.field))),
         None => Ok(()),
     };
-    dup("")?;
+    dup("", "")?;
     check_cancel(id)?;
 
     // 3. LCSC
@@ -1067,7 +1067,7 @@ fn run_inner(meter: &mut Meter, req: &Request, base_url: Option<&str>, part: &mu
     if !f.model.is_empty() {
         *part = format!("{} ({})", f.model, code);
     }
-    dup(&f.model)?;
+    dup(&f.model, &f.maker)?;
     step("duplicate", "ok", "");
     step("lcsc", "ok", &format!("{} {}", f.maker, f.model));
 
