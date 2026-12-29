@@ -45,7 +45,7 @@ const AI_PROVIDERS = {
   },
 };
 
-// Abweichungen einzelner Modelle von ihrem Anbieter; price: Hinweis neben der Auswahl; lokale Modelle: size = Download, vram = empfohlener Grafikspeicher (GB)
+// Abweichungen einzelner Modelle von ihrem Anbieter; price: Hinweis neben der Auswahl; lokale Modelle: size = Download, vram = empfohlener Grafikspeicher, mem = Bedarf im Speicher, falls er vom Download abweicht (GB)
 const nvidiaGuide = (name, url, start) => [
   [start || AI_PROVIDERS.nvidia.guide[0][0], `${name} bei NVIDIA öffnen`, url],
   ['Ein Schlüssel von NVIDIA gilt für alle Modelle von NVIDIA. Ist schon einer hinterlegt, reicht „Verbindung prüfen“.'],
@@ -65,6 +65,8 @@ const AI_MODELS = {
   'gemma4:12b': { size: 8, vram: 12, cmd: 'ollama pull gemma4:12b', note: 'Der Download hat etwa 8 GB. Empfohlen ist eine Grafikkarte mit mindestens 12 GB Speicher. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
   'ministral-3:14b': { size: 9, vram: 16, cmd: 'ollama pull ministral-3:14b', note: 'Der Download hat etwa 9 GB. Empfohlen ist eine Grafikkarte mit mindestens 16 GB Speicher. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
   'qwen3-vl:8b': { size: 6, vram: 12, cmd: 'ollama pull qwen3-vl:8b', note: 'Der Download hat etwa 6 GB. Empfohlen ist eine Grafikkarte mit mindestens 12 GB Speicher. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
+  // Ollama liest 13 GB davon (N-Gramm-Tabelle) bei Bedarf von der Festplatte
+  'qwen4:35b-a3b': { size: 37, vram: 24, mem: 21, cmd: 'ollama pull qwen4:35b-a3b', note: 'Der Download hat etwa 37 GB, davon liegen beim Rechnen etwa 21 GB im Speicher. Empfohlen ist eine Grafikkarte mit mindestens 24 GB Speicher. Das Modell braucht Ollama ab Version 0.40.21. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
   'gemma4:31b': { size: 20, vram: 24, cmd: 'ollama pull gemma4:31b', note: 'Der Download hat etwa 20 GB. Empfohlen ist eine Grafikkarte mit mindestens 24 GB Speicher. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
 };
 // Übersicht „Kostenlos nutzen“: [Modell, Weg, Grenze, Eignung]
@@ -72,6 +74,7 @@ const AI_FREE = [
   ['gemma4:12b', 'Gemma 4 mit Ollama, lokal auf dem eigenen PC', 'keine Limits, Download 8 bis 20 GB, braucht eine gute Grafikkarte', 'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.'],
   ['ministral-3:14b', 'Ministral 3 14B mit Ollama, lokal auf dem eigenen PC', 'keine Limits, Download etwa 9 GB, Grafikkarte mit 16 GB empfohlen', 'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.'],
   ['qwen3-vl:8b', 'Qwen3-VL 8B mit Ollama, lokal auf dem eigenen PC', 'keine Limits, Download etwa 6 GB, Grafikkarte mit 12 GB empfohlen', 'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.'],
+  ['qwen4:35b-a3b', 'Qwen4 35B mit Ollama, lokal auf dem eigenen PC', 'keine Limits, Download etwa 37 GB, Grafikkarte mit 24 GB empfohlen', 'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.'],
   ['gemini-helium', 'Gemini über Google AI Studio', 'wenige Anfragen pro Minute und Tag', 'Laut Google dürfen Programme für Nutzer im EWR, in der Schweiz und in Großbritannien nur den bezahlten Zugang verwenden. Ob das auch mit eigenem Schlüssel gilt, ist unklar.'],
   ['nvidia/nemotron-3.5-super-vl-120b-a12b', 'Nemotron und Kimi bei NVIDIA', 'nur zum Testen gedacht, oft ausgelastet', 'Derzeit unzuverlässig: NVIDIA lehnt viele Anfragen mit Bildern ab, dann fehlen die Zeichnungen aus dem Datenblatt.'],
 ];
@@ -181,7 +184,7 @@ const AiPart = {
       : `Dieser PC: keine geeignete Grafikkarte, ${gb(w.ram)} GB Arbeitsspeicher.`);
     const need = `Empfohlen: Grafikkarte mit mindestens ${m.vram} GB Speicher.`;
     // Modell und Kontext müssen in Grafik- und Arbeitsspeicher zusammen passen, 4 GB bleiben für Windows und andere Programme
-    if (vram + w.ram - 4 < m.size + 3) return { level: 'bad', short: 'Hardware reicht nicht', found, need, text: 'Der Speicher dieses PCs reicht für das Modell wahrscheinlich nicht. Ollama kann abbrechen, oder der ganze PC wird sehr langsam.' };
+    if (vram + w.ram - 4 < (m.mem || m.size) + 3) return { level: 'bad', short: 'Hardware reicht nicht', found, need, text: 'Der Speicher dieses PCs reicht für das Modell wahrscheinlich nicht. Ollama kann abbrechen, oder der ganze PC wird sehr langsam.' };
     return { level: 'slow', short: 'auf diesem PC langsam', found, need, text: vram ? 'Der Grafikspeicher ist kleiner als empfohlen. Ein Teil des Modells kann im Arbeitsspeicher landen, dann dauert ein Bauteil deutlich länger.'
       : 'Ohne geeignete Grafikkarte rechnet der Prozessor. Ein Bauteil kann sehr lange dauern oder wegen Zeitüberschreitung abbrechen.' };
   },

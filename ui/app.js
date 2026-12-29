@@ -132,7 +132,6 @@ const App = {
     if (LIB_PAGES.includes(this.page)) LibDesk.show(this.page).catch(e => console.warn(e));
     await this.legacyCleanup();
     AutoPrices.start().catch(() => {});
-    GitHubLib.init().catch(() => {});
     Updates.restore().catch(() => {});
     if ((await Settings.get('TauriUpdateCheck')) === '1') setTimeout(() => Updates.check(false), 4000);
     // Datei als Startparameter (z. B. auf die .exe gezogen)

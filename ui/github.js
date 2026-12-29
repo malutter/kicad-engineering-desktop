@@ -1,30 +1,19 @@
-// Library über GitHub laden und hochladen: Karte in den Einstellungen, Fenster und das automatische Hochladen.
+// Library über GitHub laden und hochladen: Karte in den Einstellungen und Fenster.
 // Die Arbeit macht src-tauri/src/libsync.rs. Einstellungen: GitHubLibUrl (Quelle zum Laden), GitHubUploadRepo (Ziel),
-// GitHubAutoUpload, dazu GitHubUser, GitHubAuth, GitHubToken (verschlüsselt) und GitHubSync vom Rust-Teil.
+// dazu GitHubUser, GitHubAuth, GitHubToken (verschlüsselt) und GitHubSync vom Rust-Teil.
 const GitHubLib = {
-  AUTO_DELAY: 60000,     // so lange muss die Library unverändert sein, bevor sie von selbst hochgeladen wird
-  AUTO_MAX_DELETE: 20,   // mehr gelöschte Dateien lädt das Programm nie ohne Rückfrage hoch
   account: null,
   repos: null,
   win: null,
-  auto: false,
-  timer: null,
   busy: false,           // Laden, Hochladen oder Anmelden läuft
-  warned: '',
 
   cancelled(e) { return String(e) === 'CANCELLED'; },
 
-  async init() {
-    this.auto = (await Settings.get('GitHubAutoUpload')) === '1';
-    this.touch();
-  },
-
   // ------------------------------------------------------------ Einstellungen
   async settings(ui) {
-    const { srow, wide, say, group, btn, chk } = ui;
+    const { srow, say, group, btn } = ui;
     const url = ((await Settings.get('GitHubLibUrl')) || '').trim();
     const target = ((await Settings.get('GitHubUploadRepo')) || '').trim();
-    this.auto = (await Settings.get('GitHubAutoUpload')) === '1';
     const acc = this.account = await invoke('github_account').catch(() => ({ user: '', method: '', git: false }));
 
     const src = h(`<input class="field gh-url" id="ghUrl" value="${esc(url)}" placeholder="https://github.com/malutter/kicad-component-library" spellcheck="false" autocomplete="off">`);
@@ -50,38 +39,24 @@ const GitHubLib = {
     };
     fill();
     sel.onchange = async () => {
-      up.disabled = cmp.disabled = $('input', auto).disabled = !sel.value;
+      up.disabled = cmp.disabled = !sel.value;
       await Settings.set('GitHubUploadRepo', sel.value);
-      // für ein neues Ziel gilt die Erlaubnis zum automatischen Hochladen nicht weiter
-      if (this.auto) { await this.setAuto(false); this.redraw(); }
     };
     if (acc.user && !this.repos) {
       invoke('github_repos').then(l => { this.repos = l; if (sel.value === target) fill(); }).catch(e => { note.textContent = String(e); note.hidden = false; });
     }
     const note = h('<div class="warn-text small gh-note" hidden></div>');
-    const auto = chk('Änderungen von selbst hochladen', this.auto, async on => {
-      if (!on) { await this.setAuto(false); return; }
-      // einschalten erst nach einem Hochladen von Hand, damit Ziel und Umfang einmal bestätigt sind
-      if (await this.upload(sel.value)) { await this.setAuto(true); toast('Automatisches Hochladen eingeschaltet'); }
-      this.redraw();
-    });
-    $('input', auto).disabled = !target;
-
     ui.sec('Library auf GitHub', 'laden und hochladen', [
       group(srow('Library von GitHub:', src, load)),
       group(
         srow('GitHub-Konto:', who, log),
-        ...(acc.user ? [srow('Hochladen nach:', sel, up), srow('Vergleichen:', say('neue, geänderte und fehlende Bauteile gegenüber GitHub'), cmp), srow('', [], neu), wide(srow('', auto))] : []),
+        ...(acc.user ? [srow('Hochladen nach:', sel, up), srow('Vergleichen:', say('neue, geänderte und fehlende Bauteile gegenüber GitHub'), cmp), srow('', [], neu)] : []),
       ),
       note,
       h(`<div class="hint-text">${paras('Das Repository kann beliebig aufgebaut sein: Das Programm sucht Symbole, Footprints, 3D-Modelle und Datenblätter selbst heraus und ordnet sie zu.', 'Beim Laden wählst du, ob die Library von GitHub die lokale ersetzt oder ob deine eigenen Bauteile dabei erhalten bleiben.', 'Hochgeladen werden Symbole, Footprints, 3D-Modelle, Datenblätter, Vorlagen und Zeichnungsblätter. Preise und Lagerbestände bleiben auf diesem PC.')}</div>`),
     ]).id = 'ghCard';
   },
   redraw() { if (App.page === 'settings') SettingsPage.build().catch(e => console.warn(e)); },
-  async setAuto(on) {
-    this.auto = on;
-    await Settings.set('GitHubAutoUpload', on ? '1' : '0');
-  },
 
   // ------------------------------------------------------------ Fortschritt
   // Aufruf mit Fenster und „Abbrechen“; Ergebnis: { r } oder { e }
@@ -151,7 +126,6 @@ const GitHubLib = {
   async logout() {
     await invoke('github_logout');
     this.repos = null;
-    await this.setAuto(false);
     toast('Von GitHub abgemeldet');
     this.redraw();
   },
@@ -222,7 +196,6 @@ const GitHubLib = {
       const x = await this.run('Neues Repository auf GitHub', 'Repository wird angelegt', () => invoke('github_create_repo', { name: v.name.trim(), description: v.description.trim(), private: v.access !== 'public' }));
       if (!x.e) {
         await Settings.set('GitHubUploadRepo', x.r);
-        await this.setAuto(false);
         this.repos = [{ name: x.r, private: v.access !== 'public' }, ...(this.repos || [])];
         this.redraw();
         await this.upload(x.r);
@@ -296,36 +269,33 @@ const GitHubLib = {
   },
 
   // ------------------------------------------------------------ Hochladen
-  // true: auf GitHub ist danach der Stand dieses PCs
   async upload(repo) {
-    if (!repo || await this.blocked()) return false;
+    if (!repo || await this.blocked()) return;
     const x = await this.run('Library hochladen', 'Stand auf GitHub wird abgefragt', () => invoke('library_upload_plan', { lib: App.lib, repo }));
     if (x.e) {
       if (!this.cancelled(x.e)) msg.error('Der Vergleich mit GitHub hat nicht geklappt:\n' + x.e);
-      return false;
+      return;
     }
     const p = x.r, n = p.added.length + p.changed.length + p.deleted.length;
     if (!n && p.too_big.length) {
       dialog({ kind: 'warning', title: 'Library hochladen', html: `${paras('Auf GitHub liegt schon der aktuelle Stand.', 'GitHub nimmt keine Datei über 100 MB an. Diese Dateien bleiben nur auf diesem PC:')}<div class="d-p mono small" data-no-i18n>${p.too_big.map(esc).join('<br>')}</div>` });
-      return true;
+      return;
     }
     if (!n) {
       await invoke('library_upload', { lib: App.lib, repo, id: p.id, message: '' }).catch(e => console.warn(e));
       msg.info('Auf GitHub liegt schon der aktuelle Stand.');
-      return true;
+      return;
     }
     const text = await this.confirm(p);
-    if (text == null) return false;
+    if (text == null) return;
     const y = await this.run('Library hochladen', 'Dateien werden hochgeladen', () => invoke('library_upload', { lib: App.lib, repo, id: p.id, message: text }));
     if (y.e) {
       if (this.cancelled(y.e)) status('Hochladen abgebrochen, auf GitHub ist nichts geändert');
       else msg.error('Die Library konnte nicht hochgeladen werden:\n' + y.e);
-      return false;
+      return;
     }
-    this.warned = '';
     status('Library hochgeladen');
     await dialog({ kind: 'success', title: 'Library hochgeladen', html: `<div>${esc(`${y.r.files} Dateien auf GitHub aktualisiert.`)}</div><div class="d-p"><a href="#" data-href="${esc(y.r.url)}">Änderungen auf GitHub ansehen</a></div>` });
-    return true;
   },
   message(p) {
     const part = (l, w) => l.length ? `${l.length} ${w}` : '';
@@ -351,36 +321,5 @@ const GitHubLib = {
     return ok ? $('input', el).value.trim() || this.message(p) : null;
   },
 
-  // ------------------------------------------------------------ automatisch hochladen
-  // nach jedem Einlesen der Library (Parts.load); hochgeladen wird erst, wenn eine Weile nichts mehr passiert
-  touch() {
-    clearTimeout(this.timer);
-    if (this.auto) this.timer = setTimeout(() => this.autoRun().catch(e => console.warn(e)), this.AUTO_DELAY);
-  },
-  async autoRun() {
-    if (!this.auto || !App.lib) return;
-    if (Tools.running || this.busy || $('#modalLayer').children.length) { this.touch(); return; }
-    const repo = ((await Settings.get('GitHubUploadRepo')) || '').trim();
-    if (!repo) return;
-    this.busy = true;
-    try {
-      const p = await invoke('library_upload_plan', { lib: App.lib, repo });
-      const n = p.added.length + p.changed.length + p.deleted.length;
-      if (!n || !this.auto) return;
-      const why = !p.known || p.foreign ? 'mit diesem Bibliotheksordner wurde dorthin noch nicht hochgeladen'
-        : p.moved_on ? 'auf GitHub liegt ein neuerer Stand'
-          : p.deleted.length > this.AUTO_MAX_DELETE ? `es würden ${p.deleted.length} Dateien gelöscht` : '';
-      if (why) { this.warn(`Nicht automatisch hochgeladen: ${tr(why)}. Bitte in den Einstellungen von Hand hochladen.`, p.id); return; }
-      const r = await invoke('library_upload', { lib: App.lib, repo, id: p.id, message: this.message(p) });
-      this.warned = '';
-      status(`Library hochgeladen: ${r.files} Dateien`);
-    } catch (e) { if (!this.cancelled(e)) this.warn(`Automatisches Hochladen fehlgeschlagen: ${tr(String(e))}`, String(e)); }
-    finally { this.busy = false; }
-  },
-  // denselben Grund nur einmal melden
-  warn(text, key) {
-    status(text);
-    if (this.warned !== key) { this.warned = key; toast(text, true); }
-  },
 };
 listen('library-sync', e => GitHubLib.onProgress(e.payload));

@@ -12,15 +12,12 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.23
+## What's new in 0.3.24
 
-- **Part details:** *Data* now also lists the technical fields of a part, for example color and forward current of an LED.
-- **Older price reports:** prices, stock and stock history also come from reports that were created before the part was
-  added to the library (see [Part details and stock history](#part-details-and-stock-history)).
-- **Check prices & stock:** *Write changes to the library* replaces the option *Only create a report* and is on by default.
-  *Open report* brings the report that is already open in the browser to the front instead of opening another tab.
-- **Add alternative with AI:** right-click a part under *Manage parts* to search for a 2nd or 3rd source.
-- **Local AI models:** a warning appears if the memory or graphics card of this PC is too small for the selected model.
+- **Qwen4 35B on your own PC:** new local model with Ollama. A graphics card with 24 GB of memory is recommended
+  (see [Free use](#free-use)).
+- **Library on GitHub:** the option *Upload changes automatically* has been removed. The library is only uploaded when
+  you click *Upload …*. If the option was on, the update switches it off.
 
 ## Getting started
 
@@ -256,7 +253,7 @@ This needs an API key for the selected model, except for models that run on your
 | Kimi K3.1 Pro | [NVIDIA](https://build.nvidia.com/moonshotai/kimi-k3_1-pro), developer account with a verified phone number | Free, often busy |
 | Nemotron 3.5 Super VL | [NVIDIA](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b), same key as for Kimi | Free, usually faster than Kimi but less accurate with datasheets |
 | Qwen4 35B | [NVIDIA](https://build.nvidia.com/qwen/qwen4-35b-a3b), same key as for Kimi | Not free at NVIDIA; the account needs access to this model. The program does not count the cost. |
-| Gemma 4 12B or 31B, Ministral 3 14B, Qwen3-VL 8B (Ollama, local) | None, runs on your own PC | Free, no limits |
+| Gemma 4 12B or 31B, Ministral 3 14B, Qwen3-VL 8B, Qwen4 35B (Ollama, local) | None, runs on your own PC | Free, no limits |
 | Mistral 5 Flash | [Mistral Console](https://console.mistral.ai/api-keys) | Needs [credits](https://admin.mistral.ai/organization/billing) |
 | Gemini Helium, Gemini 4 Hydrogen | [Google AI Studio](https://aistudio.google.com/apikey) | Free with a few requests per minute and day, or paid with billing active in the Google project |
 
@@ -274,6 +271,7 @@ search, the program continues without it.
 |---|---|---|
 | Gemma 4 on your own PC with [Ollama](https://ollama.com/download) | None | No account and no key. Install Ollama and run `ollama pull gemma4:12b` (about 8 GB, graphics card with 12 GB of memory recommended) or `ollama pull gemma4:31b` (about 20 GB, 24 GB recommended). Datasheets and input stay on the PC. |
 | [Ministral 3 14B](https://ollama.com/library/ministral-3:14b) or [Qwen3-VL 8B](https://ollama.com/library/qwen3-vl:8b) on your own PC with Ollama | None | As above, with `ollama pull ministral-3:14b` (about 9 GB, graphics card with 16 GB of memory recommended) or `ollama pull qwen3-vl:8b` (about 6 GB, 12 GB recommended). |
+| [Qwen4 35B](https://ollama.com/library/qwen4:35b-a3b) on your own PC with Ollama | None | As above, with `ollama pull qwen4:35b-a3b` (about 37 GB, graphics card with 24 GB of memory recommended). Needs Ollama 0.40.21 or newer. About 21 GB are in memory while the model runs. |
 | Gemini through [Google AI Studio](https://aistudio.google.com/apikey) | A few requests per minute and day | According to the [terms of Google](https://ai.google.dev/gemini-api/terms), programs for users in the EEA, Switzerland and the UK may only use paid access. Whether this also applies with your own key is unclear. |
 | Nemotron and Kimi at [NVIDIA](https://build.nvidia.com/) | For testing only, often busy | Since December 2026, NVIDIA has rejected many requests with images. The AI then only gets the text of the datasheet, without drawings. |
 
@@ -326,7 +324,7 @@ before saving.
 | Rules for the AI | MD files in [ai/](https://github.com/malutter/kicad-engineering-desktop/tree/main/ai). The AI only gets the files it needs. |
 | Price and stock | Entered from LCSC and Mouser when the part is created, for the price break from *Settings → Prices and stock*. LCSC prices are in euros. |
 | Checks | Pins against pads, pinout against the datasheet, and whether KiCad can read symbol and footprint. If a check fails, the log shows the reason and the AI corrects its data. The job stops after 3 failed checks with a model on your own PC and after 8 with the others. |
-| Saving | Changes the local library. It is only uploaded to GitHub if *Upload changes automatically* is on (see [Library on GitHub](#library-on-github)). The symbol file is backed up first; the last 20 backups are kept. |
+| Saving | Changes the local library. It is only uploaded to GitHub when you click *Upload …* (see [Library on GitHub](#library-on-github)). The symbol file is backed up first; the last 20 backups are kept. |
 | Undo | *Back* removes the symbol or the added fields again. New footprint, 3D model and datasheet files stay. |
 | Drafts | Kept in the program data with all versions, outside the library. *Drafts* on the *Library* page and under *Manage parts* opens or deletes them; opening costs nothing. *Save* puts the part into the library and removes the draft. |
 | New library | Registered in KiCad automatically, as soon as KiCad is closed |
@@ -426,10 +424,6 @@ Prices and stock are not compared. *Upload …* in the window continues with the
 
 The upload works like `git push`, without needing Git. GitHub accepts files of up to 100 MB; the program lists larger files,
 leaves them out and uploads the rest.
-
-*Upload changes automatically* uploads one minute after the last change to the library. It can be switched on after an
-upload by hand. If GitHub has a newer version or more than 20 files would be deleted, the program does not upload and
-shows a notice.
 
 Symbols, footprints, 3D models, datasheets, templates and drawing sheets are uploaded, as well as `README.md` and
 `LICENSE`. Prices and stock stay on this PC. If the library folder is itself a Git clone, the program does not touch its

@@ -126,7 +126,7 @@ const NO_WEB: &str = "\n\nEine Websuche gibt es in diesem Auftrag nicht. Was wed
 fn image_tokens(model: &str) -> u64 {
     match model.split(':').next() {
         Some("ministral-3") => 2_300,
-        Some("qwen3-vl") => 1_800,
+        Some("qwen3-vl" | "qwen4") => 1_800,
         _ => 1_200,
     }
 }
@@ -1523,7 +1523,7 @@ mod tests {
     fn ollama_models_get_what_they_support() {
         let o = Other::new(provider("ollama"), String::new(), None).unwrap();
         let body = |m: &str| o.ollama_body(&serde_json::to_value(params(m)).unwrap());
-        for (m, think) in [("gemma4:12b", true), ("qwen3-vl:8b", true), ("ministral-3:14b", false)] {
+        for (m, think) in [("gemma4:12b", true), ("qwen3-vl:8b", true), ("qwen4:35b-a3b", true), ("ministral-3:14b", false)] {
             assert!(crate::ai::MODELS.iter().any(|x| x.id == m && x.provider == "ollama"), "{}", m);
             assert_eq!(body(m)["think"], think, "{}", m);
         }

@@ -848,8 +848,6 @@ I18N.build({
   'Hochladen nach:': 'Upload to:',
   'Hochladen …': 'Upload …',
   'Repository auswählen …': 'Choose repository …',
-  'Änderungen von selbst hochladen': 'Upload changes automatically',
-  'Automatisches Hochladen eingeschaltet': 'Automatic upload switched on',
   'Beim Laden wählst du, ob die Library von GitHub die lokale ersetzt oder ob deine eigenen Bauteile dabei erhalten bleiben.': 'When loading, you choose whether the library from GitHub replaces the local one or whether your own parts are kept.',
   'Hochgeladen werden Symbole, Footprints, 3D-Modelle, Datenblätter, Vorlagen und Zeichnungsblätter. Preise und Lagerbestände bleiben auf diesem PC.': 'Symbols, footprints, 3D models, datasheets, templates and drawing sheets are uploaded. Prices and stock stay on this PC.',
   'Bei GitHub anmelden': 'Sign in to GitHub',
@@ -904,12 +902,6 @@ I18N.build({
   'privat': 'private',
   'öffentlich': 'public',
   'Das Repository ist öffentlich, jeder kann die Dateien sehen.': 'The repository is public, anyone can see the files.',
-  'mit diesem Bibliotheksordner wurde dorthin noch nicht hochgeladen': 'nothing has been uploaded there from this library folder yet',
-  'auf GitHub liegt ein neuerer Stand': 'GitHub has a newer version',
-  'es würden {0} Dateien gelöscht': '{0} files would be deleted',
-  'Nicht automatisch hochgeladen: {0}. Bitte in den Einstellungen von Hand hochladen.': 'Not uploaded automatically: {0}. Please upload by hand in the settings.',
-  'Library hochgeladen: {0} Dateien': 'Library uploaded: {0} files',
-  'Automatisches Hochladen fehlgeschlagen: {0}': 'Automatic upload failed: {0}',
   'Stand auf GitHub wird abgefragt': 'Checking the state on GitHub',
   'Library wird heruntergeladen': 'Downloading library',
   'Dateien werden entpackt': 'Unpacking files',
@@ -996,4 +988,11 @@ I18N.build({
   'Aus dem Preisbericht vom {0}': 'From the price report of {0}',
   'Alternative mit KI hinzufügen …': 'Add alternative with AI …', 'Alternative mit KI hinzufügen': 'Add alternative with AI',
   'Alternative mit KI hinzufügen   (2. und 3. Quelle belegt)': 'Add alternative with AI   (2nd and 3rd source in use)',
+});
+
+// Ergänzungen 0.3.24: Qwen4 35B mit Ollama
+I18N.build({
+  'Qwen4 35B (Ollama, lokal)': 'Qwen4 35B (Ollama, local)',
+  'Qwen4 35B mit Ollama, lokal auf dem eigenen PC': 'Qwen4 35B with Ollama, locally on your own PC',
+  'Der Download hat etwa 37 GB, davon liegen beim Rechnen etwa 21 GB im Speicher. Empfohlen ist eine Grafikkarte mit mindestens 24 GB Speicher. Das Modell braucht Ollama ab Version 0.40.21. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.': 'The download is about 37 GB; about 21 GB of it are in memory while the model runs. A graphics card with at least 24 GB of memory is recommended. The model needs Ollama 0.40.21 or newer. Without a suitable graphics card, one part can take very long.',
 });
