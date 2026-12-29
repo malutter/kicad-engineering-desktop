@@ -46,14 +46,18 @@ const GitHubLib = {
       invoke('github_repos').then(l => { this.repos = l; if (sel.value === target) fill(); }).catch(e => { note.textContent = String(e); note.hidden = false; });
     }
     const note = h('<div class="warn-text small gh-note" hidden></div>');
+    const part = (t, ...rows) => { const g = group(h(`<h3 class="gh-sec">${esc(t)}</h3>`), ...rows); g.classList.add('gh-part'); return g; };
     ui.sec('Library auf GitHub', 'laden und hochladen', [
-      group(srow('Library von GitHub:', src, load)),
-      group(
-        srow('GitHub-Konto:', who, log),
-        ...(acc.user ? [srow('Hochladen nach:', sel, up), srow('Vergleichen:', say('neue, geänderte und fehlende Bauteile gegenüber GitHub'), cmp), srow('', [], neu)] : []),
-      ),
+      group(srow('GitHub-Konto:', who, log)),
+      part('Von GitHub laden',
+        srow('Repository:', src, load),
+        ui.wide(srow('', say('Vor dem Laden fragt das Programm, ob deine eigenen Bauteile erhalten bleiben. Der Ordneraufbau im Repository spielt keine Rolle.')))),
+      part('Auf GitHub hochladen', ...(acc.user ? [
+        srow('Repository:', sel, neu),
+        srow('Vergleichen:', say('Neue, geänderte und fehlende Bauteile gegenüber GitHub'), cmp),
+        srow('Hochladen:', say('Symbole, Footprints, 3D-Modelle, Datenblätter, Vorlagen und Zeichnungsblätter, ohne Preise und Lagerbestände'), up),
+      ] : [ui.wide(srow('', say('Zum Hochladen und Vergleichen bitte zuerst bei GitHub anmelden.')))])),
       note,
-      h(`<div class="hint-text">${paras('Das Repository kann beliebig aufgebaut sein: Das Programm sucht Symbole, Footprints, 3D-Modelle und Datenblätter selbst heraus und ordnet sie zu.', 'Beim Laden wählst du, ob die Library von GitHub die lokale ersetzt oder ob deine eigenen Bauteile dabei erhalten bleiben.', 'Hochgeladen werden Symbole, Footprints, 3D-Modelle, Datenblätter, Vorlagen und Zeichnungsblätter. Preise und Lagerbestände bleiben auf diesem PC.')}</div>`),
     ]).id = 'ghCard';
   },
   redraw() { if (App.page === 'settings') SettingsPage.build().catch(e => console.warn(e)); },

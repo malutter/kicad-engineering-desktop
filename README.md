@@ -12,12 +12,10 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.24
+## What's new in 0.3.25
 
-- **Qwen4 35B on your own PC:** new local model with Ollama. A graphics card with 24 GB of memory is recommended
-  (see [Free use](#free-use)).
-- **Library on GitHub:** the option *Upload changes automatically* has been removed. The library is only uploaded when
-  you click *Upload …*. If the option was on, the update switches it off.
+- **Library on GitHub:** the section in the settings has a new layout with separate parts for the account, loading and
+  uploading (see [Library on GitHub](#library-on-github)).
 
 ## Getting started
 
@@ -364,11 +362,12 @@ needs an MPN, LCSC number or Mouser number.
 
 ### Library on GitHub
 
-Under *Settings → Library on GitHub* you can load a library from a GitHub repository and upload your own.
+Under *Settings → Library on GitHub* you can load a library from a GitHub repository and upload your own. The GitHub
+account is at the top, *Load from GitHub* and *Upload to GitHub* are below it.
 
 #### Load a library
 
-Paste the link to the repository and click *Load library …*. A public repository needs no sign-in. Then choose:
+Paste the link to the repository under *Load from GitHub* and click *Load library …*. A public repository needs no sign-in. Then choose:
 
 | Option | Result |
 |---|---|
@@ -400,7 +399,7 @@ loading, a window shows what was assigned and what could not be loaded. A reposi
 
 #### Compare with GitHub
 
-After signing in and choosing the repository under *Upload to*, click *Show differences …*. The window lists:
+After signing in and choosing the repository under *Upload to GitHub*, click *Show differences …*. The window lists:
 
 | Entry | Meaning |
 |---|---|
@@ -416,7 +415,7 @@ Prices and stock are not compared. *Upload …* in the window continues with the
 
 1. Click *Sign in to GitHub …*. The browser sign-in needs [Git for Windows](https://git-scm.com/download/win) and uses its
    account if it is already signed in. You can also use an access token; it is stored encrypted on this PC.
-2. Choose the repository under *Upload to* and click *Upload …*. *New repository …* creates one in your account: enter a
+2. Choose the repository under *Upload to GitHub* and click *Upload …*. *New repository …* creates one in your account: enter a
    name and choose private or public. The program suggests a description with the number and kinds of parts, which you can
    change. An access token needs *Administration: Read and write* for this.
 3. The program lists new, changed and deleted files and warns if GitHub has a version that this PC has not loaded yet.

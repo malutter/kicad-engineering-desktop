@@ -818,7 +818,6 @@ I18N.build({
   'Das Repository konnte nicht angelegt werden:': 'The repository could not be created:',
   'Ein Repository „{0}“ gibt es in diesem Konto schon.': 'This account already has a repository “{0}”.',
   'Die Anmeldung erlaubt das Anlegen von Repositories nicht. Bitte im Browser anmelden oder dem Zugriffstoken bei „Administration“ die Stufe „Read and write“ geben.': 'The sign-in does not allow creating repositories. Please sign in with the browser or set “Administration” to “Read and write” for the access token.',
-  'Das Repository kann beliebig aufgebaut sein: Das Programm sucht Symbole, Footprints, 3D-Modelle und Datenblätter selbst heraus und ordnet sie zu.': 'The repository can have any folder structure: the program finds symbols, footprints, 3D models and datasheets by itself and assigns them.',
   'Bauteile aus der Datenbank des Repositories: {0}': 'Parts from the database of the repository: {0}',
   'Bibliotheken aus anderen Formaten umgewandelt: {0}': 'Libraries converted from other formats: {0}',
   'Footprints, Datenblätter und 3D-Modelle neu zugeordnet: {0}': 'Footprints, datasheets and 3D models reassigned: {0}',
@@ -837,7 +836,6 @@ I18N.build({
   'In {0} wurden keine Symbole und keine Footprints für KiCad gefunden.': 'No symbols and no footprints for KiCad were found in {0}.',
   '{0} enthält Footprints, aber keine Symbole. Es lässt sich nur integrieren, nicht als Ersatz laden.': '{0} contains footprints but no symbols. It can only be merged, not loaded as a replacement.',
   'laden und hochladen': 'download and upload',
-  'Library von GitHub:': 'Library from GitHub:',
   'Library laden …': 'Load library …',
   'GitHub-Konto:': 'GitHub account:',
   'angemeldet': 'signed in',
@@ -845,11 +843,8 @@ I18N.build({
   'nur zum Hochladen und für private Repositories nötig': 'only needed for uploading and for private repositories',
   'Abmelden': 'Sign out',
   'Bei GitHub anmelden …': 'Sign in to GitHub …',
-  'Hochladen nach:': 'Upload to:',
   'Hochladen …': 'Upload …',
   'Repository auswählen …': 'Choose repository …',
-  'Beim Laden wählst du, ob die Library von GitHub die lokale ersetzt oder ob deine eigenen Bauteile dabei erhalten bleiben.': 'When loading, you choose whether the library from GitHub replaces the local one or whether your own parts are kept.',
-  'Hochgeladen werden Symbole, Footprints, 3D-Modelle, Datenblätter, Vorlagen und Zeichnungsblätter. Preise und Lagerbestände bleiben auf diesem PC.': 'Symbols, footprints, 3D models, datasheets, templates and drawing sheets are uploaded. Prices and stock stay on this PC.',
   'Bei GitHub anmelden': 'Sign in to GitHub',
   'Die Anmeldung im Browser läuft über Git für Windows. Ist Git auf diesem PC schon bei GitHub angemeldet, übernimmt das Programm dieses Konto.': 'The browser sign-in uses Git for Windows. If Git on this PC is already signed in to GitHub, the program uses that account.',
   'Danach darf das Programm die Library in ein Repository hochladen, das du auswählst.': 'After that, the program may upload the library to a repository you choose.',
@@ -955,7 +950,7 @@ I18N.build({
   'Gemma 4 12B (Ollama, lokal)': 'Gemma 4 12B (Ollama, local)', 'Gemma 4 31B (Ollama, lokal)': 'Gemma 4 31B (Ollama, local)',
   'Ministral 3 14B (Ollama, lokal)': 'Ministral 3 14B (Ollama, local)', 'Qwen3-VL 8B (Ollama, lokal)': 'Qwen3-VL 8B (Ollama, local)',
   'Gemma 4 12B (lokal), Ministral 3 14B (lokal), Qwen3-VL 8B (lokal), Gemma 4 31B (lokal)': 'Gemma 4 12B (local), Ministral 3 14B (local), Qwen3-VL 8B (local), Gemma 4 31B (local)',
-  'Vergleichen:': 'Compare:', 'neue, geänderte und fehlende Bauteile gegenüber GitHub': 'new, changed and missing parts compared with GitHub',
+  'Vergleichen:': 'Compare:', 'Neue, geänderte und fehlende Bauteile gegenüber GitHub': 'New, changed and missing parts compared with GitHub',
   'Unterschiede anzeigen …': 'Show differences …', 'Unterschiede anzeigen': 'Show differences', 'Unterschiede zwischen GitHub und diesem PC': 'Differences between GitHub and this PC',
   'Repository:': 'Repository:', '„Neu“ gibt es nur auf diesem PC, „Fehlt“ gibt es nur auf GitHub. Preise und Lagerbestände werden nicht verglichen.': '“New” exists only on this PC, “Missing” exists only on GitHub. Prices and stock are not compared.',
   'Auf GitHub liegt ein Stand, den dieser PC noch nicht geladen hat. „Fehlt“ kann deshalb auch heißen, dass ein Bauteil auf GitHub neu dazugekommen ist.': 'GitHub has a version this PC has not loaded yet. “Missing” can therefore also mean that a part was newly added on GitHub.',
@@ -995,4 +990,12 @@ I18N.build({
   'Qwen4 35B (Ollama, lokal)': 'Qwen4 35B (Ollama, local)',
   'Qwen4 35B mit Ollama, lokal auf dem eigenen PC': 'Qwen4 35B with Ollama, locally on your own PC',
   'Der Download hat etwa 37 GB, davon liegen beim Rechnen etwa 21 GB im Speicher. Empfohlen ist eine Grafikkarte mit mindestens 24 GB Speicher. Das Modell braucht Ollama ab Version 0.40.21. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.': 'The download is about 37 GB; about 21 GB of it are in memory while the model runs. A graphics card with at least 24 GB of memory is recommended. The model needs Ollama 0.40.21 or newer. Without a suitable graphics card, one part can take very long.',
+});
+
+// Ergänzungen 0.3.25: Karte „Library auf GitHub“ neu aufgeteilt
+I18N.build({
+  'Von GitHub laden': 'Load from GitHub', 'Auf GitHub hochladen': 'Upload to GitHub', 'Hochladen:': 'Upload:',
+  'Vor dem Laden fragt das Programm, ob deine eigenen Bauteile erhalten bleiben. Der Ordneraufbau im Repository spielt keine Rolle.': 'Before loading, the program asks whether to keep your own parts. The repository can have any folder structure.',
+  'Symbole, Footprints, 3D-Modelle, Datenblätter, Vorlagen und Zeichnungsblätter, ohne Preise und Lagerbestände': 'Symbols, footprints, 3D models, datasheets, templates and drawing sheets, without prices and stock',
+  'Zum Hochladen und Vergleichen bitte zuerst bei GitHub anmelden.': 'Please sign in to GitHub first to upload and compare.',
 });

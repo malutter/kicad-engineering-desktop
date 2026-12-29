@@ -1359,6 +1359,8 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 
 /* ================================================================ Library auf GitHub */
 .srow .s-main > .gh-url, .srow .s-main > .gh-repo { flex: 1; min-width: 0; max-width: 560px; }
+.gh-part { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 12px; }
+.gh-sec { margin: 0; font-size: 13px; font-weight: 650; }
 .gh-line { display: flex; justify-content: space-between; gap: 12px; margin: 2px 0 8px; }
 .gh-n { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .gh-bar { height: 6px; border-radius: 3px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; margin-bottom: 6px; }
