@@ -46,7 +46,7 @@ const GitHubLib = {
       invoke('github_repos').then(l => { this.repos = l; if (sel.value === target) fill(); }).catch(e => { note.textContent = String(e); note.hidden = false; });
     }
     const note = h('<div class="warn-text small gh-note" hidden></div>');
-    const part = (t, ...rows) => { const g = group(h(`<h3 class="gh-sec">${esc(t)}</h3>`), ...rows); g.classList.add('gh-part'); return g; };
+    const part = (t, ...rows) => group(h(`<h3 class="gh-sec">${esc(t)}</h3>`), ...rows);
     ui.sec('Library auf GitHub', 'laden und hochladen', [
       group(srow('GitHub-Konto:', who, log)),
       part('Von GitHub laden',
