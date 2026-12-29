@@ -12,10 +12,10 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.25
+## What's new in 0.3.26
 
-- **Library on GitHub:** the section in the settings has a new layout with separate parts for the account, loading and
-  uploading (see [Library on GitHub](#library-on-github)).
+- **Settings:** the page is wider in large windows (up to 980 instead of 900 pixels), so input fields are longer and
+  texts wrap less often.
 
 ## Getting started
 

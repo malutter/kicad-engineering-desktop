@@ -634,7 +634,7 @@ td.from-report, .pd-src-d.from-report .pd-src-pr, .pd-src-d.from-report .pd-src-
 .pal-foot { padding: 7px 16px; border-top: 1px solid var(--border); }
 
 /* Einstellungen */
-#page-settings.active { max-width: 900px; }
+#page-settings.active { max-width: 980px; }
 .set-card .set-body { padding: 6px 18px 16px; display: flex; flex-direction: column; gap: 8px; }
 .seg { display: inline-flex; background: var(--surface-3); border-radius: 9px; padding: 3px; }
 .seg button { border: 0; background: transparent; color: var(--muted); padding: 5px 14px; border-radius: 7px; cursor: pointer; font: 500 13px var(--font); }
