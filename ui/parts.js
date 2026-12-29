@@ -87,7 +87,7 @@ function isNonPart(p) {
 // Liefert true, wenn Bauteile vorhanden sind. need = 'lcsc': es muss auch etwas mit LCSC-Nummer geben (Preise und Lager)
 async function partsAvailable(need) {
   if (!Parts.all.length && App.lib) {     // inzwischen von außen hinzugefügt?
-    App.scan = await invoke('scan_library', { lib: App.lib });
+    App.scan = await invoke('scan_library', { lib: App.lib, now: dateNow() });
     Parts.load(App.scan);
     Overview.render();
   }
@@ -197,7 +197,11 @@ const PART_COLS = [
   { key: 'own', head: 'Eigenes Lager', w: 100, num: true, get: p => Lager.get(p), fmt: v => v < 0 ? '' : nf0.format(v) },
   { key: 'pkg', head: 'Package', w: 100, get: p => prop(p, 'Package') },
   { key: 'desc', head: 'Beschreibung', w: 260, get: p => partDesc(p) },
+  { key: 'created', head: 'Erstellt am', w: 125, get: p => prop(p, 'Created'), fmt: dateShow },
+  { key: 'modified', head: 'Geändert am', w: 125, get: p => prop(p, 'Modified'), fmt: dateShow },
 ];
+// in der Bauteiltabelle zunächst ausgeblendet, in „Bauteile verwalten“ sichtbar; die Auswahl gilt je Tabelle
+const PART_DATE_COLS = ['created', 'modified'];
 
 const Parts = {
   all: [],
@@ -225,6 +229,9 @@ const Parts = {
     this.grouped = (await Settings.get('PartsGrouped')) !== '0';
     try { this.colW = JSON.parse((await Settings.get('TauriPartsCols3')) || '{}') || {}; } catch { this.colW = {}; }
     try { this.hidden = new Set(JSON.parse((await Settings.get('TauriPartsHidden')) || '[]')); } catch { this.hidden = new Set(); }
+    let dates = [];
+    try { dates = JSON.parse((await Settings.get('TauriPartsDates')) || '[]') || []; } catch { /* Standard */ }
+    PART_DATE_COLS.forEach(k => { if (!dates.includes(k)) this.hidden.add(k); });
     try { this.order = JSON.parse((await Settings.get('TauriPartsOrder2')) || '[]') || []; } catch { this.order = []; }
     try { this.pdH = JSON.parse((await Settings.get('TauriPreviewHeight')) || '{}') || {}; } catch { this.pdH = {}; }
     el.appendChild(h(`<div class="card parts-card">
@@ -388,7 +395,8 @@ const Parts = {
   // sich die Standardreihenfolge geändert, eine früher gespeicherte wird deshalb nicht übernommen
   saveCols() {
     Settings.set('TauriPartsCols3', JSON.stringify(this.colW));
-    Settings.set('TauriPartsHidden', JSON.stringify([...this.hidden]));
+    Settings.set('TauriPartsHidden', JSON.stringify([...this.hidden].filter(k => !PART_DATE_COLS.includes(k))));
+    Settings.set('TauriPartsDates', JSON.stringify(PART_DATE_COLS.filter(k => !this.hidden.has(k))));
     Settings.set('TauriPartsOrder2', JSON.stringify(this.order));
   },
 
@@ -605,7 +613,7 @@ const Parts = {
       <div class="pd-prev"><div class="pd-img" id="pdSym"><span class="muted small">Symbol wird gezeichnet …</span></div><div class="pd-grip" data-k="sym"></div>
         <div class="pd-img" id="pdFp">${fp ? '<span class="muted small">Footprint wird gezeichnet …</span>' : '<span class="muted small">kein Footprint</span>'}</div><div class="pd-grip" data-k="fp"></div></div>
       <div class="pd-sec">Daten</div>
-      <div class="d-info pd-info"><div class="k">Status</div><div class="v pd-lc">${lcIcon(lcOf(p), lcSrc(p))}<span>${esc(lcOf(p) ? LIFECYCLE[lcOf(p)].label + ' – ' + LIFECYCLE[lcOf(p)].text : 'unbekannt')}</span>${lcSrc(p) ? `<span class="muted small">${esc(lcSrc(p))}</span>` : ''}</div>${lcStatusFor(p)}${field('Wert', prop(p, 'Value'))}${field('Gehäuse', prop(p, 'Package'))}${field('Footprint', fp)}${field('Beschreibung', partDesc(p))}</div>
+      <div class="d-info pd-info"><div class="k">Status</div><div class="v pd-lc">${lcIcon(lcOf(p), lcSrc(p))}<span>${esc(lcOf(p) ? LIFECYCLE[lcOf(p)].label + ' – ' + LIFECYCLE[lcOf(p)].text : 'unbekannt')}</span>${lcSrc(p) ? `<span class="muted small">${esc(lcSrc(p))}</span>` : ''}</div>${lcStatusFor(p)}${field('Wert', prop(p, 'Value'))}${field('Gehäuse', prop(p, 'Package'))}${field('Footprint', fp)}${field('Beschreibung', partDesc(p))}${field('Erstellt am', dateShow(prop(p, 'Created')))}${field('Geändert am', dateShow(prop(p, 'Modified')))}</div>
       <div class="pd-sec">Lager${srcs.length > 1 ? `<span class="pd-sec-n">${srcs.length}</span>` : ''}</div>
       <div class="pd-srcs">${srcs.map(sr => this.sourceHtml(sr, srcs)).join('')}</div>
       ${p._alt.length ? '' : '<div class="muted small">Keine 2. oder 3. Quelle eingetragen (wird im Library Desktop gepflegt).</div>'}

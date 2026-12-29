@@ -1,6 +1,6 @@
 [package]
 name = "kicad-engineering-desktop"
-version = "0.3.21"
+version = "0.3.22"
 description = "KiCad Engineering Desktop - Oberfläche (Tauri)"
 edition = "2021"
 
@@ -21,7 +21,7 @@ trash = "5"
 anthropic = { version = "0.5", default-features = false, features = ["native-tls"] }
 tokio = { version = "1", features = ["rt", "time", "macros"] }
 # andere Anbieter als Claude (aiapi.rs): Anfragen, Datenblattseiten als Bild
-reqwest = { version = "0.13", default-features = false, features = ["native-tls", "system-proxy"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "system-proxy", "stream"] }
 base64 = "0.23"
 hayro = "0.10"
 png = "0.18"
@@ -31,6 +31,9 @@ resvg = { version = "0.51", default-features = false }
 # Library über GitHub laden (ZIP) und hochladen (SHA-1 der Dateien wie in Git), siehe libsync.rs
 zip = { version = "9", default-features = false, features = ["deflate"] }
 sha1 = { version = "0.11", default-features = false }
+# Hochladen wie „git push“ (gitpush.rs): Dateien packen und in Stücken senden
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+futures-util = { version = "0.3", default-features = false }
 # Datenbank-Bibliotheken von KiCad (.kicad_dbl mit SQLite), siehe libmap.rs
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 

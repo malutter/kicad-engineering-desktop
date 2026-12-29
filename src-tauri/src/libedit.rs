@@ -1,5 +1,6 @@
 // Library Desktop: Symbole löschen, wiederherstellen, umbenennen, kopieren/verschieben, neue Bibliothek,
 // Bauteilstatus einzeln abfragen (LCSC und Mouser)
+use crate::dates;
 use crate::extra::{remove_prop, set_prop, top_symbols};
 use crate::{aipart, env, lifecycle};
 use serde::Serialize;
@@ -202,6 +203,9 @@ pub fn copy_symbol(
     let mut block = rename_block(&orig, symbol, &new_name);
     for k in remove {
         while remove_prop(&mut block, k) {}
+    }
+    if !mv {
+        dates::forget(&mut block); // eine Kopie ist ein neues Bauteil
     }
     let (props, private) = lifecycle::split(props);
     for (k, v) in &props {

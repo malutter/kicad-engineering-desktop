@@ -189,7 +189,7 @@ const App = {
       else if (page === 'docs') await this.loadReadme();
       else if (page === 'parts') {
         await Lager.load();
-        this.scan = await invoke('scan_library', { lib: this.lib });
+        this.scan = await invoke('scan_library', { lib: this.lib, now: dateNow() });
         Parts.load(this.scan);
         Overview.render();
         Usage.map = null; Hist.data = null;
@@ -308,7 +308,7 @@ const App = {
     try {
       await this.refreshOverview();
       await Lager.load();
-      this.scan = await invoke('scan_library', { lib: this.lib });
+      this.scan = await invoke('scan_library', { lib: this.lib, now: dateNow() });
       Parts.load(this.scan);
       Overview.render();
       if (!Projects.root || !P.same(Projects.root, this.projectsRoot)) await Projects.setRoot(this.projectsRoot);

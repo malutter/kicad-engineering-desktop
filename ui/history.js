@@ -141,7 +141,7 @@ const ActionHistory = {
     if (typeof StockMeta !== 'undefined') await StockMeta.load().catch(() => {});
     if (typeof LibTrash !== 'undefined') await LibTrash.load().catch(() => {});
     if (typeof LibDesk !== 'undefined' && LibDesk.built) { await LibDesk.afterChange(''); }
-    else { await Lager.load(); App.scan = await invoke('scan_library', { lib: App.lib }); Parts.load(App.scan); Overview.render(); }
+    else { await Lager.load(); App.scan = await invoke('scan_library', { lib: App.lib, now: dateNow() }); Parts.load(App.scan); Overview.render(); }
     Parts.svgCache = {};
     if (App.page === 'parts' && Parts.detail) Parts.renderDetail(Parts.cur);
   },

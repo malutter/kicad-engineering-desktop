@@ -483,7 +483,6 @@ I18N.build({
 I18N.build({
   'Kostengrenze:': 'Cost limit:', 'US-Dollar pro Bauteil': 'US dollars per part', 'Kostengrenze pro Bauteil: {0}': 'Cost limit per part: {0}',
   'Bitte einen Betrag zwischen 0.10 und 100 US-Dollar eintragen.': 'Please enter an amount between 0.10 and 100 US dollars.',
-  'Anfragen an Claude Opus 5.6 bewahrt Anthropic 30 Tage auf.': 'Anthropic keeps requests to Claude Opus 5.6 for 30 days.',
   'Sucht ähnliche Bauteile und Footprints': 'Looking for similar parts and footprints', 'Vorlage: {0}': 'Template: {0}', 'Die Vorlage passt nicht, vollständiger Ablauf': 'The template does not fit, using the full process',
   'Datenblatt: {0} von {1} Seiten ausgewählt': 'Datasheet: {0} of {1} pages selected', 'Sucht im Datenblatt: {0}': 'Searching the datasheet: {0}',
 });
@@ -523,9 +522,7 @@ I18N.build({
 
 // Ergänzungen 0.3.4: Claude Haiku für fehlende Felder
 I18N.build({
-  'Haiku für fehlende Felder, Opus für selbst gezeichnete Footprints, sonst Sonnet': 'Haiku for missing fields, Opus for footprints drawn from scratch, otherwise Sonnet',
   '{0} je Million Token Eingabe / Ausgabe, über {1} Token je Anfrage das {2}-Fache': '{0} per million tokens input / output, {2} times that above {1} tokens per request',
-  'Claude Haiku kommt nicht zum Ziel, Claude Sonnet übernimmt': 'Claude Haiku did not succeed, Claude Sonnet takes over',
   'Claude Haiku übernimmt damit auch ICs und das Zeichnen. Bitte dort Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.': 'Claude Haiku then also handles ICs and drawing. For these, please compare pinout and footprint in the preview with the datasheet especially carefully.',
 });
 
@@ -550,7 +547,7 @@ I18N.build({
   'Änderung noch offen': 'Change still open', 'Der eingegebene Änderungswunsch ist noch nicht umgesetzt. Den Entwurf trotzdem so speichern, wie er jetzt ist?': 'The change you entered has not been carried out yet. Save the draft as it is now anyway?', 'So speichern': 'Save as is',
   'Geändert: Belegung der Pins {0}. Bitte mit dem Datenblatt vergleichen.': 'Changed: assignment of pins {0}. Please compare with the datasheet.',
   // Einstellungen
-  'Automatisch': 'Automatic', 'Kostenhistorie …': 'Cost history …', 'Kostenhistorie': 'Cost history', 'Die letzten Abfragen an die KI, höchstens 500, neueste zuerst. Die Beträge sind aus den Token geschätzt.': 'The latest AI requests, up to 500, newest first. The amounts are estimated from the tokens.',
+  'Kostenhistorie …': 'Cost history …', 'Kostenhistorie': 'Cost history', 'Die letzten Abfragen an die KI, höchstens 500, neueste zuerst. Die Beträge sind aus den Token geschätzt.': 'The latest AI requests, up to 500, newest first. The amounts are estimated from the tokens.',
   'Noch keine Abfragen aufgezeichnet.': 'No requests recorded yet.', 'Zeit': 'Time', 'Vorgang': 'Task', 'Bauteil': 'Part', 'Modell': 'Model', 'Token': 'Tokens', 'Kosten': 'Cost', 'Ergebnis': 'Result', 'Änderung': 'Change', 'fertig': 'done',
   'Summe der Abfragen:': 'Total of the requests:',
   // Editoren von KiCad
@@ -635,7 +632,6 @@ I18N.build({
 // Ergänzungen 0.3.11: Kimi, Mistral und Gemini
 I18N.build({
   'KI-Modell für Bauteile mit KI': 'AI model for parts with AI',
-  'Automatisch (Claude)': 'Automatic (Claude)',
   'Abrechnung:': 'Billing:',
   'So geht’s:': 'How to:',
   'Limits öffnen': 'Open limits',
@@ -701,22 +697,14 @@ I18N.build({
   '{0} lehnt die Websuche ab, weiter ohne Websuche': '{0} rejects the web search, continuing without it',
 });
 
-// Ergänzungen 0.3.13: kostenlose Modelle über OpenRouter und Ollama, gestörte Inhaltsprüfung bei NVIDIA
+// Ergänzungen 0.3.13: kostenlose Modelle über Ollama, gestörte Inhaltsprüfung bei NVIDIA
 I18N.build({
-  'Gemma 4 ist dort kostenlos, mit einem Limit pro Tag.': 'Gemma 4 is free there, with a daily limit.',
-  'Bei OpenRouter ein kostenloses Konto anlegen. Guthaben ist nicht nötig.': 'Create a free account at OpenRouter. No credits are needed.',
-  'API-Schlüssel bei OpenRouter öffnen': 'Open API keys at OpenRouter',
-  'Dort einen neuen Schlüssel anlegen und gleich kopieren.': 'Create a new key there and copy it right away.',
-  'Kostenlos sind 20 Anfragen pro Minute und 50 pro Tag, ein Bauteil braucht mehrere. Der kostenlose Zugang verlangt je nach Anbieter, dass er die gesendeten Daten verwenden darf. Das lässt sich in den Datenschutz-Einstellungen von OpenRouter erlauben oder sperren.': '20 requests per minute and 50 per day are free, and one part needs several. Depending on the provider, free access requires that it may use the data sent. You can allow or block this in the privacy settings of OpenRouter.',
   'Ollama installieren. Das Programm startet es bei Bedarf selbst, ohne Fenster.': 'Install Ollama. The program starts it when needed, without a window.',
   'Ollama herunterladen': 'Download Ollama',
   'In der Eingabeaufforderung das Modell laden:': 'Download the model in the command prompt:',
   'Mit „Verbindung prüfen“ testen. Ollama lädt das Modell dabei in den Speicher, das kann einige Minuten dauern.': 'Test it with “Check connection”. Ollama loads the model into memory, which can take a few minutes.',
   'Der Download hat etwa {0} GB. Empfohlen ist eine Grafikkarte mit mindestens {1} GB Speicher. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.': 'The download is about {0} GB. A graphics card with at least {1} GB of memory is recommended. Without a suitable graphics card, one part can take very long.',
-  'Gemma 4 über OpenRouter': 'Gemma 4 through OpenRouter',
-  '20 Anfragen pro Minute und 50 pro Tag, ein Bauteil braucht mehrere': '20 requests per minute and 50 per day; one part needs several',
-  'Schneller Einstieg: Konto ohne Guthaben anlegen, Schlüssel eintragen, fertig.': 'Quick start: create an account without credits and enter the key.',
-  'Gemma 4 auf dem eigenen PC mit Ollama': 'Gemma 4 on your own PC with Ollama',
+  'Gemma 4 mit Ollama, lokal auf dem eigenen PC': 'Gemma 4 with Ollama, locally on your own PC',
   'keine Limits, Download 8 bis 20 GB, braucht eine gute Grafikkarte': 'no limits, 8 to 20 GB download, needs a good graphics card',
   'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.': 'No account and no key. Datasheets and input stay on the PC.',
   'Gemini über Google AI Studio': 'Gemini through Google AI Studio',
@@ -727,8 +715,6 @@ I18N.build({
   'Derzeit unzuverlässig: NVIDIA lehnt viele Anfragen mit Bildern ab, dann fehlen die Zeichnungen aus dem Datenblatt.': 'Unreliable at the moment: NVIDIA rejects many requests with images, and the drawings from the datasheet are then missing.',
   'Die Inhaltsprüfung von {0} blockiert die Anfrage': 'The content screening of {0} blocks the request',
   '{0} prüft Anfragen auf unerlaubte Inhalte. Diese Prüfung ist gestört oder hat die Anfrage fälschlich abgelehnt. Am Schlüssel und an deiner Eingabe liegt es nicht. Bitte in den Einstellungen ein Modell eines anderen Anbieters wählen.': '{0} screens requests for prohibited content. This screening is down or has wrongly rejected the request. Your key and your input are not the cause. Please choose a model from another provider in the settings.',
-  'Der Datenschutz im Konto sperrt das Modell': 'The privacy settings of the account block the model',
-  'Die Datenschutz-Einstellungen im Konto bei {0} lassen den kostenlosen Zugang nicht zu. Sie lassen sich unter openrouter.ai/settings/privacy ändern.': 'The privacy settings of the {0} account do not allow free access. You can change them at openrouter.ai/settings/privacy.',
   'Das Modell ist noch nicht geladen': 'The model has not been downloaded yet',
   'Ollama kennt das Modell auf diesem PC nicht. Der Befehl zum Laden steht in den Einstellungen unter „KI-Zugriff“.': 'Ollama does not have this model on this PC. The download command is shown in the settings under “AI access”.',
   'Der Speicher reicht für das Modell nicht': 'Not enough memory for the model',
@@ -753,13 +739,6 @@ I18N.build({
   'Die KI kannte nur den Text des Datenblatts, die Zeichnungen fehlten. Bitte Gehäuse und Maße mit dem Datenblatt vergleichen.': 'The AI only had the text of the datasheet, the drawings were missing. Please compare package and dimensions with the datasheet.',
 });
 
-// Ergänzungen 0.3.14: ausgelastetes kostenloses Modell, Speicher von Ollama
-I18N.build({
-  'Das kostenlose Modell ist ausgelastet': 'The free model is busy',
-  'Den kostenlosen Zugang zu diesem Modell teilen sich bei {0} viele Nutzer, und er ist gerade ausgelastet. Dein eigenes Limit ist nicht erreicht, und den Schlüssel hat {0} angenommen. Bitte später erneut versuchen oder ein anderes Modell wählen.': 'Many users share the free access to this model at {0}, and it is busy at the moment. Your own limit has not been reached, and {0} accepted the key. Please try again later or choose a different model.',
-  'Das kostenlose Modell bei {0} ist gerade ausgelastet, neuer Versuch in {1} Sekunden': 'The free model at {0} is busy at the moment, trying again in {1} seconds',
-});
-
 // Ergänzungen 0.3.15: Ollama im Hintergrund starten, eigene Dateien für die KI, Abgabe im festen Format
 I18N.build({
   'Ollama ist nicht installiert': 'Ollama is not installed',
@@ -772,8 +751,8 @@ I18N.build({
   'Die Abgabe der KI war nicht lesbar, neuer Versuch in einem festen Format': 'The data from the AI could not be read, trying again in a fixed format',
   'Antwortet Ollama nicht, startet das Programm es unsichtbar im Hintergrund. Danach läuft es weiter, damit auch andere Programme es nutzen können.': 'If Ollama does not respond, the program starts it invisibly in the background. It keeps running afterwards so that other programs can use it.',
   'Das Modell belegt nur während eines Auftrags oder einer Prüfung Speicher. Danach, bei Abbruch und während einer Rückfrage an dich wird es entladen.': 'The model only uses memory during a job or a check. It is unloaded afterwards, after cancelling and while the program waits for your answer to a question.',
-  'Ministral 3 14B auf dem eigenen PC mit Ollama': 'Ministral 3 14B on your own PC with Ollama',
-  'Qwen3-VL 8B auf dem eigenen PC mit Ollama': 'Qwen3-VL 8B on your own PC with Ollama',
+  'Ministral 3 14B mit Ollama, lokal auf dem eigenen PC': 'Ministral 3 14B with Ollama, locally on your own PC',
+  'Qwen3-VL 8B mit Ollama, lokal auf dem eigenen PC': 'Qwen3-VL 8B with Ollama, locally on your own PC',
   'keine Limits, Download etwa {0} GB, Grafikkarte mit {1} GB empfohlen': 'no limits, download of about {0} GB, graphics card with {1} GB recommended',
   'Eigene Dateien:': 'Your own files:',
   'Dateien hinzufügen …': 'Add files …',
@@ -959,7 +938,6 @@ I18N.build({
   'Der Zugriffstoken ist ungültig.': 'The access token is invalid.',
   'Der Bibliotheksordner enthält keine Unterordner „symbols“ und „footprints“.': 'The library folder has no subfolders “symbols” and “footprints”.',
   'Das Repository enthält zu viele Dateien.': 'The repository has too many files.',
-  'Die Datei {0} ist zu groß für GitHub (mehr als 95 MB).': 'The file {0} is too large for GitHub (more than 95 MB).',
   'Die Library oder das Repository hat sich inzwischen geändert. Bitte die Änderungen neu ansehen.': 'The library or the repository has changed in the meantime. Please review the changes again.',
   'Unerwartete Antwort von GitHub.': 'Unexpected answer from GitHub.',
   'Auf GitHub ist inzwischen ein neuer Stand. Bitte die Änderungen neu ansehen.': 'GitHub has a new version in the meantime. Please review the changes again.',
@@ -977,4 +955,31 @@ I18N.build({
   'Die Symbolbibliothek {0} ließ sich nicht zusammenführen. Es wurde nichts geändert.': 'The symbol library {0} could not be merged. Nothing was changed.',
   'Eine Datei der Library ist gerade in Benutzung, es wurde nichts geändert. Bitte KiCad und geöffnete Datenblätter schließen und erneut versuchen.': 'A file of the library is in use, nothing was changed. Please close KiCad and open datasheets and try again.',
   'Die Library konnte nicht ausgetauscht und nicht vollständig zurückgesetzt werden. Der bisherige Stand liegt in {0}.': 'The library could not be swapped and not fully restored. The previous state is in {0}.',
+});
+
+// Ergänzungen 0.3.22: Unterschiede zu GitHub, Hochladen großer Dateien, Rückfrage vor dem Ersetzen, Zeiten der Bauteile
+I18N.build({
+  'Erstellt am': 'Created', 'Geändert am': 'Last changed',
+  'Gemma 4 12B (Ollama, lokal)': 'Gemma 4 12B (Ollama, local)', 'Gemma 4 31B (Ollama, lokal)': 'Gemma 4 31B (Ollama, local)',
+  'Ministral 3 14B (Ollama, lokal)': 'Ministral 3 14B (Ollama, local)', 'Qwen3-VL 8B (Ollama, lokal)': 'Qwen3-VL 8B (Ollama, local)',
+  'Gemma 4 12B (lokal), Ministral 3 14B (lokal), Qwen3-VL 8B (lokal), Gemma 4 31B (lokal)': 'Gemma 4 12B (local), Ministral 3 14B (local), Qwen3-VL 8B (local), Gemma 4 31B (local)',
+  'Vergleichen:': 'Compare:', 'neue, geänderte und fehlende Bauteile gegenüber GitHub': 'new, changed and missing parts compared with GitHub',
+  'Unterschiede anzeigen …': 'Show differences …', 'Unterschiede anzeigen': 'Show differences', 'Unterschiede zwischen GitHub und diesem PC': 'Differences between GitHub and this PC',
+  'Repository:': 'Repository:', '„Neu“ gibt es nur auf diesem PC, „Fehlt“ gibt es nur auf GitHub. Preise und Lagerbestände werden nicht verglichen.': '“New” exists only on this PC, “Missing” exists only on GitHub. Prices and stock are not compared.',
+  'Auf GitHub liegt ein Stand, den dieser PC noch nicht geladen hat. „Fehlt“ kann deshalb auch heißen, dass ein Bauteil auf GitHub neu dazugekommen ist.': 'GitHub has a version this PC has not loaded yet. “Missing” can therefore also mean that a part was newly added on GitHub.',
+  'Neu': 'New', 'Fehlt': 'Missing', 'fehlt': 'missing', 'Status geändert': 'Status changed', 'Weitere Dateien': 'Other files',
+  'auf GitHub': 'on GitHub', 'auf diesem PC': 'on this PC', 'leer': 'empty', 'Status {0}. Quelle': 'Status source {0}',
+  'Umbenannt oder verschoben, auf GitHub:': 'Renamed or moved, on GitHub:', 'Zeichnung oder Pins des Symbols geändert': 'Drawing or pins of the symbol changed',
+  'verwendet von {0} Bauteilen': 'used by {0} parts',
+  'Bei 1 Bauteil unterscheiden sich nur „Erstellt am“ oder „Geändert am“.': 'For 1 part only “Created” or “Last changed” differs.',
+  'Bei {0} Bauteilen unterscheiden sich nur „Erstellt am“ oder „Geändert am“.': 'For {0} parts only “Created” or “Last changed” differs.',
+  'Keine Unterschiede: Auf GitHub liegt der Stand dieses PCs.': 'No differences: GitHub has the version of this PC.', 'Nichts gefunden': 'Nothing found',
+  'Bauteile werden verglichen': 'Comparing parts', 'Dateien werden gepackt': 'Packing files', 'Dateien werden übertragen': 'Transferring files', 'GitHub prüft die Dateien': 'GitHub is checking the files',
+  'GitHub nimmt keine Datei über 100 MB an. Diese Dateien bleiben nur auf diesem PC:': 'GitHub accepts no file over 100 MB. These files stay on this PC only:',
+  'GitHub hat die Dateien nicht angenommen: {0}': 'GitHub did not accept the files: {0}', 'GitHub hat die Änderungen abgelehnt: {0}': 'GitHub rejected the changes: {0}',
+  'Zwischendatei für das Hochladen: {0}': 'Temporary file for the upload: {0}',
+  'Lokale Library wirklich ersetzen?': 'Really replace the local library?', 'Löschen und ersetzen': 'Delete and replace',
+  'Alle Library-Daten auf diesem PC werden gelöscht und durch die Daten von GitHub ersetzt.': 'All library data on this PC will be deleted and replaced by the data from GitHub.',
+  'Das betrifft Symbole, Footprints, 3D-Modelle, Datenblätter, Vorlagen und Zeichnungsblätter. Bauteile, die es nur auf diesem PC gibt, sind danach nicht mehr in der Library.': 'This affects symbols, footprints, 3D models, datasheets, templates and drawing sheets. Parts that exist only on this PC are no longer in the library afterwards.',
+  'Der bisherige Stand kommt in den Windows-Papierkorb. Ist er dafür zu groß, bleibt er in einem Ordner in der Library liegen.': 'The previous state goes to the Windows Recycle Bin. If it is too large for it, it stays in a folder inside the library.',
 });

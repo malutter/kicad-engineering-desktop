@@ -40,16 +40,17 @@ const GitHubLib = {
 
     const sel = h('<select class="field gh-repo" id="ghRepo"></select>');
     const up = btn('upload', 'Hochladen …', () => this.upload(sel.value));
+    const cmp = btn('duplicate', 'Unterschiede anzeigen …', () => this.showDiff(sel.value));
     const neu = btn('plus', 'Neues Repository …', () => this.create());
     const fill = () => {
       const list = this.repos || [];
       const names = target && !list.some(r => r.name === target) ? [{ name: target }, ...list] : list;
       sel.innerHTML = `<option value="">Repository auswählen …</option>${names.map(r => `<option value="${esc(r.name)}" data-no-i18n${r.name === target ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}`;
-      up.disabled = !sel.value;
+      up.disabled = cmp.disabled = !sel.value;
     };
     fill();
     sel.onchange = async () => {
-      up.disabled = $('input', auto).disabled = !sel.value;
+      up.disabled = cmp.disabled = $('input', auto).disabled = !sel.value;
       await Settings.set('GitHubUploadRepo', sel.value);
       // für ein neues Ziel gilt die Erlaubnis zum automatischen Hochladen nicht weiter
       if (this.auto) { await this.setAuto(false); this.redraw(); }
@@ -70,7 +71,7 @@ const GitHubLib = {
       group(srow('Library von GitHub:', src, load)),
       group(
         srow('GitHub-Konto:', who, log),
-        ...(acc.user ? [srow('Hochladen nach:', sel, up), srow('', [], neu), wide(srow('', auto))] : []),
+        ...(acc.user ? [srow('Hochladen nach:', sel, up), srow('Vergleichen:', say('neue, geänderte und fehlende Bauteile gegenüber GitHub'), cmp), srow('', [], neu), wide(srow('', auto))] : []),
       ),
       note,
       h(`<div class="hint-text">${paras('Das Repository kann beliebig aufgebaut sein: Das Programm sucht Symbole, Footprints, 3D-Modelle und Datenblätter selbst heraus und ordnet sie zu.', 'Beim Laden wählst du, ob die Library von GitHub die lokale ersetzt oder ob deine eigenen Bauteile dabei erhalten bleiben.', 'Hochgeladen werden Symbole, Footprints, 3D-Modelle, Datenblätter, Vorlagen und Zeichnungsblätter. Preise und Lagerbestände bleiben auf diesem PC.')}</div>`),
@@ -104,7 +105,7 @@ const GitHubLib = {
     if (!this.win) return;
     const t = $('.gh-t', this.win), bar = $('.gh-bar', this.win);
     if (t.dataset.t !== p.text) { t.dataset.t = p.text; t.textContent = p.text; }
-    const mb = p.text === 'Library wird heruntergeladen';
+    const mb = ['Library wird heruntergeladen', 'Dateien werden gepackt', 'Dateien werden übertragen'].includes(p.text);
     $('.gh-n', this.win).textContent = p.total ? (mb ? `${sizeText(p.done)} / ${sizeText(p.total)}` : `${p.done} / ${p.total}`) : p.done ? sizeText(p.done) : '';
     bar.classList.toggle('open', !p.total);
     $('i', bar).style.width = p.total ? `${Math.min(100, p.done / p.total * 100)}%` : '';
@@ -168,6 +169,9 @@ const GitHubLib = {
       buttons: [{ label: 'Integrieren', value: 'merge', primary: true }, { label: 'Ersetzen', value: 'replace', danger: true }, { label: 'Abbrechen', value: null }],
     });
     if (!how) return;
+    if (how === 'replace' && !await askHtml(`<div class="d-p"><b>${esc('Alle Library-Daten auf diesem PC werden gelöscht und durch die Daten von GitHub ersetzt.')}</b></div>${paras('Das betrifft Symbole, Footprints, 3D-Modelle, Datenblätter, Vorlagen und Zeichnungsblätter. Bauteile, die es nur auf diesem PC gibt, sind danach nicht mehr in der Library.',
+      'Der bisherige Stand kommt in den Windows-Papierkorb. Ist er dafür zu groß, bleibt er in einem Ordner in der Library liegen.')}<div class="d-p" data-no-i18n><span class="mono small">${esc(App.lib)}</span></div>`,
+      { title: 'Lokale Library wirklich ersetzen?', yes: 'Löschen und ersetzen', no: 'Abbrechen', kind: 'warning', danger: true, defaultNo: true })) return;
     const x = await this.run('Library von GitHub laden', 'Stand auf GitHub wird abgefragt', () => invoke('library_import', { lib: App.lib, url, merge: how === 'merge' }));
     if (x.e) {
       if (this.cancelled(x.e)) status('Laden abgebrochen, nichts geändert');
@@ -229,6 +233,68 @@ const GitHubLib = {
     }
   },
 
+  // ------------------------------------------------------------ Unterschiede
+  async showDiff(repo) {
+    if (!repo || await this.blocked()) return;
+    const x = await this.run('Unterschiede anzeigen', 'Stand auf GitHub wird abgefragt', () => invoke('library_diff', { lib: App.lib, repo }));
+    if (x.e) {
+      if (!this.cancelled(x.e)) msg.error('Der Vergleich mit GitHub hat nicht geklappt:\n' + x.e);
+      return;
+    }
+    const d = x.r, p = d.plan;
+    const isSt = f => /^Lifecycle( [23])?$/.test(f.name);
+    const has = { new: r => r.kind === 'new', missing: r => r.kind === 'missing', changed: r => r.kind === 'changed', status: r => r.fields.some(isSt) };
+    const tabs = [['all', 'Alle', d.rows.length + d.files.length], ['new', 'Neu', d.rows.filter(has.new).length], ['missing', 'Fehlt', d.rows.filter(has.missing).length], ['changed', 'Geändert', d.rows.filter(has.changed).length],
+      ['status', 'Status geändert', d.rows.filter(has.status).length], ['files', 'Weitere Dateien', d.files.length]];
+    const KIND = { new: ['ok', 'neu'], missing: ['warn', 'fehlt'], changed: ['info', 'geändert'] };
+    const WHAT = { symbols: 'Symbolbibliothek', footprint: 'Footprint', model: '3D-Modell', datasheet: 'Datenblatt', other: 'Datei' };
+    const pill = k => `<span class="pill ${KIND[k][0]}">${esc(KIND[k][1])}</span>`;
+    const file = f => `<div class="gh-df">${pill(f.kind)}<span>${esc(WHAT[f.what] || WHAT.other)}</span><span class="mono small" data-no-i18n>${esc(f.path)}</span>${f.used.length > 3 ? `<span class="muted small">${esc(`verwendet von ${f.used.length} Bauteilen`)}</span>` : ''}</div>`;
+    // Status zuerst, in der Schreibweise des Programms
+    const val = (f, v) => isSt(f) ? (v ? lcLabel(lcNorm(v)) || v : 'unbekannt') : v;
+    const name = f => f.name === 'Lifecycle' ? 'Status' : isSt(f) ? `Status ${f.name.slice(-1)}. Quelle` : f.name;
+    const row = r => {
+      const fields = r.fields.slice().sort((a, b) => isSt(b) - isSt(a));
+      const info = [r.value !== r.symbol ? r.value : '', r.mpn !== r.symbol ? r.mpn : '', r.lcsc].filter(Boolean).join(' · ');
+      return `<div class="gh-dr"><div class="gh-dh">${pill(r.kind)}<b data-no-i18n>${esc(r.symbol)}</b><span class="muted small" data-no-i18n>${esc(r.library)}</span><span class="muted small gh-di" data-no-i18n>${esc(info)}</span></div>
+        ${r.from ? `<div class="gh-dn"><span>Umbenannt oder verschoben, auf GitHub:</span> <span data-no-i18n>${esc(r.from)}</span></div>` : ''}
+        ${fields.length ? `<table class="gh-dt"><thead><tr><th>Merkmal</th><th>auf GitHub</th><th>auf diesem PC</th></tr></thead><tbody>${fields.map(f => `<tr${isSt(f) ? ' class="st"' : ''}><td${isSt(f) ? '' : ' data-no-i18n'}>${esc(name(f))}</td>${[f.old, f.new].map(v => { const t = val(f, v); return t ? `<td${isSt(f) ? '' : ' data-no-i18n'}>${esc(t)}</td>` : '<td class="muted">leer</td>'; }).join('')}</tr>`).join('')}</tbody></table>` : ''}
+        ${r.drawing ? '<div class="gh-dn">Zeichnung oder Pins des Symbols geändert</div>' : ''}${r.files.map(file).join('')}</div>`;
+    };
+    const nothing = !d.rows.length && !d.files.length;
+    const el = h(`<div class="gh-plan gh-diff">
+      ${p.moved_on || !p.known && p.changed.length + p.deleted.length ? `<div class="ai-chk warn">${icon('alert')}<span>Auf GitHub liegt ein Stand, den dieser PC noch nicht geladen hat. „Fehlt“ kann deshalb auch heißen, dass ein Bauteil auf GitHub neu dazugekommen ist.</span></div>` : ''}
+      <div class="gh-tabs"><div class="seg">${tabs.map(([k, t, n]) => `<button data-k="${k}"${n || k === 'all' ? '' : ' disabled'}><span>${esc(t)}</span> <span class="muted" data-no-i18n>${n}</span></button>`).join('')}</div>
+        <div class="search-field"><span data-icon="search"></span><input class="field" placeholder="Suchen …" spellcheck="false"></div></div>
+      <div class="gh-list" tabindex="0"></div>
+      ${d.dates_only ? `<div class="muted small">${esc(d.dates_only === 1 ? 'Bei 1 Bauteil unterscheiden sich nur „Erstellt am“ oder „Geändert am“.' : `Bei ${d.dates_only} Bauteilen unterscheiden sich nur „Erstellt am“ oder „Geändert am“.`)}</div>` : ''}
+      ${p.too_big.length ? `<div class="muted small"><span>GitHub nimmt keine Datei über 100 MB an. Diese Dateien bleiben nur auf diesem PC:</span> <span class="mono" data-no-i18n>${p.too_big.map(esc).join(', ')}</span></div>` : ''}</div>`);
+    let tab = 'all', find = '';
+    const list = $('.gh-list', el);
+    const text = new Map([...d.rows, ...d.files].map(r => [r, JSON.stringify(r).toLowerCase()]));
+    const MAX = 400;
+    const draw = () => {
+      $$('.gh-tabs button', el).forEach(b => b.classList.toggle('on', b.dataset.k === tab));
+      const ok = r => !find || find.split(/\s+/).every(w => text.get(r).includes(w));
+      const rows = tab === 'files' ? [] : d.rows.filter(r => (tab === 'all' || has[tab](r)) && ok(r));
+      const files = tab === 'files' || tab === 'all' ? d.files.filter(ok) : [];
+      const all = [...rows.map(r => [row, r]), ...files.map(f => [file, f])];
+      list.innerHTML = all.length ? `${rows.slice(0, MAX).map(row).join('')}${files.length && rows.length < MAX ? `<div class="gh-h"><b>Weitere Dateien</b></div>${files.slice(0, MAX - rows.length).map(file).join('')}` : ''}${all.length > MAX ? `<div class="muted small">${esc(`und ${all.length - MAX} weitere`)}</div>` : ''}`
+        : `<div class="empty">${esc(nothing ? 'Keine Unterschiede: Auf GitHub liegt der Stand dieses PCs.' : 'Nichts gefunden')}</div>`;
+      list.scrollTop = 0;
+    };
+    $$('.gh-tabs button', el).forEach(b => { b.onclick = () => { tab = b.dataset.k; draw(); }; });
+    $('input', el).oninput = e => { find = e.target.value.trim().toLowerCase(); draw(); };
+    draw();
+    const n = p.added.length + p.changed.length + p.deleted.length;
+    const go = await dialog({
+      kind: 'info', title: 'Unterschiede zwischen GitHub und diesem PC', wide: true, extra: el, cls: 'gh-dlg gh-diffdlg', defaultValue: false,
+      html: `<div><span>Repository:</span> <b data-no-i18n>${esc(p.repo)}</b> <span class="muted small" data-no-i18n>${esc(p.branch)}</span></div><div class="muted small">„Neu“ gibt es nur auf diesem PC, „Fehlt“ gibt es nur auf GitHub. Preise und Lagerbestände werden nicht verglichen.</div>`,
+      buttons: [...(n ? [{ label: 'Hochladen …', value: true }] : []), { label: 'Schließen', value: false, primary: true }],
+    });
+    if (go) await this.upload(repo);
+  },
+
   // ------------------------------------------------------------ Hochladen
   // true: auf GitHub ist danach der Stand dieses PCs
   async upload(repo) {
@@ -239,6 +305,10 @@ const GitHubLib = {
       return false;
     }
     const p = x.r, n = p.added.length + p.changed.length + p.deleted.length;
+    if (!n && p.too_big.length) {
+      dialog({ kind: 'warning', title: 'Library hochladen', html: `${paras('Auf GitHub liegt schon der aktuelle Stand.', 'GitHub nimmt keine Datei über 100 MB an. Diese Dateien bleiben nur auf diesem PC:')}<div class="d-p mono small" data-no-i18n>${p.too_big.map(esc).join('<br>')}</div>` });
+      return true;
+    }
     if (!n) {
       await invoke('library_upload', { lib: App.lib, repo, id: p.id, message: '' }).catch(e => console.warn(e));
       msg.info('Auf GitHub liegt schon der aktuelle Stand.');
@@ -266,9 +336,10 @@ const GitHubLib = {
     const list = (t, l, cls) => l.length ? `<div class="gh-h"><span class="pill ${cls}">${esc(`${l.length} ${t}`)}</span></div>${l.slice(0, 300).map(f => `<div class="mono small gh-f" data-no-i18n>${esc(f)}</div>`).join('')}${l.length > 300 ? `<div class="muted small">${esc(`und ${l.length - 300} weitere`)}</div>` : ''}` : '';
     const warn = [
       p.moved_on || !p.known && p.changed.length + p.deleted.length ? 'Auf GitHub liegt ein Stand, den dieser PC noch nicht geladen hat. Das Hochladen ersetzt ihn bei den unten genannten Dateien. Sollen diese Änderungen erhalten bleiben, bitte zuerst laden und integrieren.' : '',
+      p.too_big.length ? 'GitHub nimmt keine Datei über 100 MB an. Diese Dateien bleiben nur auf diesem PC:' : '',
       p.foreign ? 'In diesem Repository gibt es noch keine Library, aber andere Dateien. Ist es das richtige?' : '',
     ].filter(Boolean);
-    const el = h(`<div class="gh-plan">${warn.map(t => `<div class="ai-chk warn">${icon('alert')}<span>${esc(t)}</span></div>`).join('')}
+    const el = h(`<div class="gh-plan">${warn.map(t => `<div class="ai-chk warn">${icon('alert')}<span>${esc(t)}${/über 100 MB/.test(t) ? `<br><span class="mono small" data-no-i18n>${p.too_big.map(esc).join('<br>')}</span>` : ''}</span></div>`).join('')}
       <div class="gh-list">${list('gelöscht', p.deleted, 'warn')}${list('geändert', p.changed, 'info')}${list('neu', p.added, 'ok')}</div>
       <label class="gh-msg"><span class="muted small">Beschreibung der Änderung</span><input class="field" maxlength="200" spellcheck="false" data-no-i18n value="${esc(this.message(p))}"></label></div>`);
     const ok = await dialog({

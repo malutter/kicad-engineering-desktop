@@ -26,7 +26,6 @@ pub struct Context {
     pub order: Order,
     pub sheet_pages: usize,
     pub texts: Vec<String>, // Text des Datenblatts je Seite
-    pub model: &'static ai::Model,
     pub chosen: Option<&'static ai::Model>, // vom Nutzer für dieses Bauteil gewählt
     pub english: bool,
     pub usd: f64, // Kosten des Bauteils bisher, auch für erfolglose Änderungen
@@ -689,9 +688,7 @@ pub fn run(meter: &mut Meter, ctx: &mut Context, old: &Draft, wish: &str, base_u
         return Err(err("declined", "Bitte den Wunsch in höchstens 2000 Zeichen beschreiben."));
     }
     meter.step("start", "run", "");
-    // Einstellung zuerst; bei automatischer Wahl das Claude-Modell der Neuanlage, zum Zeichnen aber nicht Haiku
-    let auto = if ctx.model.id == ai::LIGHT.id || !ctx.model.claude() { ai::NORMAL } else { ctx.model };
-    let m = ctx.chosen.or_else(ai::fixed_model).unwrap_or(auto);
+    let m = ctx.chosen.unwrap_or_else(ai::current);
     m.provider().check_key()?;
     ctx.order.stage = ai::work_dir().join(meter.id.to_string()).join("stage");
     let fp = staged_footprint(old).map_err(|e| err("file", e))?;

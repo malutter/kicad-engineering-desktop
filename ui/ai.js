@@ -35,15 +35,6 @@ const AI_PROVIDERS = {
     ],
     note: 'Kostenlos sind nur wenige Anfragen pro Minute und Tag möglich, ein Bauteil braucht mehrere. Beim Limit pro Minute wartet das Programm. Im kostenlosen Zugang darf Google die gesendeten Daten zur Verbesserung seiner Produkte verwenden.',
   },
-  openrouter: {
-    name: 'OpenRouter', key: 'https://openrouter.ai/settings/keys', hint: 'sk-or-…', pay: 'Gemma 4 ist dort kostenlos, mit einem Limit pro Tag.',
-    guide: [
-      ['Bei OpenRouter ein kostenloses Konto anlegen. Guthaben ist nicht nötig.', 'API-Schlüssel bei OpenRouter öffnen', 'https://openrouter.ai/settings/keys'],
-      ['Dort einen neuen Schlüssel anlegen und gleich kopieren.'],
-      ...AI_ENTER,
-    ],
-    note: 'Kostenlos sind 20 Anfragen pro Minute und 50 pro Tag, ein Bauteil braucht mehrere. Der kostenlose Zugang verlangt je nach Anbieter, dass er die gesendeten Daten verwenden darf. Das lässt sich in den Datenschutz-Einstellungen von OpenRouter erlauben oder sperren.',
-  },
   ollama: {
     name: 'Ollama', local: true, hint: '', pay: '',
     guide: [
@@ -78,10 +69,9 @@ const AI_MODELS = {
 };
 // Übersicht „Kostenlos nutzen“: [Modell, Weg, Grenze, Eignung]
 const AI_FREE = [
-  ['google/gemma-4-31b-it:free', 'Gemma 4 über OpenRouter', '20 Anfragen pro Minute und 50 pro Tag, ein Bauteil braucht mehrere', 'Schneller Einstieg: Konto ohne Guthaben anlegen, Schlüssel eintragen, fertig.'],
-  ['gemma4:12b', 'Gemma 4 auf dem eigenen PC mit Ollama', 'keine Limits, Download 8 bis 20 GB, braucht eine gute Grafikkarte', 'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.'],
-  ['ministral-3:14b', 'Ministral 3 14B auf dem eigenen PC mit Ollama', 'keine Limits, Download etwa 9 GB, Grafikkarte mit 16 GB empfohlen', 'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.'],
-  ['qwen3-vl:8b', 'Qwen3-VL 8B auf dem eigenen PC mit Ollama', 'keine Limits, Download etwa 6 GB, Grafikkarte mit 12 GB empfohlen', 'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.'],
+  ['gemma4:12b', 'Gemma 4 mit Ollama, lokal auf dem eigenen PC', 'keine Limits, Download 8 bis 20 GB, braucht eine gute Grafikkarte', 'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.'],
+  ['ministral-3:14b', 'Ministral 3 14B mit Ollama, lokal auf dem eigenen PC', 'keine Limits, Download etwa 9 GB, Grafikkarte mit 16 GB empfohlen', 'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.'],
+  ['qwen3-vl:8b', 'Qwen3-VL 8B mit Ollama, lokal auf dem eigenen PC', 'keine Limits, Download etwa 6 GB, Grafikkarte mit 12 GB empfohlen', 'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.'],
   ['gemini-helium', 'Gemini über Google AI Studio', 'wenige Anfragen pro Minute und Tag', 'Laut Google dürfen Programme für Nutzer im EWR, in der Schweiz und in Großbritannien nur den bezahlten Zugang verwenden. Ob das auch mit eigenem Schlüssel gilt, ist unklar.'],
   ['nvidia/nemotron-3.5-super-vl-120b-a12b', 'Nemotron und Kimi bei NVIDIA', 'nur zum Testen gedacht, oft ausgelastet', 'Derzeit unzuverlässig: NVIDIA lehnt viele Anfragen mit Bildern ab, dann fehlen die Zeichnungen aus dem Datenblatt.'],
 ];
@@ -96,7 +86,6 @@ const AI_ERRORS = {
   credit: ['Das Nutzungsguthaben ist aufgebraucht', 'Das Konto bei {P} hat kein Guthaben mehr. Nach dem Aufladen geht es sofort weiter.', ['billing']],
   limit: ['Das Ausgabenlimit ist erreicht', 'Im Konto bei {P} ist ein Ausgabenlimit gesetzt und erreicht. Es lässt sich dort anheben oder läuft mit dem nächsten Zeitraum ab.', ['billing']],
   rate: ['Zu viele Anfragen', '{P} nimmt von diesem Konto gerade keine weiteren Anfragen an. Bitte in einigen Minuten erneut versuchen.', []],
-  shared: ['Das kostenlose Modell ist ausgelastet', 'Den kostenlosen Zugang zu diesem Modell teilen sich bei {P} viele Nutzer, und er ist gerade ausgelastet. Dein eigenes Limit ist nicht erreicht, und den Schlüssel hat {P} angenommen. Bitte später erneut versuchen oder ein anderes Modell wählen.', ['settings']],
   quota: ['Das Tageslimit ist erreicht', 'Für heute nimmt {P} keine weiteren Anfragen für dieses Modell an. Bitte morgen erneut versuchen oder in den Einstellungen ein anderes Modell wählen.', ['settings', 'billing']],
   denied: ['Kein Zugriff', 'Der Schlüssel darf dieses Modell oder diese Funktion nicht verwenden. Bitte die Rechte des Schlüssels im Konto bei {P} prüfen oder ein anderes Modell wählen.', ['settings']],
   model: ['Das Modell ist nicht verfügbar', 'Das gewählte Modell steht diesem Konto nicht zur Verfügung. Bitte in den Einstellungen ein anderes wählen.', ['settings']],
@@ -106,7 +95,6 @@ const AI_ERRORS = {
   timeout: ['Keine Antwort von {P}', 'Die Verbindung wurde wegen Zeitüberschreitung beendet. Bitte erneut versuchen.', []],
   busy: ['{P} ist gerade ausgelastet', 'Innerhalb von 2 Minuten kam keine Antwort. Ob der Schlüssel funktioniert, ist damit noch offen. Bitte später erneut versuchen oder ein anderes Modell wählen.', []],
   screening: ['Die Inhaltsprüfung von {P} blockiert die Anfrage', '{P} prüft Anfragen auf unerlaubte Inhalte. Diese Prüfung ist gestört oder hat die Anfrage fälschlich abgelehnt. Am Schlüssel und an deiner Eingabe liegt es nicht. Bitte in den Einstellungen ein Modell eines anderen Anbieters wählen.', ['settings']],
-  policy: ['Der Datenschutz im Konto sperrt das Modell', 'Die Datenschutz-Einstellungen im Konto bei {P} lassen den kostenlosen Zugang nicht zu. Sie lassen sich unter openrouter.ai/settings/privacy ändern.', ['settings']],
   local_missing: ['Ollama ist nicht installiert', 'Das Programm findet Ollama auf diesem PC nicht. Der Link zum Herunterladen steht in den Einstellungen unter „KI-Zugriff“.', ['settings']],
   local_off: ['Ollama lässt sich nicht starten', 'Das Programm hat Ollama im Hintergrund gestartet, aber keine Antwort bekommen. Bitte Ollama einmal selbst öffnen und erneut versuchen.', ['settings']],
   bad_call: ['Die Antwort der KI war nicht lesbar', 'Das Modell hat seine Angaben in einem fehlerhaften Format geschickt, auch beim zweiten Versuch. Bitte erneut versuchen oder ein anderes Modell wählen.', ['settings']],
@@ -173,7 +161,7 @@ const AiPart = {
 
   usd(v) { const n = Number(v || 0); return '$' + (n > 0 && n < 0.01 ? Math.max(n, 0.0001).toFixed(4) : n.toFixed(2)); },   // Haiku kostet oft unter einem Cent
   error(e) { return e && e.code ? e : { code: 'api', detail: String((e && e.message) || e || '') }; },
-  modelName(s) { return s.model === 'auto' ? 'Automatisch (Claude)' : (s.models.find(x => x.id === s.model) || {}).name || s.model; },
+  modelName(s) { return (s.models.find(x => x.id === s.model) || {}).name || s.model; },
   // Anbieter zum Fehler oder Modell, sonst der eingestellte
   provider(name) { return Object.values(AI_PROVIDERS).find(p => p.name === name) || AI_PROVIDERS[(this.status || {}).provider] || AI_PROVIDERS.claude; },
   // Angaben zum eingestellten Modell
@@ -961,14 +949,13 @@ const AiPart = {
         : btn('refresh', 'Verbindung prüfen', () => this.test(this.modelName(s), p.name, p.local ? AI_TEST_LOCAL : AI_TEST_MAX));
       test.disabled = !run && !s.has_key;
       const opt = (id, name) => `<option value="${esc(id)}"${id === s.model ? ' selected' : ''}>${esc(name)}</option>`;
-      const opts = own => s.models.filter(m => (m.provider === 'claude') === own).map(m => opt(m.id, m.name)).join('');
-      const sel = h(`<select class="field s-in">${opts(true)}${opt('auto', 'Automatisch (Claude)')}${opts(false)}</select>`);
+      const sel = h(`<select class="field s-in">${s.models.map(m => opt(m.id, m.name)).join('')}</select>`);
       sel.onchange = async () => { await Settings.set('AiModel', sel.value); status(`Modell für die Neuanlage: ${sel.selectedOptions[0].textContent}`); draw(); };
       const m = s.models.find(x => x.id === s.model);
-      const gratis = ['nvidia', 'openrouter', 'ollama'].includes(s.provider) || s.provider === 'google' && s.google_free;
+      const gratis = ['nvidia', 'ollama'].includes(s.provider) || s.provider === 'google' && s.google_free;
       const free = h(`<label class="check"><input type="checkbox"${s.google_free ? ' checked' : ''}><span>kostenloser Zugang, im Google-Projekt ist keine Abrechnung aktiv</span></label>`);
       $('input', free).onchange = async e => { await Settings.set('AiGoogleFree', e.target.checked ? '1' : '0'); draw(); };
-      const price = p.price ? p.price : !m ? 'Haiku für fehlende Felder, Opus für selbst gezeichnete Footprints, sonst Sonnet' : p.local ? 'läuft auf diesem PC, kostenlos' : gratis ? 'kostenloser Zugang, Kosten werden nicht gezählt'
+      const price = p.price ? p.price : p.local ? 'läuft auf diesem PC, kostenlos' : gratis ? 'kostenloser Zugang, Kosten werden nicht gezählt'
         : `$${m.input} / $${m.output} je Million Token Eingabe / Ausgabe${m.long ? `, über ${nf0.format(m.long[0])} Token je Anfrage das ${m.long[1]}-Fache` : ''}`;
       const cap = h(`<input class="field s-in" value="${esc(String(s.max_cost))}" inputmode="decimal" spellcheck="false" autocomplete="off">`);
       cap.addEventListener('keydown', e => { if (e.key === 'Enter') cap.blur(); });
@@ -1023,7 +1010,7 @@ const AiPart = {
         p.local ? 'Antwortet Ollama nicht, startet das Programm es unsichtbar im Hintergrund. Danach läuft es weiter, damit auch andere Programme es nutzen können.' : '',
         p.local ? 'Das Modell belegt nur während eines Auftrags oder einer Prüfung Speicher. Danach, bei Abbruch und während einer Rückfrage an dich wird es entladen.' : '',
         !claude ? `${m.name} übernimmt damit alle Aufgaben, auch ICs und das Zeichnen. Bitte Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.`
-          : s.model === 'auto' ? 'Anfragen an Claude Opus 5.6 bewahrt Anthropic 30 Tage auf.' : /opus-5-6/.test(s.model) ? 'Für dieses Modell bewahrt Anthropic Anfragen 30 Tage auf.' : /haiku/.test(s.model) ? 'Claude Haiku übernimmt damit auch ICs und das Zeichnen. Bitte dort Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.' : '',
+          : /opus-5-6/.test(s.model) ? 'Für dieses Modell bewahrt Anthropic Anfragen 30 Tage auf.' : /haiku/.test(s.model) ? 'Claude Haiku übernimmt damit auch ICs und das Zeichnen. Bitte dort Pinbelegung und Footprint in der Vorschau besonders genau mit dem Datenblatt vergleichen.' : '',
         claude ? '' : s.provider !== 'google' ? 'Eine Websuche gibt es mit diesem Modell nicht.' : s.google_free ? 'Eine Websuche gibt es im kostenlosen Zugang nicht.'
           : 'Die Websuche braucht eine aktive Abrechnung im Google-Projekt. 5.000 Suchen im Monat sind frei, danach kosten 1.000 Suchen $14. Diese Kosten zählt das Programm nicht mit.')}</div>`));
     };
@@ -1084,7 +1071,7 @@ const AiPart = {
       let list;
       try { list = await invoke('ai_keys'); }
       catch (e) { el.innerHTML = `<div class="hint-text">${esc('Die Schlüssel lassen sich nicht lesen:')} ${esc(e)}</div>`; return; }
-      const models = id => id === 'mouser' ? 'Preise und Lagerbestand' : (this.status.models || []).filter(m => m.provider === id).map(m => m.name.replace(/ \(.*\)$/, '')).join(', ');
+      const models = id => id === 'mouser' ? 'Preise und Lagerbestand' : (this.status.models || []).filter(m => m.provider === id).map(m => m.name.replace('(Ollama, ', '(')).join(', ');
       const state = { ok: ['ok', 'hinterlegt'], none: ['', 'nicht hinterlegt'], unreadable: ['warn', 'nicht lesbar'], local: ['', 'nicht nötig'] };
       el.innerHTML = `<table class="ai-tab ai-free ai-keys"><thead><tr><th>Anbieter</th><th>Verwendet für</th><th>Status</th><th>Schlüssel</th><th></th></tr></thead>
         <tbody>${list.map(k => `<tr><td><b>${esc(k.id === 'mouser' ? 'Mouser' : AI_PROVIDERS[k.id].name)}</b>${k.id === this.status.provider ? ' <span class="pill info">ausgewählt</span>' : ''}</td><td>${esc(models(k.id))}</td>

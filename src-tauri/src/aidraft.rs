@@ -39,7 +39,6 @@ struct Stored {
     own: Vec<aiown::OwnFile>,
     stage: PathBuf,
     sheet_pages: usize,
-    model: String,
     chosen: Option<String>,
     english: bool,
     usd: f64,
@@ -122,7 +121,6 @@ pub(crate) fn store(o: &Open, work: &Path, at: &str) -> Result<String, String> {
         own: c.order.own.clone(),
         stage: c.order.stage.clone(),
         sheet_pages: c.sheet_pages,
-        model: c.model.id.into(),
         chosen: c.chosen.map(|m| m.id.into()),
         english: c.english,
         usd: c.usd,
@@ -162,7 +160,6 @@ pub(crate) fn restore(id: &str, lib: &Path, work: &Path, job: u64) -> Result<Ope
         texts: order.sheet.as_ref().map(|p| aifind::page_texts(p)).unwrap_or_default(),
         order,
         sheet_pages: s.sheet_pages,
-        model: model(&s.model).unwrap_or(ai::NORMAL),
         chosen: s.chosen.as_deref().and_then(model),
         english: s.english,
         usd: s.usd,
@@ -224,7 +221,7 @@ mod tests {
         fs::write(base.join("Notiz.txt"), "Pin 1 ist GND").unwrap();
         let own = aiown::take(&[base.join("Notiz.txt").to_string_lossy().to_string()], &work.join("7").join("own")).unwrap();
         let order = Order { lib: lib.clone(), facts: Default::default(), slot: 1, target: Default::default(), new_library: Some("Widerstand".into()), sheet: Some(work.join("7").join("datasheet.pdf")), sheet_url: "https://x".into(), stage, own };
-        let ctx = aichange::Context { order, sheet_pages: 1, texts: Vec::new(), model: ai::NORMAL, chosen: None, english: false, usd: 0.25, seconds: 9 };
+        let ctx = aichange::Context { order, sheet_pages: 1, texts: Vec::new(), chosen: None, english: false, usd: 0.25, seconds: 9 };
         let mut second = d.clone();
         second.changes.push(row("höher", "2,54 mm höher"));
         let o = Open { id: 7, drafts: vec![(d, None), (second, Some(0))], current: 1, ctx, saved: None };

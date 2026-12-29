@@ -153,7 +153,7 @@ fn part_text(q: &Query) -> Result<(String, Vec<String>), AiError> {
         return Err(err("slot", format!("Die {}. Quelle von „{}“ ist schon belegt.", q.slot, q.symbol)));
     }
     let codes = ["LCSC", "LCSC 2", "LCSC 3"].iter().filter_map(|k| props.get(*k)).filter_map(|c| aipart::valid_lcsc(c)).collect();
-    let skip = |k: &str| k.starts_with("Price") || k.starts_with("Stock") || k.starts_with("Lifecycle") || k.starts_with("Mouser") || k.starts_with("Datasheet") || k.starts_with("ki_fp");
+    let skip = |k: &str| crate::dates::is_date(k) || k.starts_with("Price") || k.starts_with("Stock") || k.starts_with("Lifecycle") || k.starts_with("Mouser") || k.starts_with("Datasheet") || k.starts_with("ki_fp");
     let mut rows: Vec<String> = props.iter().filter(|(k, v)| !skip(k) && !v.trim().is_empty()).map(|(k, v)| format!("{} | {}", k, v.trim())).collect();
     rows.sort();
     Ok((format!("Vorhandenes Bauteil {} in der Bibliothek {}, Merkmale (Name | Wert):\n{}", q.symbol, q.library, rows.join("\n")), codes))
@@ -244,7 +244,7 @@ pub(crate) fn run(meter: &mut Meter, q: &Query, base_url: Option<&str>) -> Resul
     } else {
         first_search(meter, text, hits, q.lang == "en")?
     };
-    let m = ai::fixed_model().unwrap_or(ai::LIGHT);
+    let m = ai::current();
     meter.check_estimate(meter.usd() + m.estimate((system.len() + ask.len()) as f64 / 3.2 + 1500.0, 3.0, 1200.0))?;
     let cache = || CacheControl::from(CacheControlEphemeral::new());
     let client = ai::client(m, base_url)?;
@@ -252,7 +252,7 @@ pub(crate) fn run(meter: &mut Meter, q: &Query, base_url: Option<&str>) -> Resul
     let mut params = MessageCreateParams::new(m.id, [MessageParam::user(ask)], 16_000)
         .system(vec![TextBlockParam::new(system).cache_control(cache())])
         .tools(tools())
-        .output_config(OutputConfig::new().effort(if m.id == ai::LIGHT.id { EffortLevel::Medium } else { EffortLevel::Low }))
+        .output_config(OutputConfig::new().effort(if m.id == ai::DEFAULT.id { EffortLevel::Medium } else { EffortLevel::Low }))
         .cache_control(cache());
     meter.step("ai", "run", m.name);
     let mut nudges = 0;

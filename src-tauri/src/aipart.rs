@@ -779,7 +779,7 @@ pub struct Draft {
 
 // Felder, die das Programm selbst einträgt
 pub(crate) fn is_program_field(k: &str) -> bool {
-    matches!(k, "Footprint" | "Datasheet" | "Datasheet 1" | "Datasheet URL" | "LCSC" | "Mouser" | "Part Status")
+    matches!(k, "Footprint" | "Datasheet" | "Datasheet 1" | "Datasheet URL" | "LCSC" | "Mouser" | "Part Status" | crate::dates::CREATED | crate::dates::MODIFIED)
         || k.starts_with("Lifecycle")
         || k.starts_with("Price")
         || k.starts_with("Stock")

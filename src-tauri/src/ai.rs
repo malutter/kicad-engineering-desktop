@@ -54,7 +54,7 @@ pub struct Model {
 }
 
 // Reihenfolge wie in den Einstellungen
-pub const MODELS: [Model; 14] = [
+pub const MODELS: [Model; 13] = [
     Model { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125, long: Some((100_000.0, 5.0)), provider: "claude" },
     Model { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", input: 2.0, output: 10.0, cache_read: 0.1, cache_write: 2.5, long: None, provider: "claude" },
     Model { id: "claude-opus-5-6", name: "Claude Opus 5.6", input: 4.0, output: 20.0, cache_read: 0.2, cache_write: 5.0, long: None, provider: "claude" },
@@ -65,13 +65,13 @@ pub const MODELS: [Model; 14] = [
     Model { id: "mistral-5-flash", name: "Mistral 5 Flash", input: 0.21, output: 0.6, cache_read: 0.025, cache_write: 0.21, long: None, provider: "mistral" },
     Model { id: "gemini-helium", name: "Gemini Helium", input: 1.5, output: 7.5, cache_read: 0.075, cache_write: 1.5, long: None, provider: "google" },
     Model { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", input: 1.5, output: 7.5, cache_read: 0.075, cache_write: 1.5, long: None, provider: "google" },
-    // kostenlos: Gemma 4 bei OpenRouter, die übrigen auf dem eigenen PC
-    Model { id: "google/gemma-4-31b-it:free", name: "Gemma 4 31B (OpenRouter)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "openrouter" },
-    Model { id: "gemma4:12b", name: "Gemma 4 12B (Ollama)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
-    Model { id: "ministral-3:14b", name: "Ministral 3 14B (Ollama)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
-    Model { id: "qwen3-vl:8b", name: "Qwen3-VL 8B (Ollama)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
-    Model { id: "gemma4:31b", name: "Gemma 4 31B (Ollama)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
+    // kostenlos auf dem eigenen PC
+    Model { id: "gemma4:12b", name: "Gemma 4 12B (Ollama, lokal)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
+    Model { id: "ministral-3:14b", name: "Ministral 3 14B (Ollama, lokal)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
+    Model { id: "qwen3-vl:8b", name: "Qwen3-VL 8B (Ollama, lokal)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
+    Model { id: "gemma4:31b", name: "Gemma 4 31B (Ollama, lokal)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
 ];
+const OLD_KEY: &str = "OpenRouterApiKey";
 const QWEN: &str = "qwen/qwen4-35b-a3b";
 const SEARCH_PRICE: f64 = 0.01; // US-Dollar je Websuche mit Claude; bei Gemini sind 5.000 im Monat frei, sie zählen nicht mit
 
@@ -98,40 +98,41 @@ impl Model {
     }
 }
 
-// automatische Wahl: Sonnet, für selbst gezeichnete Footprints Opus, für offene Felder nach Vorlage Haiku
-const AUTO: &str = "auto";
-pub(crate) const LIGHT: &Model = &MODELS[0];
-pub(crate) const NORMAL: &Model = &MODELS[1];
-const STRONG: &Model = &MODELS[2];
+// Vorgabe, auch wenn das eingestellte Modell nicht mehr angeboten wird
+pub(crate) const DEFAULT: &Model = &MODELS[0];
 
-// fest eingestelltes Modell, ohne Einstellung Haiku; None: automatisch
-pub(crate) fn fixed_model() -> Option<&'static Model> {
+// eingestelltes Modell
+pub(crate) fn current() -> &'static Model {
     let id = env::get_setting(SET_MODEL).unwrap_or_default();
-    if id == AUTO {
-        return None;
-    }
-    Some(MODELS.iter().find(|m| m.id == id).unwrap_or(LIGHT))
+    MODELS.iter().find(|m| m.id == id).unwrap_or(DEFAULT)
 }
 
-// Einstellung: Kennung des Modells oder „auto“
-fn setting() -> &'static str {
-    fixed_model().map(|m| m.id).unwrap_or(AUTO)
-}
-
-// Anbieter des eingestellten Modells; die automatische Wahl nimmt nur Claude
+// Anbieter des eingestellten Modells
 pub(crate) fn provider() -> &'static Provider {
-    fixed_model().unwrap_or(LIGHT).provider()
+    current().provider()
 }
 
 // Mit 0.3.5 gelten neue Vorgaben. Einmal beim ersten Start setzen, spätere Änderungen des Nutzers bleiben.
 pub fn apply_defaults() {
+    clean_settings();
     if env::get_setting(SET_DEFAULTS).is_some_and(|v| !v.is_empty()) {
         return;
     }
-    env::set_setting(SET_MODEL, LIGHT.id);
+    env::set_setting(SET_MODEL, DEFAULT.id);
     env::set_setting(SET_COST, "1");
     env::set_setting(SET_WARN, "0.1");
     env::set_setting(SET_DEFAULTS, "1");
+}
+
+// Seit 0.3.22 gibt es einen Anbieter und die Wahl des Modells durch das Programm nicht mehr. Der Schlüssel dazu soll nicht
+// liegen bleiben, und statt eines entfernten Modells steht die Vorgabe in den Einstellungen.
+fn clean_settings() {
+    if env::get_setting(OLD_KEY).is_some_and(|v| !v.is_empty()) {
+        env::set_setting(OLD_KEY, "");
+    }
+    if env::get_setting(SET_MODEL).is_some_and(|id| !id.is_empty() && !MODELS.iter().any(|m| m.id == id)) {
+        env::set_setting(SET_MODEL, DEFAULT.id);
+    }
 }
 
 fn amount(key: &str) -> Option<f64> {
@@ -321,7 +322,7 @@ pub struct Status {
     pub provider: &'static str, // Anbieter des eingestellten Modells
     pub providers: Vec<ProviderInfo>,
     pub google_free: bool,
-    pub model: String, // „auto“ oder Kennung des Modells
+    pub model: String, // Kennung des Modells
     pub models: &'static [Model],
     pub max_cost: f64,
     pub warn_cost: f64,
@@ -339,7 +340,7 @@ pub fn status(now: &str) -> Status {
     let p = provider();
     let mut usage = load_usage(now);
     // nach dem Wechsel des Modells sagt das letzte Ergebnis nichts über das neue aus
-    if aiapi::provider(&usage.last_provider).id != p.id || !usage.last_model.is_empty() && usage.last_model != setting() {
+    if aiapi::provider(&usage.last_provider).id != p.id || !usage.last_model.is_empty() && usage.last_model != current().id {
         usage.last_ok = String::new();
         usage.last_error = AiError::default();
         usage.last_error_at = String::new();
@@ -349,7 +350,7 @@ pub fn status(now: &str) -> Status {
         provider: p.id,
         providers: aiapi::PROVIDERS.iter().map(|p| ProviderInfo { id: p.id, name: p.name, has_key: p.has_key() }).collect(),
         google_free: aiapi::google_free(),
-        model: setting().into(),
+        model: current().id.into(),
         models: &MODELS,
         max_cost: max_cost(),
         warn_cost: warn_cost(),
@@ -416,7 +417,7 @@ pub(crate) fn runtime() -> Result<tokio::runtime::Runtime, AiError> {
     tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| err("api", e.to_string()))
 }
 
-// Verbindungstest: kleinste echte Anfrage an das gewählte Modell (automatisch: an alle drei von Claude), prüft also auch das Guthaben.
+// Verbindungstest: kleinste echte Anfrage an das gewählte Modell, prüft also auch das Guthaben.
 // Er hat eine eigene Nummer, damit Abbrechen keinen laufenden Auftrag trifft. Ergebnis: Dauer in Sekunden
 static TEST: AtomicU64 = AtomicU64::new(0);
 const TEST_MAX: Duration = Duration::from_secs(120); // wie AI_TEST_MAX in ui/ai.js
@@ -442,13 +443,12 @@ pub fn test(now: &str, base_url: Option<&str>, emit: Emit) -> Result<u64, AiErro
     let start = Instant::now();
     let mut meter = Meter::new(0, emit, now, 0.0);
     let r = (|| {
-        for m in fixed_model().map(|m| vec![m]).unwrap_or_else(|| vec![LIGHT, NORMAL, STRONG]) {
-            emit("ai-test", json!({ "model": m.name, "text": "" }));
-            let api = client(m, base_url)?;
-            meter.hold(&api, m);
-            let reply = ask(m, &api, id, if m.provider().local() { TEST_LOCAL } else { TEST_MAX }.saturating_sub(start.elapsed()), &|t| emit("ai-test", json!({ "model": m.name, "text": t })))?;
-            meter.count(m, &reply.usage);
-        }
+        let m = current();
+        emit("ai-test", json!({ "model": m.name, "text": "" }));
+        let api = client(m, base_url)?;
+        meter.hold(&api, m);
+        let reply = ask(m, &api, id, if m.provider().local() { TEST_LOCAL } else { TEST_MAX }.saturating_sub(start.elapsed()), &|t| emit("ai-test", json!({ "model": m.name, "text": t })))?;
+        meter.count(m, &reply.usage);
         Ok(start.elapsed().as_secs().max(1))
     })();
     note(now, r.as_ref().err());
@@ -465,10 +465,7 @@ pub(crate) fn ask(m: &Model, api: &Api, id: u64, limit: Duration, log: &dyn Fn(S
     let reply = async {
         match api {
             Api::Claude(c) => c.messages().create(p).await.map_err(|e| call_error(e).at(m.provider())),
-            Api::Other(o) => {
-                o.quick.store(true, Ordering::SeqCst);
-                o.send(&p, log).await
-            }
+            Api::Other(o) => o.send(&p, log).await,
         }
     };
     let cancelled = async {
@@ -491,7 +488,7 @@ fn note(now: &str, e: Option<&AiError>) {
     match e {
         None => change_usage(now, |u| {
             u.last_provider = provider().id.into();
-            u.last_model = setting().into();
+            u.last_model = current().id.into();
             u.last_secs = 0;
             u.last_ok = now.into();
             u.last_error = AiError::default();
@@ -499,11 +496,11 @@ fn note(now: &str, e: Option<&AiError>) {
         }),
         Some(e) if !local(&e.code) => change_usage(now, |u| {
             let p = aiapi::PROVIDERS.iter().find(|p| p.name == e.provider).unwrap_or(provider());
-            if aiapi::provider(&u.last_provider).id != p.id || u.last_model != setting() {
+            if aiapi::provider(&u.last_provider).id != p.id || u.last_model != current().id {
                 u.last_ok = String::new();
             }
             u.last_provider = p.id.into();
-            u.last_model = setting().into();
+            u.last_model = current().id.into();
             u.last_secs = 0;
             u.last_error = e.clone();
             u.last_error_at = now.into();
@@ -672,7 +669,7 @@ pub fn open(lib: &str, library: &str, symbol: &str, english: bool) -> Result<Out
     let (draft, order) = aichange::open(Path::new(lib), library, symbol, &work_dir().join(id.to_string()).join("stage")).map_err(|e| err("open", e))?;
     let sheet_pages = order.sheet.as_ref().and_then(|p| aipart::pdf_pages(p)).unwrap_or(0);
     let texts = order.sheet.as_ref().map(|p| aifind::page_texts(p)).unwrap_or_default();
-    let ctx = aichange::Context { order, sheet_pages, texts, model: NORMAL, chosen: None, english, usd: 0.0, seconds: 0 };
+    let ctx = aichange::Context { order, sheet_pages, texts, chosen: None, english, usd: 0.0, seconds: 0 };
     let o = Open { id, drafts: vec![(draft, None)], current: 0, ctx, saved: None };
     let out = outcome(&o);
     *open_draft() = Some(o);
@@ -726,8 +723,7 @@ struct Job<'a, 'e> {
 
 enum Next {
     Full(String), // Vorlage passt nicht: Ablauf mit Datenblatt
-    Normal(String), // Haiku kommt nicht zum Ziel: dieselbe Aufgabe mit Sonnet
-    Draw(String), // neu zeichnen: hohe Denkstufe, bei automatischer Wahl mit dem stärkeren Modell
+    Draw(String), // neu zeichnen: hohe Denkstufe
 }
 
 // ein Gespräch mit der KI
@@ -1165,12 +1161,12 @@ fn run_inner(meter: &mut Meter, req: &Request, base_url: Option<&str>, part: &mu
         done: None,
         rejected: None,
     };
-    let model = job.talk(&lcsc, &mouser)?;
+    job.talk(&lcsc, &mouser)?;
     if let Some(why) = job.rejected.take() {
         return Err(err("rejected", why));
     }
     let d = job.done.take().ok_or_else(|| err("no_result", ""))?;
-    let ctx = aichange::Context { order: job.order, sheet_pages: job.sheet_pages, texts: job.texts, model, chosen: job.chosen, english: job.english, usd: job.meter.usd(), seconds: 0 };
+    let ctx = aichange::Context { order: job.order, sheet_pages: job.sheet_pages, texts: job.texts, chosen: job.chosen, english: job.english, usd: job.meter.usd(), seconds: 0 };
     meter.step("ai", "ok", &if meter.used.is_empty() { "ohne KI".to_string() } else { meter.used.join(" + ") });
     meter.step("check", "ok", "");
     Ok((d, ctx))
@@ -1608,7 +1604,7 @@ impl Job<'_, '_> {
             self.footprints = found.footprints.clone();
             self.known = found.known.clone();
         }
-        let mut plan = Plan { model: fixed_model().unwrap_or(NORMAL), note: String::new(), class };
+        let mut plan = Plan { model: current(), note: String::new(), class };
         let template = found.simple.take();
         if let Some(t) = &template {
             self.log(format!("Vorlage: {}", t.symbol));
@@ -1627,21 +1623,12 @@ impl Job<'_, '_> {
         }
         self.read_sheet();
         check_cancel(self.meter.id)?;
-        // Nur bei fester Pinbelegung: Pins ab drei Anschlüssen liest das stärkere Modell
-        if fixed_model().is_none() && self.simple.as_ref().map(|t| t.pins.is_empty()).unwrap_or(false) {
-            plan.model = LIGHT;
-        }
         if self.simple.is_none() {
             self.full_plan(&mut plan, &mut found, lcsc)?;
         }
         loop {
             if self.next.is_none() {
-                match self.chat(&plan, lcsc, mouser, &found) {
-                    Err(e) if self.light(plan.model) && matches!(e.code.as_str(), "refusal" | "no_result" | "too_large" | "model" | "denied") => {
-                        self.next = Some(Next::Normal(String::new()));
-                    }
-                    r => r?,
-                }
+                self.chat(&plan, lcsc, mouser, &found)?;
             }
             match self.next.take() {
                 None => return Ok(self.chosen.unwrap_or(plan.model)),
@@ -1655,24 +1642,12 @@ impl Job<'_, '_> {
                     self.full_plan(&mut plan, &mut found, lcsc)?;
                     plan.note = format!("Das Programm wollte das Bauteil aus einer Vorlage übernehmen. Das ging nicht: {}", why);
                 }
-                Some(Next::Normal(why)) => {
-                    self.log("Claude Haiku kommt nicht zum Ziel, Claude Sonnet übernimmt");
-                    plan.model = NORMAL;
-                    if !why.is_empty() {
-                        plan.note = format!("Ein erster Versuch hat die Prüfung im Programm nicht bestanden: {}", why);
-                    }
-                }
                 Some(Next::Draw(findings)) => {
-                    plan.model = self.fixed().unwrap_or(STRONG);
+                    plan.model = self.model();
                     plan.note = format!("Vorarbeit aus dem ersten Durchgang (Werte am Datenblatt prüfen): {}", findings);
                 }
             }
         }
-    }
-
-    // Haiku aus der automatischen Wahl: Sonnet springt ein. Fest eingestellt bleibt es dabei.
-    fn light(&self, m: &Model) -> bool {
-        self.simple.is_some() && m.id == LIGHT.id && fixed_model().is_none()
     }
 
     // Gibt es die übliche Bibliothek nicht, fragt das Programm selbst, bevor Kosten entstehen
@@ -1709,7 +1684,7 @@ impl Job<'_, '_> {
             }
         }
         self.drawing = self.order.slot == 1 && !found.footprint;
-        plan.model = self.fixed().unwrap_or(if self.drawing { STRONG } else { NORMAL });
+        plan.model = self.model();
         Ok(())
     }
 
@@ -1748,9 +1723,9 @@ impl Job<'_, '_> {
         Ok(None)
     }
 
-    // Modell für dieses Bauteil: das bei der Freigabe gewählte, sonst das fest eingestellte. None: automatisch
-    fn fixed(&self) -> Option<&'static Model> {
-        self.chosen.or_else(fixed_model)
+    // Modell für dieses Bauteil: das bei der Freigabe gewählte, sonst das eingestellte
+    fn model(&self) -> &'static Model {
+        self.chosen.unwrap_or_else(current)
     }
 
     // Zeichnen freigeben lassen, das Modell ist dabei wählbar. model: Vorauswahl, usd: geschätzte Kosten des ganzen
@@ -1763,7 +1738,6 @@ impl Job<'_, '_> {
         let Some(m) = a.strip_prefix("yes").map(|x| MODELS.iter().find(|m| x.strip_prefix(':') == Some(m.id)).unwrap_or(model)) else {
             return Err(err("cancelled", ""));
         };
-        // Bleibt es bei der Vorauswahl, gilt weiter die automatische Wahl, zum Beispiel später für den Footprint
         if m.id != model.id {
             self.chosen = Some(m);
         }
@@ -1926,7 +1900,7 @@ impl Job<'_, '_> {
         };
         tools.extend(aiown::tools(&self.order.own));
         // Haiku lässt auf niedriger Stufe eher eine Suche im Datenblatt aus
-        let easy = self.simple.is_some() && m.claude() && m.id != LIGHT.id;
+        let easy = self.simple.is_some() && m.claude() && m.id != DEFAULT.id;
         let effort = |drawing: bool| OutputConfig::new().effort(if easy { EffortLevel::Low } else if drawing { EffortLevel::High } else { EffortLevel::Medium });
         let cache = || CacheControl::from(CacheControlEphemeral::new());
         let mut params = MessageCreateParams::new(m.id, [MessageParam::user(blocks)], MAX_TOKENS)
@@ -1951,7 +1925,7 @@ impl Job<'_, '_> {
                     if self.done.is_some() || self.rejected.is_some() {
                         return Ok(());
                     }
-                    if matches!(self.next, Some(Next::Full(_) | Next::Normal(_))) || matches!(self.next, Some(Next::Draw(_))) && self.fixed().unwrap_or(STRONG).id != m.id {
+                    if matches!(self.next, Some(Next::Full(_))) || matches!(self.next, Some(Next::Draw(_))) && self.model().id != m.id {
                         return Ok(());
                     }
                     self.next = None;
@@ -2007,12 +1981,7 @@ impl Job<'_, '_> {
                         self.done = Some(d);
                         Ok("Angenommen.".into())
                     }
-                    Err(e) => {
-                        if self.light(m) {
-                            self.next = Some(Next::Normal(e.clone()));
-                        }
-                        Err(e)
-                    }
+                    Err(e) => Err(e),
                 }
             }
             "start_drawing" if self.order.slot == 1 => {
@@ -2024,9 +1993,9 @@ impl Job<'_, '_> {
                 }
                 if symbol || footprint {
                     let (spent, out) = (self.meter.usd(), if footprint { 9000.0 } else { 2500.0 });
-                    let first = self.fixed().unwrap_or(if footprint { STRONG } else { m });
+                    let first = self.model();
                     self.allow_drawing(symbol, footprint, first, |m| spent + m.estimate(20_000.0, 3.0, out))?;
-                    if !footprint && self.fixed().is_some_and(|x| x.id != m.id) {
+                    if !footprint && self.model().id != m.id {
                         self.next = Some(Next::Draw(g("findings"))); // anderes Modell gewählt: Es beginnt mit dem bisherigen Stand
                     }
                 }
@@ -2076,7 +2045,7 @@ impl Job<'_, '_> {
                 if drawn && !self.symbol_ok {
                     let spent = self.meter.usd();
                     self.allow_drawing(true, false, m, |x| spent + if x.id == m.id { x.estimate(2_000.0, 1.0, 1000.0) } else { x.estimate(20_000.0, 3.0, 2500.0) })?;
-                    if self.fixed().is_some_and(|x| x.id != m.id) {
+                    if self.model().id != m.id {
                         // anderes Modell gewählt: Es erstellt das Symbol neu und bekommt die bisherige Abgabe als Vorarbeit
                         self.next = Some(Next::Draw(v.to_string()));
                         return Ok(c.result("Verstanden."));

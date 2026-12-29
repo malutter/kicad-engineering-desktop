@@ -19,12 +19,15 @@ mod airules;
 mod aisource;
 mod aitemplate;
 mod arrange;
+mod dates;
 mod env;
 mod extra;
 mod files;
+mod gitpush;
 mod kicad;
 mod kicadedit;
 mod libedit;
+mod libdiff;
 mod library;
 mod libmap;
 mod libsync;
@@ -365,7 +368,7 @@ async fn overview(lib: String, projects_root: Option<String>) -> Overview {
 }
 
 #[tauri::command]
-async fn scan_library(app: AppHandle, lib: String) -> library::ScanResult {
+async fn scan_library(app: AppHandle, lib: String, now: String) -> library::ScanResult {
     let lib = Path::new(&lib);
     let mut errors = Vec::new();
     // nicht, während ein Werkzeug die Symboldateien schreibt
@@ -376,6 +379,9 @@ async fn scan_library(app: AppHandle, lib: String) -> library::ScanResult {
         let (e, missing) = arrange::run(lib, &env::app_data_dir().join("backup").join("fields"));
         errors.extend(e);
         arrange::download_later(missing);
+        if !libsync::importing() {
+            errors.extend(dates::run(lib, &now, &env::app_data_dir().join("backup").join("dates")));
+        }
     }
     let mut r = library::scan(lib);
     lifecycle::overlay(&mut r.parts);
@@ -655,6 +661,12 @@ async fn library_import(app: AppHandle, lib: String, url: String, merge: bool) -
 #[tauri::command]
 async fn library_upload_plan(app: AppHandle, lib: String, repo: String) -> Result<libsync::Plan, String> {
     blocking(move || libsync::plan(Path::new(&lib), &repo, &|p| { let _ = app.emit("library-sync", p); })).await?
+}
+
+// Unterschiede je Bauteil zwischen diesem PC und dem Repository
+#[tauri::command]
+async fn library_diff(app: AppHandle, lib: String, repo: String) -> Result<libdiff::Diff, String> {
+    blocking(move || libdiff::diff(Path::new(&lib), &repo, &|p| { let _ = app.emit("library-sync", p); })).await?
 }
 
 #[tauri::command]
@@ -1398,6 +1410,7 @@ fn main() {
             github_create_repo, library_describe, github_repos,
             library_import,
             library_upload_plan,
+            library_diff,
             library_upload,
             library_sync_cancel,
             system_language,

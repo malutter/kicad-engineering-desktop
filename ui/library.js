@@ -16,7 +16,7 @@ const ED_GENERAL = [['Value', 'Wert'], ['Description', 'Beschreibung'], ['ki_key
 const ED_MAIN = [['Manufacturer', 'Hersteller'], ['MPN', 'Herstellernummer (MPN)'], ['LCSC', 'LCSC-Nummer'], ['Mouser', 'Mouser-Nummer']];
 // von „Preise & Lager prüfen“ geschriebene Felder (nur Anzeige)
 function isAutoField(k) {
-  return /^(Price|Stock)\b/.test(k) || /^Price Mouser\b/.test(k) || /^Lifecycle( [23]| Auto)?( Source)?$/.test(k) || k === 'Part Status' || /^Datasheet URL( [23])?$/.test(k);
+  return /^(Price|Stock)\b/.test(k) || /^Price Mouser\b/.test(k) || /^Lifecycle( [23]| Auto)?( Source)?$/.test(k) || k === 'Part Status' || k === 'Created' || k === 'Modified' || /^Datasheet URL( [23])?$/.test(k);
 }
 function isEditorField(k) {
   return ED_GENERAL.some(x => x[0] === k) || ED_MAIN.some(x => x[0] === k) || ALT_N.some(n => ALT_FIELDS.some(a => k === a + ' ' + n)) || k === 'ki_fp_filters' || k === 'ki_description';
@@ -142,8 +142,9 @@ const LibDesk = {
     const pc = (key, head, w, field) => ({ key, head, w, get: p => prop(p, field), td: p => tdTxt(prop(p, field)) });
     const g = o => new GridTable(o);
     return {
-      // „Bauteile verwalten“: dieselben Spalten wie die Bauteiltabelle des Engineering Desktop, samt Breite, Reihenfolge und Auswahl
-      lp: g({ id: 'lp', setting: 'TauriGridLibParts', shared: Parts, onChange: () => this.renderList(),
+      // „Bauteile verwalten“: dieselben Spalten wie die Bauteiltabelle des Engineering Desktop, samt Breite, Reihenfolge und
+      // Auswahl; nur „Erstellt am“ und „Geändert am“ lassen sich hier getrennt ein- und ausblenden
+      lp: g({ id: 'lp', setting: 'TauriGridLibParts', shared: Parts, own: PART_DATE_COLS, onChange: () => this.renderList(),
         cols: PART_COLS.map(c => Object.assign({}, c, { fixed: c.key === 'sym', td: (p, i) => Parts.cellHtml(c, p, i, p._alt.length && this.expanded.has(partKey(p))) })) }),
       ls: g({ id: 'ls', setting: 'TauriGridLibStock', onChange: () => this.renderStock(), hide: ['val', 'man'], cols: [
         st, sym, lib, pc('val', 'Wert', 100, 'Value'), pc('man', 'Hersteller', 120, 'Manufacturer'), pc('mpn', 'MPN', 150, 'MPN'), pc('lcsc', 'LCSC', 90, 'LCSC'),
@@ -201,7 +202,7 @@ const LibDesk = {
     if (!App.lib) return;
     const keep = this.cur ? partKey(this.cur) : null;
     await Lager.load();
-    App.scan = await invoke('scan_library', { lib: App.lib });
+    App.scan = await invoke('scan_library', { lib: App.lib, now: dateNow() });
     Parts.load(App.scan);
     Overview.render();
     Usage.map = null; Hist.data = null;

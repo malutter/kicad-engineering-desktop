@@ -45,6 +45,12 @@ function fmtDate(ms) {
   const d = new Date(ms);
   return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
+// „JJJJ-MM-TT HH:MM“ für die Felder „Created“ und „Modified“ der Symbole, und dasselbe zum Anzeigen
+function dateNow() { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; }
+function dateShow(v) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d:\d\d)/.exec(String(v || '').trim());
+  return m ? `${m[3]}.${m[2]}.${m[1]} ${m[4]}` : String(v || '').trim();
+}
 function today() { const d = new Date(); return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()}`; }
 function stamp() { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}_${pad2(d.getHours())}${pad2(d.getMinutes())}`; }
 function sizeText(n) {
@@ -513,6 +519,7 @@ function attachColDrag(table, onMove) {
 // Gemeinsame Tabelle für den Library Desktop, aufgebaut wie die Bauteiltabelle im Engineering Desktop:
 // Spaltenbreite ziehen, Spalten verschieben und ausblenden (Rechtsklick auf die Köpfe), sortieren (Klick: auf, ab, aus)
 // und nach Bibliothek gruppieren (Kategorien auf-/zuklappen). Einstellungen werden je Tabelle gespeichert.
+// own: Spalten, deren Sichtbarkeit trotz shared nur für diese Tabelle gilt
 // shared: Objekt mit colW, hidden, order und saveCols(), dessen Spalteneinstellungen die Tabelle mitbenutzt
 // Spalten: { key, head, headText() für wechselnde Überschriften, w, num, fixed (nicht ausblendbar), menu, headHtml, get(x) zum Sortieren, td(x, i) liefert die Zelle }
 // Sehr lange Tabellen: gezeichnet werden zuerst nur die obersten Zeilen, der Rest beim Rollen. rows = HTML je Zeile,
@@ -577,7 +584,16 @@ class GridTable {
     // flat: Tabelle ohne Kategorien (nur Spalten-Knopf)
     this.colW = {}; this.hidden = new Set(o.hide || []); this.order = []; this.grouped = !o.flat;
     this.collapsed = new Set(); this.sortCol = null; this.sortDir = 1; this.groups = [];
-    if (o.shared) ['colW', 'hidden', 'order'].forEach(k => Object.defineProperty(this, k, { get: () => o.shared[k], set: v => { o.shared[k] = v; } }));
+    if (o.shared) {
+      ['colW', 'order'].forEach(k => Object.defineProperty(this, k, { get: () => o.shared[k], set: v => { o.shared[k] = v; } }));
+      const own = new Set(o.own || []), mine = this.ownHidden = new Set(), all = () => o.shared.hidden;
+      const at = k => own.has(k) ? mine : all();
+      this.hidden = {
+        has: k => at(k).has(k), add: k => at(k).add(k), delete: k => at(k).delete(k),
+        clear: () => { mine.clear(); [...all()].forEach(k => { if (!own.has(k)) all().delete(k); }); },
+        get size() { return mine.size + [...all()].filter(k => !own.has(k)).length; },
+      };
+    }
   }
   async load() {
     try {
@@ -586,12 +602,12 @@ class GridTable {
         if (s.w) this.colW = s.w;
         if (s.hidden) this.hidden = new Set(s.hidden);
         if (Array.isArray(s.order)) this.order = s.order;
-      }
+      } else (s.own || []).forEach(k => this.ownHidden.add(k));
       if (s.grouped != null && !this.flat) this.grouped = !!s.grouped;
     } catch { /* Standard */ }
   }
   save() {
-    if (this.shared) { this.shared.saveCols(); Settings.set(this.setting, JSON.stringify({ grouped: this.grouped })); return; }
+    if (this.shared) { this.shared.saveCols(); Settings.set(this.setting, JSON.stringify({ grouped: this.grouped, own: [...this.ownHidden] })); return; }
     Settings.set(this.setting, JSON.stringify({ w: this.colW, hidden: [...this.hidden], order: this.order, grouped: this.grouped }));
   }
   ordered() {

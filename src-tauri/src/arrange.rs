@@ -12,7 +12,7 @@
 // library::scan liefert unter „Datasheet“, „Datasheet 2“ und „Datasheet 3“ weiterhin die einzelnen Datenblätter (resolve).
 // Schreibt das Programm eines dieser Felder in das Symbol, übernimmt run den Wert und entfernt das Feld wieder.
 use crate::extra::{remove_prop, set_prop, top_symbols};
-use crate::{ai, aipart, libedit};
+use crate::{ai, aipart, dates, libedit};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -42,6 +42,9 @@ fn rank(field: &str) -> (u32, u32) {
     let number = |i: usize| words.get(i).and_then(|w| w.parse::<u32>().ok());
     if field.starts_with("ki_") {
         return (60, 1);
+    }
+    if dates::is_date(field) {
+        return (35, if field == dates::CREATED { 1 } else { 2 });
     }
     if words[0] == "Price" {
         return (if words.get(1) == Some(&"Mouser") { 41 } else { 40 }, number(2).unwrap_or(1));
@@ -251,6 +254,7 @@ pub fn tidy_block(block: &str) -> String {
 pub fn same_symbol(a: &str, b: &str) -> bool {
     let plain = |x: &str| {
         let mut b = tidy_block(x);
+        dates::forget(&mut b); // die Zeiten trägt das Programm erst beim Einlesen ein
         if several(&block_props(&b)) {
             set_prop(&mut b, "Datasheet", "");
             for k in [MAIN_SHEET, "Datasheet 2", "Datasheet 3", SHEET_URL, "Datasheet URL 2", "Datasheet URL 3"] {
@@ -494,7 +498,7 @@ fn link_sheets(lib: &Path, library: &str, symbol: &str, block: &mut String, know
 }
 
 // Feld setzen; ein neues bekommt die Darstellung eines vorhandenen, verborgenen Feldes
-fn put_hidden(block: &mut String, name: &str, value: &str) {
+pub(crate) fn put_hidden(block: &mut String, name: &str, value: &str) {
     if block_props(block).contains_key(name) {
         return set_prop(block, name, value);
     }

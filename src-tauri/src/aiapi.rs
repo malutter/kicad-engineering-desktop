@@ -1,5 +1,5 @@
-// Bauteil mit KI anlegen, Teil 11: weitere KI-Anbieter neben Claude (NVIDIA, Mistral, Google Gemini,
-// OpenRouter und Ollama auf dem eigenen PC).
+// Bauteil mit KI anlegen, Teil 11: weitere KI-Anbieter neben Claude (NVIDIA, Mistral, Google Gemini
+// und Ollama auf dem eigenen PC).
 // Der Ablauf in ai.rs, aiident.rs, aicheck.rs und aichange.rs bleibt für alle gleich: Er baut die Anfrage im Format der
 // Claude-API, dieses Modul übersetzt sie für den Anbieter und die Antwort zurück. PDF-Seiten gehen an Gemini als PDF,
 // an die übrigen als Bild mit dem ausgelesenen Text. Eine Websuche gibt es bei Claude und bei Gemini
@@ -18,7 +18,6 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 const MAX_TOKENS: u64 = 64_000; // das Nachdenken zählt mit, deshalb immer die volle Länge
-const GEMMA_TOKENS: u64 = 32_000; // mehr gibt Gemma bei OpenRouter nicht aus
 const LOCAL_TOKENS: u64 = 16_000;
 const LOCAL_CONTEXT: (u64, u64) = (16_384, 131_072); // kleinster und größter Kontext für Ollama
 const SIDE: f32 = 1500.0; // längere Seite eines Seitenbilds in Pixeln
@@ -31,7 +30,7 @@ const FREE: &str = "AiGoogleFree"; // „1“: Google-Projekt ohne Abrechnung, d
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub enum Style {
     Claude,
-    OpenAi, // NVIDIA, Mistral und OpenRouter
+    OpenAi, // NVIDIA und Mistral
     Ollama,
     Google,
 }
@@ -44,12 +43,11 @@ pub struct Provider {
     pub style: Style,
 }
 
-pub static PROVIDERS: [Provider; 6] = [
+pub static PROVIDERS: [Provider; 5] = [
     Provider { id: "claude", name: "Claude", setting: "ClaudeApiKey", base: "", style: Style::Claude },
     Provider { id: "nvidia", name: "NVIDIA", setting: "NvidiaApiKey", base: "https://integrate.api.nvidia.com", style: Style::OpenAi },
     Provider { id: "mistral", name: "Mistral", setting: "MistralApiKey", base: "https://api.mistral.ai", style: Style::OpenAi },
     Provider { id: "google", name: "Google", setting: "GoogleApiKey", base: "https://generativelanguage.googleapis.com", style: Style::Google },
-    Provider { id: "openrouter", name: "OpenRouter", setting: "OpenRouterApiKey", base: "https://openrouter.ai/api", style: Style::OpenAi },
     Provider { id: "ollama", name: "Ollama", setting: "", base: "http://127.0.0.1:11434", style: Style::Ollama },
 ];
 
@@ -101,7 +99,6 @@ pub(crate) struct Other {
     blind: AtomicBool,                     // der Anbieter nimmt gerade keine Bilder an, es geht nur Text mit
     context: AtomicU64,                    // Ollama: Kontext dieses Gesprächs, er wächst nur
     formed: Mutex<Option<String>>,         // Ollama: Werkzeug, dessen Aufruf schon einmal nicht lesbar war
-    pub quick: AtomicBool,                 // Verbindungsprüfung: bei einem ausgelasteten Modell nicht warten
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -147,7 +144,7 @@ impl Other {
         let b = if provider.local() { b.no_proxy().read_timeout(Duration::from_secs(1800)) } else { b.read_timeout(Duration::from_secs(330)) };
         let http = b.build().map_err(|e| err("api", chain(&e)))?;
         let web = AtomicBool::new(provider.style == Style::Google && !google_free());
-        Ok(Other { provider, http, key, base: base_url.unwrap_or(provider.base).trim_end_matches('/').into(), said: Mutex::default(), pages: Mutex::default(), web, blind: AtomicBool::new(false), context: AtomicU64::new(0), formed: Mutex::default(), quick: AtomicBool::new(false) })
+        Ok(Other { provider, http, key, base: base_url.unwrap_or(provider.base).trim_end_matches('/').into(), said: Mutex::default(), pages: Mutex::default(), web, blind: AtomicBool::new(false), context: AtomicU64::new(0), formed: Mutex::default() })
     }
 
     // Hat die KI in diesem Gespräch nur Text bekommen?
@@ -230,16 +227,10 @@ impl Other {
                 "bad_call" if form.is_none() => 1,
                 _ => 0,
             };
-            // Den gemeinsamen Zugang nutzen viele, mehr Anfragen helfen nicht: Pausen länger werden lassen
-            let shared = f.error.code == "shared";
-            if shared && self.quick.load(Ordering::SeqCst) {
-                return Err(f.error.at(self.provider));
-            }
-            let wait = f.wait.map(|s| if shared { s.max(20 * (waits as u64 + 1)).min(WAIT_MAX.max(s)) } else { s });
-            let secs = match wait {
+            let secs = match f.wait {
                 Some(s) if waits < WAITS && s <= WAIT_MAX => {
                     waits += 1;
-                    log(if shared { format!("Das kostenlose Modell bei {} ist gerade ausgelastet, neuer Versuch in {} Sekunden", self.provider.name, s) } else { format!("Limit von {} erreicht, weiter in {} Sekunden", self.provider.name, s) });
+                    log(format!("Limit von {} erreicht, weiter in {} Sekunden", self.provider.name, s));
                     s
                 }
                 None if tries < again => {
@@ -355,7 +346,6 @@ impl Other {
 
     fn openai_body(&self, p: &Value) -> Value {
         let nvidia = self.provider.id == "nvidia";
-        let router = self.provider.id == "openrouter";
         let said = self.said.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut said = said.into_iter();
         let mut msgs = vec![json!({ "role": "system", "content": system(p, None) })];
@@ -392,12 +382,10 @@ impl Other {
         }
         let tools: Vec<Value> = own_tools(p).map(|t| json!({ "type": "function", "function": { "name": t["name"], "description": t["description"], "parameters": t["input_schema"] } })).collect();
         let model = p["model"].as_str().unwrap_or("");
-        let mut b = json!({ "model": model, "messages": msgs, "max_tokens": if router { GEMMA_TOKENS } else { MAX_TOKENS }, "stream": true });
+        let mut b = json!({ "model": model, "messages": msgs, "max_tokens": MAX_TOKENS, "stream": true });
         if model.starts_with("qwen/") {
             // Qwen kennt keine Stufen, das Nachdenken lässt sich nur abschalten
             b["chat_template_kwargs"] = json!({ "enable_thinking": effort(p) != "low" });
-        } else if router {
-            b["reasoning"] = json!({ "enabled": effort(p) != "low" });
         } else {
             // Kimi bleibt möglichst auf der niedrigen Stufe, sonst trennt NVIDIA die Verbindung häufiger
             b["reasoning_effort"] = match effort(p) {
@@ -807,7 +795,6 @@ fn openai_reply(events: &[Value], turn: usize) -> Result<Reply, Fail> {
     let mut think: Option<Map<String, Value>> = None; // Mistral: Denkspur als eigener Baustein
     let mut think_text = String::new();
     let mut calls: Vec<Call> = Vec::new();
-    let mut details: Vec<Value> = Vec::new(); // OpenRouter: Denkspur in Bausteinen, geht unverändert zurück
     let mut used = Value::Null;
     for e in events {
         if e["usage"].is_object() {
@@ -819,7 +806,6 @@ fn openai_reply(events: &[Value], turn: usize) -> Result<Reply, Fail> {
         }
         let d = if c["delta"].is_object() { &c["delta"] } else { &c["message"] };
         reasoning.push_str(d["reasoning_content"].as_str().or(d["reasoning"].as_str()).unwrap_or(""));
-        details.extend(list(&d["reasoning_details"]).iter().cloned());
         match &d["content"] {
             Value::String(t) => text.push_str(t),
             Value::Array(a) => {
@@ -891,9 +877,7 @@ fn openai_reply(events: &[Value], turn: usize) -> Result<Reply, Fail> {
         None if text.is_empty() && raw_calls.is_empty() => json!("(leer)"), // ganz leere Nachrichten lehnen die Dienste ab
         None => json!(text),
     };
-    if !details.is_empty() {
-        raw["reasoning_details"] = json!(details);
-    } else if !reasoning.is_empty() {
+    if !reasoning.is_empty() {
         raw["reasoning_content"] = json!(reasoning);
     }
     if !raw_calls.is_empty() {
@@ -1121,17 +1105,12 @@ fn failure(status: u16, after: Option<u64>, body: &str) -> Fail {
     let v = if v.is_array() { v[0].clone() } else { v };
     let e = &v["error"];
     let msg = [&e["message"], e, &v["message"], &v["detail"], &v["title"]].into_iter().find_map(|x| x.as_str()).map(short).unwrap_or_else(|| short(body));
-    // OpenRouter: Der Anbieter dahinter ist ausgelastet, das Limit des eigenen Kontos ist nicht erreicht
-    let meta = &e["metadata"];
-    let shared = status == 429 && (meta["provider_name"].is_string() || body.to_lowercase().contains("rate-limited upstream"));
-    let msg = if shared { meta["raw"].as_str().map(short).filter(|t| !t.is_empty()).unwrap_or(msg) } else { msg };
     let msg = if msg.is_empty() { format!("HTTP {}", status) } else { msg };
     let low = body.to_lowercase();
     let details = list(&e["details"]);
     let daily = details.iter().flat_map(|d| list(&d["violations"])).any(|x| x["quotaId"].as_str().is_some_and(|q| q.contains("PerDay")));
     let code = match status {
         _ if low.contains("content safety screening") => "screening",
-        404 if low.contains("data policy") => "policy",
         401 => "key",
         400 if low.contains("api_key_invalid") || low.contains("api key not valid") => "key",
         402 => "credit",
@@ -1139,7 +1118,6 @@ fn failure(status: u16, after: Option<u64>, body: &str) -> Fail {
         404 | 410 => "model",
         413 => "too_large",
         400 | 422 if low.contains("context length") || low.contains("maximum context") || low.contains("exceeds the maximum number of tokens") || low.contains("too large") => "too_large",
-        429 if shared => "shared",
         429 if daily || low.contains("per-day") => "quota",
         429 => "rate",
         408 | 504 => "timeout",
@@ -1147,7 +1125,7 @@ fn failure(status: u16, after: Option<u64>, body: &str) -> Fail {
         _ => "api",
     };
     let delay = details.iter().find_map(|d| d["retryDelay"].as_str()).and_then(|s| s.trim_end_matches('s').parse::<f64>().ok()).map(|s| s.ceil() as u64 + 1);
-    let wait = matches!(code, "rate" | "shared").then(|| delay.or(after).unwrap_or(20).max(1));
+    let wait = (code == "rate").then(|| delay.or(after).unwrap_or(20).max(1));
     Fail { error: err(code, msg), wait }
 }
 
@@ -1467,26 +1445,6 @@ mod tests {
     }
 
     #[test]
-    fn openrouter_keeps_the_reasoning_blocks() {
-        let first = ": OPENROUTER PROCESSING\n\n".to_string() + &sse(&[
-            choice(json!({ "reasoning": "Ich", "reasoning_details": [{ "type": "reasoning.text", "text": "Ich", "index": 0 }] }), None),
-            choice(json!({ "reasoning_details": [{ "type": "reasoning.encrypted", "data": "SIG", "index": 1 }], "tool_calls": [{ "index": 0, "id": "c1", "function": { "name": "read_symbol", "arguments": "{\"symbol\":\"A\"}" } }] }), Some("tool_calls")),
-        ]);
-        let (url, rx) = server(vec![(200, SSE, first), (200, SSE, sse(&[choice(json!({ "content": "ok" }), Some("stop"))]))]);
-        let o = api("openrouter", &url);
-        let p = params("google/gemma-4-31b-it:free");
-        let m = send(&o, &p).0.unwrap();
-        assert_eq!(send(&o, &p.add_message(m.clone()).add_message(results(&m))).0.unwrap().text(), "ok");
-        let b = rx.recv().unwrap().1;
-        assert_eq!((b["reasoning"]["enabled"].as_bool(), b["max_tokens"].as_u64()), (Some(true), Some(32_000)));
-        assert!(b.get("reasoning_effort").is_none() && b.get("stream_options").is_none());
-        let b = rx.recv().unwrap().1;
-        assert_eq!(b["messages"][2]["reasoning_details"][1]["data"], "SIG");
-        assert!(b["messages"][2].get("reasoning_content").is_none());
-        assert_eq!((b["messages"][3]["role"].as_str(), images(&b["messages"][4]["content"])), (Some("tool"), 2));
-    }
-
-    #[test]
     fn ollama_runs_without_a_key() {
         let line = |v: Value| format!("{}\n", v);
         let call = |s: &str| json!({ "function": { "name": "read_symbol", "arguments": { "symbol": s } } });
@@ -1571,24 +1529,6 @@ mod tests {
         }
     }
 
-    // OpenRouter: Das Modell ist ausgelastet, nicht das Limit des Kontos erreicht
-    #[test]
-    fn a_busy_free_model_is_not_the_own_limit() {
-        let busy = r#"{"error":{"message":"Provider returned error","code":429,"metadata":{"raw":"google/gemma-4-31b-it:free is temporarily rate-limited upstream. Please retry shortly.","provider_name":"Google AI Studio","is_byok":false}}}"#;
-        let f = failure(429, None, busy);
-        assert_eq!((f.error.code.as_str(), f.wait), ("shared", Some(20)));
-        assert!(f.error.detail.contains("rate-limited upstream"));
-        // eigenes Limit pro Minute
-        let own = r#"{"error":{"message":"Rate limit exceeded: free-models-per-min.","code":429,"metadata":{"headers":{"X-RateLimit-Limit":"20"},"provider_name":null}}}"#;
-        assert_eq!(failure(429, None, own).error.code, "rate");
-        // Die Verbindungsprüfung schickt nur eine Anfrage und meldet das sofort
-        let (url, rx) = server(vec![(429, "", busy.into()), (429, "", busy.into())]);
-        let m = crate::ai::MODELS.iter().find(|m| m.provider == "openrouter").unwrap();
-        let e = crate::ai::ask(m, &Api::Other(api("openrouter", &url)), crate::ai::start_test(), Duration::from_secs(20), &|_| {}).err().unwrap();
-        assert_eq!((e.code.as_str(), e.provider.as_str()), ("shared", "OpenRouter"));
-        assert_eq!(rx.try_iter().count(), 1);
-    }
-
     // Ollama: Erst wenn kein Auftrag das Modell mehr braucht, wird der Speicher frei
     #[test]
     fn ollama_frees_the_memory_after_the_last_job() {
@@ -1612,7 +1552,7 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(5));
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(api("openrouter", &url).hold("x").is_none());
+        assert!(api("mistral", &url).hold("x").is_none());
     }
 
     #[test]
@@ -1626,7 +1566,6 @@ mod tests {
             (404, "404 page not found", "model"),
             (429, r#"{"error":{"message":"x","details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]},{"retryDelay":"9s"}]}}"#, "quota"),
             (429, r#"{"error":{"message":"Rate limit exceeded: free-models-per-day. Add 10 credits","code":429}}"#, "quota"),
-            (404, r#"{"error":{"message":"No endpoints found matching your data policy (Free model training)","code":404}}"#, "policy"),
             (503, "", "overloaded"),
         ] {
             let f = failure(status, None, body);

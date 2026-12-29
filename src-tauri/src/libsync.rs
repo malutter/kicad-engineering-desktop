@@ -1,14 +1,14 @@
-// Library über GitHub laden und hochladen, ohne git.exe: Laden als ZIP eines Commits, Hochladen über die Git-Daten-API
-// (ein Commit mit allen Änderungen). Verwaltet werden nur die Ordner in DIRS und die Dateien in ROOT_FILES; alles andere
+// Library über GitHub laden und hochladen, ohne git.exe: Laden als ZIP eines Commits, Hochladen wie „git push“
+// (ein Commit mit allen Änderungen, siehe gitpush.rs). Verwaltet werden nur die Ordner in DIRS und die Dateien in ROOT_FILES; alles andere
 // im Bibliotheksordner und im Repository bleibt unberührt, auch ein Ordner .git.
 //   Laden:     erst vollständig herunterladen, prüfen und zusammenstellen, dann die Ordner tauschen. Der bisherige Stand
 //              kommt in den Windows-Papierkorb.
 //   Hochladen: erst ein Plan (neu, geändert, gelöscht), geschrieben wird nur dieser Plan und nur auf den Commit, gegen
 //              den er berechnet wurde. Preise und Lagerbestände der Lieferanten werden nicht hochgeladen.
 //   Anmeldung: im Browser über den Git Credential Manager (Git für Windows) oder mit einem Zugriffstoken, das wie die
-//              anderen Schlüssel verschlüsselt gespeichert wird. Der Token geht nur an api.github.com.
+//              anderen Schlüssel verschlüsselt gespeichert wird. Der Token geht nur an api.github.com und github.com.
+use crate::gitpush::{self, Entry, New, Source};
 use crate::{env, extra, libedit, libmap, library};
-use base64::Engine;
 use reqwest::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -24,11 +24,11 @@ use std::time::Duration;
 const DIRS: [&str; 6] = ["symbols", "footprints", "3dmodels", "datasheets", "templates", "drawing_sheets"];
 const ROOT_FILES: [&str; 2] = ["README.md", "LICENSE"];
 const API: &str = "https://api.github.com";
+const WEB: &str = "https://github.com";
 const STAGE: &str = ".ked_github"; // Arbeitsordner im Bibliotheksordner, damit das Tauschen nur Umbenennen ist
 const MAX_ZIP: u64 = 1 << 30;
 const MAX_UNPACKED: u64 = 4 << 30;
-const MAX_FILE: usize = 95 << 20; // GitHub nimmt höchstens 100 MB pro Datei
-const TREE_CHUNK: usize = 2 << 20;
+const MAX_FILE: usize = 100 << 20; // größere Dateien nimmt GitHub nicht an
 const CANCELLED: &str = "CANCELLED";
 
 static BUSY: AtomicBool = AtomicBool::new(false);
@@ -119,17 +119,18 @@ pub fn parse_url(url: &str) -> Result<Repo, String> {
 }
 
 // ================================================================== Verbindung
-struct Github {
+pub(crate) struct Github {
     http: reqwest::Client,
-    rt: tokio::runtime::Runtime,
+    pub(crate) rt: tokio::runtime::Runtime,
     base: String,
-    token: Option<String>,
+    pub(crate) web: String, // Adresse der Repositories für „git push“
+    pub(crate) token: Option<String>,
 }
 
 #[derive(Debug)]
-struct Fail {
+pub(crate) struct Fail {
     status: u16, // 0: keine Antwort
-    text: String,
+    pub(crate) text: String,
 }
 
 impl From<Fail> for String {
@@ -138,7 +139,7 @@ impl From<Fail> for String {
     }
 }
 
-fn net(e: reqwest::Error) -> Fail {
+pub(crate) fn net(e: reqwest::Error) -> Fail {
     let mut t = e.to_string();
     let mut s = std::error::Error::source(&e);
     while let Some(x) = s {
@@ -149,7 +150,7 @@ fn net(e: reqwest::Error) -> Fail {
 }
 
 impl Github {
-    fn new(base: &str, token: Option<String>) -> Result<Github, String> {
+    pub(crate) fn new(base: &str, token: Option<String>) -> Result<Github, String> {
         let b = reqwest::Client::builder().user_agent("KiCadEngineeringDesktop").connect_timeout(Duration::from_secs(20)).read_timeout(Duration::from_secs(90));
         #[cfg(test)]
         let b = b.no_proxy();
@@ -157,6 +158,7 @@ impl Github {
             http: b.build().map_err(|e| net(e).text)?,
             rt: tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?,
             base: base.trim_end_matches('/').into(),
+            web: if base == API { WEB } else { base }.trim_end_matches('/').into(),
             token,
         })
     }
@@ -226,6 +228,26 @@ impl Github {
 
     fn get(&self, path: &str, r: Report) -> Result<Value, Fail> {
         self.call(Method::GET, path, None, r)
+    }
+
+    // Inhalt einer Datei zu ihrer Nummer, bis 100 MB
+    fn blob(&self, repo: &str, sha: &str) -> Result<Vec<u8>, String> {
+        let mut round = 0;
+        loop {
+            check_cancel()?;
+            let raw = [(reqwest::header::ACCEPT, reqwest::header::HeaderValue::from_static("application/vnd.github.raw+json"))].into_iter().collect();
+            let got = self.rt.block_on(async {
+                let a = self.request(Method::GET, &format!("/repos/{}/git/blobs/{}", repo, sha)).headers(raw).send().await?;
+                Ok::<_, reqwest::Error>((a.status(), a.bytes().await?))
+            });
+            match got {
+                Ok((s, b)) if s.is_success() => return Ok(b.to_vec()),
+                Ok((s, _)) if round >= 2 || s.is_client_error() => return Err(format!("GitHub meldet einen Fehler ({}): {}", s.as_u16(), "blob")),
+                Err(e) if round >= 2 => return Err(net(e).text),
+                _ => std::thread::sleep(Duration::from_secs(1)),
+            }
+            round += 1;
+        }
     }
 
     fn download(&self, path: &str, r: Report) -> Result<Vec<u8>, String> {
@@ -635,12 +657,12 @@ fn repo_bytes(path: &str, b: Vec<u8>) -> Vec<u8> {
     b
 }
 
-fn hex(b: &[u8]) -> String {
+pub(crate) fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{:02x}", x)).collect()
 }
 
 // Nummer, unter der Git diesen Inhalt führt
-fn blob_sha(b: &[u8]) -> String {
+pub(crate) fn blob_sha(b: &[u8]) -> String {
     let mut h = Sha1::new();
     h.update(format!("blob {}\0", b.len()).as_bytes());
     h.update(b);
@@ -664,38 +686,62 @@ pub struct Plan {
     pub moved_on: bool, // auf GitHub liegt ein Commit, den dieser PC noch nicht geladen oder hochgeladen hat
     pub known: bool,    // mit diesem Repository wurde schon abgeglichen
     pub foreign: bool,  // das Repository hat Inhalt, aber noch keine Library
+    pub too_big: Vec<String>, // zu groß für GitHub, bleiben nur auf diesem PC
     #[serde(skip)]
     about: String,      // Beschreibung des Repositories
     pub id: String,     // Prüfsumme des Plans; hochgeladen wird nur, was der Nutzer gesehen hat
 }
 
-struct Item {
-    path: String,
+pub(crate) struct Item {
+    pub path: String,
     file: Option<PathBuf>, // None: auf GitHub löschen
-    sha: String,
+    pub sha: String,
+    size: u64,
 }
 
-fn make_plan(g: &Github, lib: &Path, repo: &Repo, r: Report) -> Result<(Plan, Vec<Item>), String> {
+// Alle Dateien und Ordner eines Commits
+fn tree_of(g: &Github, repo: &Repo, sha: &str, r: Report) -> Result<BTreeMap<String, Entry>, String> {
+    let mut out = BTreeMap::new();
+    let mut todo = vec![(String::new(), sha.to_string())];
+    while let Some((dir, sha)) = todo.pop() {
+        let at = format!("/repos/{}/git/trees/{}", repo.full(), sha);
+        let mut v = g.get(&format!("{}?recursive=1", at), r)?;
+        // Sehr viele Dateien kürzt GitHub, dann Ordner für Ordner
+        let cut = v["truncated"].as_bool() == Some(true);
+        if cut {
+            v = g.get(&at, r)?;
+            if v["truncated"].as_bool() == Some(true) {
+                return Err("Das Repository enthält zu viele Dateien.".into());
+            }
+        }
+        for x in v["tree"].as_array().into_iter().flatten() {
+            let (Some(p), Some(s), Some(m)) = (x["path"].as_str(), x["sha"].as_str(), x["mode"].as_str()) else { return Err("Unerwartete Antwort von GitHub.".into()) };
+            let path = if dir.is_empty() { p.to_string() } else { format!("{}/{}", dir, p) };
+            let e = Entry { mode: m.into(), sha: s.into() };
+            if cut && e.is_dir() {
+                todo.push((path.clone(), s.into()));
+            }
+            out.insert(path, e);
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) struct Compared {
+    pub plan: Plan,
+    pub items: Vec<Item>,
+    pub tree: BTreeMap<String, Entry>, // Stand auf GitHub
+}
+
+pub(crate) fn make_plan(g: &Github, lib: &Path, repo: &Repo, r: Report) -> Result<Compared, String> {
     if !env::is_library_root(lib) {
         return Err("Der Bibliotheksordner enthält keine Unterordner „symbols“ und „footprints“.".into());
     }
     say(r, "Stand auf GitHub wird abgefragt", 0, 0);
     let h = head(g, repo, r)?;
-    let mut remote: BTreeMap<String, String> = BTreeMap::new();
-    let mut any = false;
-    if !h.sha.is_empty() {
-        let v = g.get(&format!("/repos/{}/git/trees/{}?recursive=1", h.repo.full(), h.sha), r)?;
-        if v["truncated"].as_bool() == Some(true) {
-            return Err("Das Repository enthält zu viele Dateien.".into());
-        }
-        for x in v["tree"].as_array().into_iter().flatten().filter(|x| x["type"] == "blob") {
-            any = true;
-            let p = x["path"].as_str().unwrap_or("");
-            if managed(p) {
-                remote.insert(p.into(), x["sha"].as_str().unwrap_or("").into());
-            }
-        }
-    }
+    let tree = if h.sha.is_empty() { BTreeMap::new() } else { tree_of(g, &h.repo, &h.sha, r)? };
+    let any = tree.values().any(|e| !e.is_dir());
+    let remote: BTreeMap<&String, &String> = tree.iter().filter(|(p, e)| !e.is_dir() && managed(p)).map(|(p, e)| (p, &e.sha)).collect();
     let files = local_files(lib)?;
     let (mut p, mut items) = (Plan::default(), Vec::new());
     let total = files.len() as u64;
@@ -706,21 +752,22 @@ fn make_plan(g: &Github, lib: &Path, repo: &Repo, r: Report) -> Result<(Plan, Ve
         }
         let b = repo_bytes(path, fs::read(file).map_err(|e| format!("{}: {}", file.display(), e))?);
         if b.len() > MAX_FILE {
-            return Err(format!("Die Datei {} ist zu groß für GitHub (mehr als 95 MB).", path));
+            p.too_big.push(path.clone());
+            continue;
         }
         let sha = blob_sha(&b);
         match remote.get(path) {
-            Some(x) if *x == sha => continue,
+            Some(x) if **x == sha => continue,
             Some(_) => p.changed.push(path.clone()),
             None => p.added.push(path.clone()),
         }
-        items.push(Item { path: path.clone(), file: Some(file.clone()), sha });
+        items.push(Item { path: path.clone(), file: Some(file.clone()), sha, size: b.len() as u64 });
     }
-    for path in remote.keys().filter(|x| !files.contains_key(*x)) {
+    for path in remote.keys().filter(|x| !files.contains_key(**x)) {
         // README und LICENSE bleiben stehen; ebenso Ordner, die es hier gar nicht gibt (nie geladen)
         if path.split_once('/').is_some_and(|(d, _)| lib.join(d).is_dir()) {
-            p.deleted.push(path.clone());
-            items.push(Item { path: path.clone(), file: None, sha: String::new() });
+            p.deleted.push(path.to_string());
+            items.push(Item { path: path.to_string(), file: None, sha: String::new(), size: 0 });
         }
     }
     let mut d = Sha1::new();
@@ -738,13 +785,22 @@ fn make_plan(g: &Github, lib: &Path, repo: &Repo, r: Report) -> Result<(Plan, Ve
     p.head = h.sha;
     p.private = h.private;
     p.about = h.about;
-    Ok((p, items))
+    Ok(Compared { plan: p, items, tree })
 }
 
 pub fn plan(lib: &Path, repo: &str, r: Report) -> Result<Plan, String> {
     let _run = Running::start()?;
-    let p = make_plan(&Github::new(API, need_token()?)?, lib, &parse_url(repo)?, r)?.0;
+    let p = make_plan(&Github::new(API, need_token()?)?, lib, &parse_url(repo)?, r)?.plan;
     Ok(p)
+}
+
+// Vergleich mit dem Repository; f bekommt ihn zusammen mit dem Zugriff auf die Inhalte dort
+pub(crate) fn compare<T>(lib: &Path, repo: &str, r: Report, f: impl FnOnce(Compared, &dyn Fn(&str) -> Result<Vec<u8>, String>) -> Result<T, String>) -> Result<T, String> {
+    let _run = Running::start()?;
+    let g = Github::new(API, need_token()?)?;
+    let c = make_plan(&g, lib, &parse_url(repo)?, r)?;
+    let name = c.plan.repo.clone();
+    f(c, &|sha| g.blob(&name, sha))
 }
 
 #[derive(Serialize, Default, Debug)]
@@ -760,79 +816,43 @@ pub fn upload(lib: &Path, repo: &str, id: &str, message: &str, r: Report) -> Res
 }
 
 fn upload_with(g: &Github, lib: &Path, repo: &Repo, id: &str, message: &str, r: Report) -> Result<Uploaded, String> {
-    let (p, items) = make_plan(g, lib, repo, r)?;
+    let Compared { plan: p, items, tree } = make_plan(g, lib, repo, r)?;
     if p.id != id {
         return Err("Die Library oder das Repository hat sich inzwischen geändert. Bitte die Änderungen neu ansehen.".into());
     }
     let repo = Repo { branch: p.branch.clone(), ..parse_url(&p.repo)? };
-    let at = format!("/repos/{}", repo.full());
-    let mut parent = p.head.clone();
     if items.is_empty() {
-        remember(&repo, lib, &parent);
+        remember(&repo, lib, &p.head);
         return Ok(Uploaded { url: format!("https://github.com/{}", repo.full()), files: 0 });
     }
-    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
-    let post = |path: &str, body: Value| -> Result<Value, String> { Ok(g.call(Method::POST, &format!("{}{}", at, path), Some(&body), r)?) };
-    let sha_of = |v: &Value| v["sha"].as_str().map(String::from).ok_or_else(|| "Unerwartete Antwort von GitHub.".to_string());
-    if parent.is_empty() {
-        // Ein leeres Repository nimmt nur eine einzelne Datei an, danach geht der normale Weg
-        let text = fs::read(lib.join("README.md")).map(|b| lf(&b)).unwrap_or_else(|_| if p.about.is_empty() { format!("# {}\n", repo.name) } else { format!("# {}\n\n{}\n", repo.name, p.about) }.into_bytes());
-        let v = g.call(Method::PUT, &format!("{}/contents/README.md", at), Some(&json!({ "message": "Initial commit", "content": b64(&text), "branch": repo.branch })), r)?;
-        parent = sha_of(&v["commit"])?;
-    }
-    let base = g.get(&format!("{}/git/commits/{}", at, parent), r)?;
-    let mut tree = sha_of(&base["tree"])?;
-
-    // Text steht direkt im Baum, Binärdateien brauchen je eine Anfrage
-    let total = items.len() as u64;
-    let (mut rows, mut size) = (Vec::new(), 0usize);
-    let send = |tree: &mut String, rows: &mut Vec<Value>| -> Result<(), String> {
-        if !rows.is_empty() {
-            *tree = sha_of(&post("/git/trees", json!({ "base_tree": *tree, "tree": std::mem::take(rows) }))?)?;
-        }
-        Ok(())
-    };
-    for (n, i) in items.iter().enumerate() {
-        check_cancel()?;
-        say(r, "Dateien werden hochgeladen", n as u64, total);
-        let mut row = json!({ "path": i.path, "mode": "100644", "type": "blob" });
-        match &i.file {
-            None => row["sha"] = Value::Null,
-            Some(f) => {
-                let b = repo_bytes(&i.path, fs::read(f).map_err(|e| format!("{}: {}", f.display(), e))?);
-                if blob_sha(&b) != i.sha {
-                    return Err("Die Library oder das Repository hat sich inzwischen geändert. Bitte die Änderungen neu ansehen.".into());
-                }
-                match String::from_utf8(b) {
-                    Ok(t) if !is_binary(&i.path, t.as_bytes()) && t.len() < TREE_CHUNK => {
-                        size += t.len();
-                        row["content"] = t.into();
-                    }
-                    x => {
-                        let b = x.map(String::into_bytes).unwrap_or_else(|e| e.into_bytes());
-                        let s = sha_of(&post("/git/blobs", json!({ "encoding": "base64", "content": b64(&b) }))?)?;
-                        row["sha"] = s.into();
-                    }
-                }
-            }
-        }
-        rows.push(row);
-        if size > TREE_CHUNK || rows.len() >= 200 {
-            send(&mut tree, &mut rows)?;
-            size = 0;
+    let files = items.len();
+    let (mut new, mut gone) = (Vec::new(), Vec::new());
+    for i in items {
+        match i.file {
+            Some(f) => new.push(New { path: i.path, sha: i.sha, size: i.size, source: Source::File(f, repo_bytes) }),
+            None => gone.push(i.path),
         }
     }
-    send(&mut tree, &mut rows)?;
-    check_cancel()?;
-    say(r, "Änderungen werden auf GitHub eingetragen", total, total);
-    let commit = sha_of(&post("/git/commits", json!({ "message": message, "tree": tree, "parents": [parent] }))?)?;
-    // ohne force: Ist inzwischen jemand anderes dazwischen gekommen, lehnt GitHub ab
-    g.call(Method::PATCH, &format!("{}/git/refs/heads/{}", at, repo.branch), Some(&json!({ "sha": commit, "force": false })), r).map_err(|f| match f.status {
-        409 | 422 => "Auf GitHub ist inzwischen ein neuer Stand. Bitte die Änderungen neu ansehen.".to_string(),
-        _ => f.text,
+    if p.head.is_empty() && !new.iter().any(|n| n.path == "README.md") {
+        let text = if p.about.is_empty() { format!("# {}\n", repo.name) } else { format!("# {}\n\n{}\n", repo.name, p.about) }.into_bytes();
+        new.push(New { path: "README.md".into(), sha: blob_sha(&text), size: text.len() as u64, source: Source::Bytes(text) });
+    }
+    let who = author(g, r)?;
+    let to = gitpush::Target { repo: &repo.full(), branch: &repo.branch, old: &p.head };
+    let commit = gitpush::push(g, &to, &tree, &new, &gone, &who, message, r).map_err(|f| match f {
+        gitpush::Failed::Moved => "Auf GitHub ist inzwischen ein neuer Stand. Bitte die Änderungen neu ansehen.".to_string(),
+        gitpush::Failed::Text(t) => t,
     })?;
     remember(&repo, lib, &commit);
-    Ok(Uploaded { url: format!("https://github.com/{}/commit/{}", repo.full(), commit), files: items.len() })
+    Ok(Uploaded { url: format!("https://github.com/{}/commit/{}", repo.full(), commit), files })
+}
+
+// Das angemeldete Konto steht am Commit, mit der Adresse, unter der GitHub es ohne echte E-Mail kennt
+fn author(g: &Github, r: Report) -> Result<gitpush::Author, String> {
+    let v = g.get("/user", r)?;
+    let login = v["login"].as_str().ok_or("GitHub nennt kein Konto zu dieser Anmeldung.")?;
+    let id = v["id"].as_u64().map(|n| format!("{}+", n)).unwrap_or_default();
+    Ok(gitpush::Author { name: v["name"].as_str().filter(|n| !n.trim().is_empty()).unwrap_or(login).into(), mail: format!("{}{}@users.noreply.github.com", id, login) })
 }
 
 // ================================================================== Laden
@@ -1272,6 +1292,14 @@ fn discard(_: &Path) -> bool {
     false // im Test bleibt der bisherige Stand zum Vergleichen liegen
 }
 
+// Tests, die „Abbrechen“ auslösen oder davon betroffen wären, laufen nacheinander
+#[cfg(test)]
+pub(crate) fn test_guard() -> std::sync::MutexGuard<'static, ()> {
+    let one = tests::ONE.lock().unwrap_or_else(|e| e.into_inner());
+    CANCEL.store(false, Ordering::SeqCst);
+    one
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1279,7 +1307,7 @@ mod tests {
     use std::sync::{Arc, Mutex, MutexGuard};
 
     // Der Merker SYNC ist für alle Tests derselbe, deshalb laufen sie nacheinander
-    static ONE: Mutex<()> = Mutex::new(());
+    pub(super) static ONE: Mutex<()> = Mutex::new(());
 
     type Tree = BTreeMap<String, String>;
 
@@ -1287,13 +1315,14 @@ mod tests {
     #[derive(Default)]
     struct Store {
         blobs: BTreeMap<String, Vec<u8>>,
-        trees: BTreeMap<String, Tree>,
+        trees: BTreeMap<String, Vec<(String, String, String)>>, // (Art, Name, Nummer) wie in Git
         commits: BTreeMap<String, (String, String)>, // Commit -> (Baum, Vorgänger)
         head: String,
         about: String,
         n: usize,
         limit: usize,   // so viele Anfragen zuerst mit „zu viele Anfragen“ ablehnen
         writes: usize,
+        cut: usize,     // ab so vielen Einträgen ist die Liste der Dateien gekürzt
     }
 
     impl Store {
@@ -1302,15 +1331,88 @@ mod tests {
             self.blobs.insert(s.clone(), b);
             s
         }
-        fn next(&mut self, k: &str) -> String {
-            self.n += 1;
-            format!("{}{}", k, self.n)
+        fn tree(&mut self, sha: String, b: &[u8]) {
+            assert_eq!(gitpush::object_sha("tree", b), sha);
+            let (mut rows, mut b) = (Vec::new(), b);
+            while !b.is_empty() {
+                let z = b.iter().position(|c| *c == 0).unwrap();
+                let (mode, name) = std::str::from_utf8(&b[..z]).unwrap().split_once(' ').unwrap();
+                rows.push((mode.to_string(), name.to_string(), hex(&b[z + 1..z + 21])));
+                b = &b[z + 21..];
+            }
+            self.trees.insert(sha, rows);
         }
         fn commit(&mut self, t: Tree) -> String {
-            let (a, c) = (self.next("t"), self.next("c"));
-            self.trees.insert(a.clone(), t);
-            self.commits.insert(c.clone(), (a, self.head.clone()));
+            let new: Vec<New> = t.into_iter().map(|(path, sha)| New { path, sha, size: 0, source: Source::Bytes(Vec::new()) }).collect();
+            let (top, all) = gitpush::trees(&BTreeMap::new(), &new, &[]);
+            for (s, b) in all {
+                self.tree(s, &b);
+            }
+            self.n += 1;
+            let c = blob_sha(format!("Commit {}", self.n).as_bytes());
+            self.commits.insert(c.clone(), (top, self.head.clone()));
             c
+        }
+        // alle Einträge samt Ordnern; was ein Baum nennt, muss es auch geben
+        fn rows(&self, tree: &str, dir: &str) -> Vec<(String, String, String)> {
+            let mut out = Vec::new();
+            for (m, n, s) in &self.trees[tree] {
+                let p = format!("{}{}", dir, n);
+                out.push((m.clone(), p.clone(), s.clone()));
+                if m == "40000" {
+                    out.extend(self.rows(s, &format!("{}/", p)));
+                } else {
+                    assert!(self.blobs.contains_key(s), "{}", p);
+                }
+            }
+            out
+        }
+        // Paket von „git push“ annehmen, wie git-receive-pack
+        fn receive(&mut self, body: &[u8]) -> Vec<u8> {
+            let z = body.windows(8).position(|w| w == b"0000PACK").unwrap();
+            let cmd = String::from_utf8(body[4..z].to_vec()).unwrap();
+            let w: Vec<&str> = cmd.split(['\0', ' ']).collect();
+            let (old, new) = (w[0], w[1].to_string());
+            assert_eq!(w[2], "refs/heads/main");
+            let pack = &body[z + 4..];
+            let mut h = Sha1::new();
+            h.update(&pack[..pack.len() - 20]);
+            assert_eq!(h.finalize().to_vec(), pack[pack.len() - 20..]);
+            let mut at = 12;
+            for _ in 0..u32::from_be_bytes(pack[8..12].try_into().unwrap()) {
+                let kind = pack[at] >> 4 & 7;
+                while pack[at] & 128 > 0 {
+                    at += 1;
+                }
+                at += 1;
+                let mut d = flate2::bufread::ZlibDecoder::new(&pack[at..]);
+                let mut b = Vec::new();
+                d.read_to_end(&mut b).unwrap();
+                at += d.total_in() as usize;
+                match kind {
+                    3 => drop(self.blob(b)),
+                    2 => self.tree(gitpush::object_sha("tree", &b), &b),
+                    _ => {
+                        let t = String::from_utf8(b.clone()).unwrap();
+                        let get = |k: &str| t.lines().find_map(|l| l.strip_prefix(k)).unwrap_or("").to_string();
+                        assert!(get("author ").starts_with("Kim <7+kim@users.noreply.github.com> "));
+                        self.commits.insert(gitpush::object_sha("commit", &b), (get("tree "), get("parent ")));
+                    }
+                }
+            }
+            assert_eq!(at, pack.len() - 20);
+            assert!(!self.rows(&self.commits[&new].0, "").is_empty());
+            self.writes += 1;
+            let have = if self.head.is_empty() { gitpush::NONE } else { &self.head };
+            let line = |t: &str| format!("{:04x}{}", t.len() + 4, t);
+            let text = if old == have && self.commits[&new].1 == self.head {
+                self.head = new;
+                line("ok refs/heads/main\n")
+            } else {
+                line("ng refs/heads/main fetch first\n")
+            };
+            let data = format!("{}{}0000", line("unpack ok\n"), text);
+            format!("{}{}0000", line("\u{2}Resolving\n"), line(&format!("\u{1}{}", data))).into_bytes()
         }
         fn put(&mut self, files: &[(&str, &str)]) {
             let mut t = Tree::new();
@@ -1320,25 +1422,29 @@ mod tests {
             self.head = self.commit(t);
         }
         fn now(&self) -> Tree {
-            self.commits.get(&self.head).map(|c| self.trees[&c.0].clone()).unwrap_or_default()
+            self.commits.get(&self.head).map(|c| self.rows(&c.0, "").into_iter().filter(|x| x.0 != "40000").map(|x| (x.1, x.2)).collect()).unwrap_or_default()
         }
         fn text(&self, p: &str) -> String {
             String::from_utf8(self.blobs[&self.now()[p]].clone()).unwrap()
         }
 
-        fn answer(&mut self, m: &str, path: &str, b: Value) -> (u16, Vec<u8>) {
+        fn answer(&mut self, m: &str, path: &str, body: &[u8]) -> (u16, Vec<u8>) {
+            let b: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
             let ok = |v: Value| (200, v.to_string().into_bytes());
             let no = |n: u16| (n, json!({ "message": "nein" }).to_string().into_bytes());
             if self.limit > 0 {
                 self.limit -= 1;
                 return (429, b"{}".to_vec());
             }
-            if m != "GET" {
-                self.writes += 1;
-            }
             let p = path.strip_prefix("/repos/o/r").unwrap_or(path);
             let last = p.split('?').next().unwrap().rsplit('/').next().unwrap().to_string();
             match (m, p) {
+                ("GET", "/user") => ok(json!({ "login": "kim", "id": 7, "name": "Kim" })),
+                ("GET", "/o/r.git/info/refs?service=git-receive-pack") => {
+                    let t = format!("{} {}\0report-status\n", if self.head.is_empty() { gitpush::NONE } else { &self.head }, if self.head.is_empty() { "capabilities^{}" } else { "refs/heads/main" });
+                    (200, format!("001f# service=git-receive-pack\n0000{:04x}{}0000", t.len() + 4, t).into_bytes())
+                }
+                ("POST", "/o/r.git/git-receive-pack") => (200, self.receive(body)),
                 ("GET", "") => ok(json!({ "full_name": "o/r", "default_branch": "main", "private": false, "description": self.about })),
                 ("POST", "/user/repos") if b["name"] == "gibtes" => no(422),
                 ("POST", "/user/repos") => {
@@ -1351,56 +1457,18 @@ mod tests {
                 ("GET", x) if x.starts_with("/git/ref/") => no(404),
                 ("GET", x) if x.starts_with("/branches") => ok(json!([{ "name": "main" }])),
                 ("GET", x) if x.starts_with("/git/trees/") => {
-                    let c = &self.commits[&last];
-                    ok(json!({ "truncated": false, "tree": self.trees[&c.0].iter().map(|(p, s)| json!({ "path": p, "type": "blob", "sha": s })).collect::<Vec<_>>() }))
+                    let top = self.commits.get(&last).map(|c| c.0.clone()).unwrap_or(last);
+                    // lange Listen kürzt GitHub
+                    let (all, one) = (self.rows(&top, ""), self.trees[&top].clone());
+                    let cut = x.contains("recursive") && all.len() > self.cut;
+                    let rows = if x.contains("recursive") { all } else { one };
+                    ok(json!({ "truncated": cut, "tree": rows.iter().map(|(m, p, s)| json!({ "path": p, "mode": format!("{:0>6}", m), "type": if m == "40000" { "tree" } else { "blob" }, "sha": s })).collect::<Vec<_>>() }))
                 }
-                ("GET", x) if x.starts_with("/git/commits/") => ok(json!({ "sha": last, "tree": { "sha": self.commits[&last].0 } })),
+                ("GET", x) if x.starts_with("/git/blobs/") => (200, self.blobs[&last].clone()),
                 ("GET", x) if x.starts_with("/zipball/") => {
-                    let t = self.trees[&self.commits[&last].0].clone();
-                    let files: Vec<(String, Vec<u8>)> = t.iter().map(|(p, s)| (format!("o-r-1/{}", p), self.blobs[s].clone())).collect();
+                    let t = self.rows(&self.commits[&last].0, "");
+                    let files: Vec<(String, Vec<u8>)> = t.iter().filter(|x| x.0 != "40000").map(|(_, p, s)| (format!("o-r-1/{}", p), self.blobs[s].clone())).collect();
                     (200, zip_of(&files))
-                }
-                ("PUT", "/contents/README.md") => {
-                    let x = base64::engine::general_purpose::STANDARD.decode(b["content"].as_str().unwrap()).unwrap();
-                    let s = self.blob(x);
-                    self.head = self.commit([("README.md".to_string(), s)].into());
-                    ok(json!({ "commit": { "sha": self.head } }))
-                }
-                ("POST", "/git/blobs") => {
-                    let s = self.blob(base64::engine::general_purpose::STANDARD.decode(b["content"].as_str().unwrap()).unwrap());
-                    ok(json!({ "sha": s }))
-                }
-                ("POST", "/git/trees") => {
-                    let mut t = self.trees[b["base_tree"].as_str().unwrap()].clone();
-                    for x in b["tree"].as_array().unwrap() {
-                        let p = x["path"].as_str().unwrap().to_string();
-                        if let Some(c) = x["content"].as_str() {
-                            let s = self.blob(c.as_bytes().to_vec());
-                            t.insert(p, s);
-                        } else if let Some(s) = x["sha"].as_str() {
-                            assert!(self.blobs.contains_key(s));
-                            t.insert(p, s.into());
-                        } else {
-                            assert!(t.remove(&p).is_some());
-                        }
-                    }
-                    let a = self.next("t");
-                    self.trees.insert(a.clone(), t);
-                    ok(json!({ "sha": a }))
-                }
-                ("POST", "/git/commits") => {
-                    let c = self.next("c");
-                    self.commits.insert(c.clone(), (b["tree"].as_str().unwrap().into(), b["parents"][0].as_str().unwrap().into()));
-                    ok(json!({ "sha": c }))
-                }
-                ("PATCH", "/git/refs/heads/main") => {
-                    let c = b["sha"].as_str().unwrap().to_string();
-                    assert_eq!(b["force"], false);
-                    if self.commits[&c].1 != self.head {
-                        return no(422);
-                    }
-                    self.head = c;
-                    ok(json!({}))
                 }
                 x => panic!("unerwartet: {:?}", x),
             }
@@ -1434,7 +1502,7 @@ mod tests {
         let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         SYNC.lock().unwrap().clear();
         CANCEL.store(false, Ordering::SeqCst);
-        let store = Arc::new(Mutex::new(Store::default()));
+        let store = Arc::new(Mutex::new(Store { cut: 1000, ..Default::default() }));
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", l.local_addr().unwrap());
         let st = store.clone();
@@ -1457,7 +1525,7 @@ mod tests {
                 let mut b = vec![0; len];
                 r.read_exact(&mut b).unwrap();
                 let w: Vec<&str> = first.split(' ').collect();
-                let (code, out) = st.lock().unwrap().answer(w[0], w[1], serde_json::from_slice(&b).unwrap_or(Value::Null));
+                let (code, out) = st.lock().unwrap().answer(w[0], w[1], &b);
                 let _ = s.write_all(format!("HTTP/1.1 {} X\r\nretry-after: 1\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", code, out.len()).as_bytes());
                 let _ = s.write_all(&out);
             }
@@ -1481,7 +1549,7 @@ mod tests {
             import_with(&self.g, &self.lib, &self.repo, merge, &|_| {})
         }
         fn plan(&self) -> Plan {
-            make_plan(&self.g, &self.lib, &self.repo, &|_| {}).unwrap().0
+            make_plan(&self.g, &self.lib, &self.repo, &|_| {}).unwrap().plan
         }
         fn upload(&self, id: &str) -> Result<Uploaded, String> {
             upload_with(&self.g, &self.lib, &self.repo, id, "Test", &|_| {})
@@ -1661,6 +1729,8 @@ mod tests {
         let before = f.store.lock().unwrap().head.clone();
         assert!(f.upload("falsch").unwrap_err().contains("inzwischen geändert"));
         assert_eq!(f.store.lock().unwrap().writes, 0);
+        f.store.lock().unwrap().cut = 4; // sehr großes Repository: Ordner für Ordner lesen
+        assert_eq!(f.plan().id, p.id);
         f.store.lock().unwrap().limit = 1; // GitHub bremst einmal
         let r = f.upload(&p.id).unwrap();
         assert_eq!(r.files, 3);
@@ -1677,6 +1747,53 @@ mod tests {
         // ein Stand, den dieser PC nicht kennt
         seed(&f);
         assert!(f.plan().moved_on);
+    }
+
+    // Fenster „Unterschiede“: was ist neu, was fehlt, was hat sich an welchem Bauteil geändert
+    #[test]
+    fn differences_per_part() {
+        let f = fake("vergleich");
+        let s = |n: &str, more: &[(&str, &str)]| format!("\t(symbol \"{n}\"\n{}\t\t(symbol \"{n}_0_1\"\n\t\t\t(pin 1)\n\t\t)\n\t)\n", more.iter().map(|(k, v)| format!("\t\t(property \"{k}\" \"{v}\"\n\t\t)\n")).collect::<String>());
+        let same = s("Gleich", &[("Value", "1")]);
+        f.store.lock().unwrap().put(&[
+            ("symbols/A.kicad_sym", &lib_text(1, &[same.clone(), s("Weg", &[("Value", "w"), ("LCSC", "C1")]), s("Wert", &[("Value", "1k"), ("Lifecycle", "Active"), ("Footprint", "F:eins"), ("Price LCSC", "")]), s("Alt", &[("MPN", "M-7"), ("Value", "m")]), s("Zeit", &[("Value", "z")]), s("Bild", &[("Value", "b")])])),
+            ("symbols/Format.kicad_sym", &lib_text(1, &[same.clone()])),
+            ("footprints/F.pretty/eins.kicad_mod", "(footprint)"), ("datasheets/alt.pdf", "%PDF"),
+        ]);
+        f.write("symbols/A.kicad_sym", &lib_text(1, &[same.clone(), s("Wert", &[("Value", "2k"), ("Lifecycle", "NRND"), ("Footprint", "F:eins"), ("Price LCSC", "0,5"), ("Neu", "x")]), s("Zeit", &[("Value", "z"), ("Created", "2026-01-01 10:00")]), s("Bild", &[("Value", "b")]).replace("pin 1", "pin 2"), s("Dazu", &[("Value", "d"), ("Footprint", "F:zwei")])]));
+        f.write("symbols/B.kicad_sym", &lib_text(1, &[s("Umbenannt", &[("MPN", "M-7"), ("Value", "m")])]));
+        f.write("symbols/Format.kicad_sym", &lib_text(2, &[same]));
+        f.write("footprints/F.pretty/eins.kicad_mod", "(footprint neu (model \"${KICAD_LIBRARY}/3dmodels/m.step\"))");
+        f.write("footprints/F.pretty/zwei.kicad_mod", "(footprint)");
+        f.write("3dmodels/m.step", "ISO");
+        f.write("datasheets/neu.pdf", "%PDF");
+        let c = make_plan(&f.g, &f.lib, &f.repo, &|_| {}).unwrap();
+        let d = crate::libdiff::build(&f.lib, c, &|sha| f.g.blob("o/r", sha), &|_| {}).unwrap();
+        let names: Vec<String> = d.rows.iter().map(|r| format!("{} {}:{}{}", r.kind, r.library, r.symbol, if r.from.is_empty() { String::new() } else { format!(" < {}", r.from) })).collect();
+        assert_eq!(names, ["new A:Dazu", "missing A:Weg", "changed A:Bild", "changed A:Wert", "changed B:Umbenannt < A:Alt"]);
+        assert_eq!(d.dates_only, 1);
+        let w = &d.rows[3];
+        let v: Vec<String> = w.fields.iter().map(|x| format!("{}: {} > {}", x.name, x.old, x.new)).collect();
+        assert_eq!((v, w.drawing), (vec!["Lifecycle: Active > NRND".to_string(), "Neu:  > x".into(), "Value: 1k > 2k".into()], false));
+        assert_eq!(w.files.iter().map(|x| format!("{} {}", x.kind, x.what)).collect::<Vec<_>>(), ["new model", "changed footprint"]);
+        assert!(d.rows[2].drawing && d.rows[2].fields.is_empty() && d.rows[0].files[0].path.ends_with("zwei.kicad_mod"));
+        let rest: Vec<String> = d.files.iter().map(|x| format!("{} {}", x.kind, x.path)).collect();
+        assert_eq!(rest, ["new datasheets/neu.pdf", "changed symbols/Format.kicad_sym", "missing datasheets/alt.pdf"]);
+    }
+
+    // GitHub nimmt keine Datei über 100 MB: sie bleibt hier, der Rest geht hoch
+    #[test]
+    fn files_too_big_for_github_stay_here() {
+        let f = fake("gross");
+        f.write("symbols/T.kicad_sym", &lib_text(1, &[sym("A", "C1", "a", "")]));
+        f.write("footprints/T.pretty/F.kicad_mod", "(footprint)");
+        f.write("3dmodels/x.step", "");
+        fs::File::create(f.lib.join("3dmodels/x.step")).unwrap().set_len(MAX_FILE as u64 + 1).unwrap();
+        let p = f.plan();
+        assert_eq!((p.too_big.as_slice(), p.added.len()), (&["3dmodels/x.step".to_string()][..], 2));
+        f.upload(&p.id).unwrap();
+        assert!(!f.store.lock().unwrap().now().contains_key("3dmodels/x.step"));
+        assert!(f.plan().added.is_empty());
     }
 
     #[test]

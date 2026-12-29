@@ -1,5 +1,6 @@
 // Erweiterungen: Vorschaubilder, Bibliotheksdateien, Verwendung in Projekten, Revisionen,
 // Git-Änderungen, Update-Prüfung, LCSC-Abfrage, neues Symbol aus Vorlage, Aufgabenplanung, alte Versionen
+use crate::dates;
 use crate::env;
 use crate::library;
 use crate::lifecycle;
@@ -482,11 +483,20 @@ pub(crate) fn git_exe() -> PathBuf {
     PathBuf::from("git.exe")
 }
 
-fn git(lib: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn git_command(lib: &Path) -> Command {
+    #[cfg(test)]
+    let mut c = Command::new("git");
+    #[cfg(not(test))]
     let mut c = Command::new(git_exe());
-    c.arg("-C").arg(lib).args(["-c", "core.quotepath=off"]).args(args);
+    c.arg("-C").arg(lib).args(["-c", "core.quotepath=off"]);
     c.env("GIT_TERMINAL_PROMPT", "0");
     env::no_window(&mut c);
+    c
+}
+
+pub(crate) fn git(lib: &Path, args: &[&str]) -> Result<String, String> {
+    let mut c = git_command(lib);
+    c.args(args);
     let o = c.output().map_err(|e| format!("Git wurde nicht gefunden ({}). Bitte Git für Windows installieren.", e))?;
     if !o.status.success() {
         return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
@@ -1023,6 +1033,7 @@ pub fn create_symbol(lib: &Path, library: &str, template: &str, name: &str, prop
     let mut block = t[*s..=*e].to_string();
     block = block.replacen(&format!("(symbol \"{}\"", template), &format!("(symbol \"{}\"", name), 1);
     block = block.replace(&format!("(symbol \"{}_", template), &format!("(symbol \"{}_", name));
+    dates::forget(&mut block);
     let (public, private) = lifecycle::split(props);
     for (k, v) in &public {
         set_prop(&mut block, k, v);

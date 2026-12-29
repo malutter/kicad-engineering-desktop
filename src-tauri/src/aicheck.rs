@@ -51,7 +51,7 @@ pub struct Report {
 // Preis und Lager ändern sich täglich und haben mit „Preise & Lager prüfen“ eine eigene Abfrage; die übrigen dienen nur dem Programm
 fn is_checked(name: &str, value: &str) -> bool {
     !value.trim().is_empty()
-        && !["Price", "Stock", "ki_"].iter().any(|p| name.starts_with(p))
+        && !["Price", "Stock", "ki_", crate::dates::CREATED, crate::dates::MODIFIED].iter().any(|p| name.starts_with(p))
         && !(name.starts_with("Lifecycle") && (name.ends_with("Source") || name.contains("Auto")))
 }
 
@@ -242,7 +242,7 @@ pub(crate) fn run(meter: &mut Meter, q: &Query, base_url: Option<&str>) -> Resul
     let list: Vec<String> = stored.iter().map(|(k, v)| if k == PINS { format!("{} | {}", k, pins.iter().map(|(n, x)| format!("{}={}", n, x)).collect::<Vec<_>>().join(", ")) } else { format!("{} | {}", k, v) }).collect();
     let ask = format!("Bauteil {} in der Bibliothek {}\nDatum: {}\n\nGespeicherte Merkmale, alle zu prüfen (Name | Wert):\n{}\n{}\n{}\n{}", q.symbol, q.library, q.now.get(..10).unwrap_or(""), list.join("\n"), footprint, sheet_note, shops);
     let system = system(q.lang == "en");
-    let m = ai::fixed_model().unwrap_or(ai::NORMAL);
+    let m = ai::current();
     let input = (system.len() + ask.len()) as f64 / 3.2 + 3000.0 + pages.min(9) as f64 * 2500.0;
     meter.check_estimate(meter.usd() + m.estimate(input, 4.0, 4000.0))?;
     blocks.push(ask.into());

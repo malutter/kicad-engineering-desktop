@@ -12,15 +12,17 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.21
+## What's new in 0.3.22
 
-- **Load any KiCad library from GitHub:** the folders can have any name. The program finds symbols, footprints, 3D models
-  and datasheets by itself and assigns them, for example in the
-  [CERN library](https://github.com/igouss/cern-kicad-libs) (see [below](#library-on-github)).
-- **Other formats:** old KiCad libraries, Eagle, Altium and database libraries are converted when they are loaded.
-- **New repository:** the program can create the repository for the upload and writes its description from the contents of
-  the library.
-- **Large libraries:** the parts tables also stay fast with several ten thousand parts.
+- **Differences to GitHub:** a window lists per part what is new, missing or changed compared with the repository,
+  including status changes (see [Compare with GitHub](#compare-with-github)).
+- **Upload of large libraries:** files of up to 100 MB can now be uploaded. Before, GitHub rejected large 3D models and
+  datasheets with *Sorry, your input was too large to process*.
+- **Created and Last changed:** every part shows when it was created and last changed, in the tables, in the details and
+  as fields of the symbol in KiCad (see [Created and Last changed](#created-and-last-changed)).
+- **Replace the library:** a second window warns that all local library data will be deleted.
+- **AI models:** models that run on your own PC are marked *local*. OpenRouter with Gemma 4 31B and the automatic choice of
+  the model have been removed. If one of them was selected, Claude Haiku is used, which needs usage credit.
 
 ## Getting started
 
@@ -177,7 +179,7 @@ Tips:
 | Page | Use it to |
 |---|---|
 | Library | See all libraries with their parts, footprints, 3D models, datasheets and the number of NRND, EOL and locked parts, the recycle bin and recent stock bookings. Drag the lower edge of the list to see more libraries. Right-click a library for all functions. |
-| Manage parts | Add, edit, duplicate, rename, move and delete parts. Ctrl+S saves. The table has the same columns as *Parts* in the Engineering Desktop; width, order and hidden columns apply to both. Right-click → *Collapse all parts* closes all opened 2nd / 3rd sources. |
+| Manage parts | Add, edit, duplicate, rename, move and delete parts. Ctrl+S saves. The table has the same columns as *Parts* in the Engineering Desktop; width, order and hidden columns apply to both. Only *Created* and *Last changed* are shown or hidden separately. Right-click → *Collapse all parts* closes all opened 2nd / 3rd sources. |
 | Stock | Book receipts, withdrawals and stocktaking. CSV import and export. |
 | Part status | Query and set the status (Mass Production, NRND, EOL, Gesperrt). *Cancel query* stops a running query; results already received are kept. |
 | Check library | Find missing footprints, 3D models, datasheets and reference prefixes, and duplicates. |
@@ -219,6 +221,19 @@ Tips:
 | Schematics | Parts that are already placed keep their fields. *Tools → Update Symbols from Library* in KiCad updates the datasheet. *Datasheet 1* to *Datasheet 3* only disappear if the option to remove fields that are not in the library symbol is on. The new field order appears only on newly placed parts. |
 | Links | *Datasheet URL*, *Datasheet URL 2* and *Datasheet URL 3* contain the web links to the datasheets of the sources |
 
+### Created and Last changed
+
+Every symbol has the fields *Created* and *Modified* with date and time. They are hidden on the schematic sheet and appear in
+the symbol properties, in the Symbol Editor and in the Schematic Editor.
+
+| Topic | Details |
+|---|---|
+| Columns | *Created* and *Last changed*: visible under *Manage parts*, hidden at first under *Parts* in the Engineering Desktop. Right-click a column header to show them. The details list both under *Data*. |
+| What counts | Changes to fields, status, drawing and pins, in the program or in KiCad. New prices and stock do not count. |
+| Existing parts | On the first start, the times come from the Git history if the library folder is a Git clone, otherwise from the date of the symbol file. |
+| Copies | A duplicated part starts with the current time. A renamed or moved part keeps *Created*. |
+| Schematics | Parts that are already placed get the fields with *Tools → Update Symbols from Library* in KiCad. |
+
 ### Create part with AI
 
 This needs an API key for the selected model, except for models that run on your own PC. Select the model under *Settings → AI access* and enter the key there with *API key …*:
@@ -229,8 +244,7 @@ This needs an API key for the selected model, except for models that run on your
 | Kimi K3.1 Pro | [NVIDIA](https://build.nvidia.com/moonshotai/kimi-k3_1-pro), developer account with a verified phone number | Free, often busy |
 | Nemotron 3.5 Super VL | [NVIDIA](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b), same key as for Kimi | Free, usually faster than Kimi but less accurate with datasheets |
 | Qwen4 35B | [NVIDIA](https://build.nvidia.com/qwen/qwen4-35b-a3b), same key as for Kimi | Not free at NVIDIA; the account needs access to this model. The program does not count the cost. |
-| Gemma 4 31B (OpenRouter) | [OpenRouter](https://openrouter.ai/settings/keys) | Free, 50 requests per day |
-| Gemma 4 12B or 31B, Ministral 3 14B, Qwen3-VL 8B (Ollama) | None, runs on your own PC | Free, no limits |
+| Gemma 4 12B or 31B, Ministral 3 14B, Qwen3-VL 8B (Ollama, local) | None, runs on your own PC | Free, no limits |
 | Mistral 5 Flash | [Mistral Console](https://console.mistral.ai/api-keys) | Needs [credits](https://admin.mistral.ai/organization/billing) |
 | Gemini Helium, Gemini 4 Hydrogen | [Google AI Studio](https://aistudio.google.com/apikey) | Free with a few requests per minute and day, or paid with billing active in the Google project |
 
@@ -246,14 +260,10 @@ search, the program continues without it.
 
 | Option | Limits | Notes |
 |---|---|---|
-| Gemma 4 through [OpenRouter](https://openrouter.ai/google/gemma-4-31b-it:free) | 20 requests per minute and 50 per day; one part needs several | Quick start: create an account without credits and enter the key. Depending on the provider, free access requires that it may use the data sent. |
 | Gemma 4 on your own PC with [Ollama](https://ollama.com/download) | None | No account and no key. Install Ollama and run `ollama pull gemma4:12b` (about 8 GB, graphics card with 12 GB of memory recommended) or `ollama pull gemma4:31b` (about 20 GB, 24 GB recommended). Datasheets and input stay on the PC. |
 | [Ministral 3 14B](https://ollama.com/library/ministral-3:14b) or [Qwen3-VL 8B](https://ollama.com/library/qwen3-vl:8b) on your own PC with Ollama | None | As above, with `ollama pull ministral-3:14b` (about 9 GB, graphics card with 16 GB of memory recommended) or `ollama pull qwen3-vl:8b` (about 6 GB, 12 GB recommended). |
 | Gemini through [Google AI Studio](https://aistudio.google.com/apikey) | A few requests per minute and day | According to the [terms of Google](https://ai.google.dev/gemini-api/terms), programs for users in the EEA, Switzerland and the UK may only use paid access. Whether this also applies with your own key is unclear. |
 | Nemotron and Kimi at [NVIDIA](https://build.nvidia.com/) | For testing only, often busy | Since December 2026, NVIDIA has rejected many requests with images. The AI then only gets the text of the datasheet, without drawings. |
-
-At OpenRouter, many users share the free access to Gemma 4. If it is busy, a job waits and tries again; the connection
-check ends right away and reports it.
 
 If Ollama does not respond, the program starts its server in the background, without a window and without a tray
 icon. The program does not close Ollama, so other programs can keep using it. The model only uses graphics memory and
@@ -303,7 +313,7 @@ before saving.
 | Undo | *Back* removes the symbol or the added fields again. New footprint, 3D model and datasheet files stay. |
 | Drafts | Kept in the program data with all versions, outside the library. *Drafts* on the *Library* page and under *Manage parts* opens or deletes them; opening costs nothing. *Save* puts the part into the library and removes the draft. |
 | New library | Registered in KiCad automatically, as soon as KiCad is closed |
-| Model | Claude Haiku is the default. A selected model is used for everything; with Haiku and the models from other providers, check the pinout and footprint of ICs carefully in the preview. *Automatic (Claude)* uses Haiku for missing fields of two-terminal parts created from a library part, Claude Opus for footprints drawn from scratch, and Claude Sonnet for everything else. If Haiku fails, Sonnet takes over. A model chosen before drawing applies to that part only. |
+| Model | Claude Haiku is the default. A selected model is used for everything; with Haiku and the models from other providers, check the pinout and footprint of ICs carefully in the preview. A model chosen before drawing applies to that part only. |
 | Changing the draft | The program checks the changed symbol and footprint, the AI also looks at the image. If the change is not possible, the previous draft stays. Files in the library are not overwritten; a changed copy of an existing footprint gets a new name. |
 | Cost | Paid to the provider of the selected model. Free access counts as $0. If the estimate is above $0.10 (adjustable), the program asks before the AI starts. ICs often exceed this amount because more datasheet pages are needed. The job stops once a part has reached the cost limit from *Settings → AI access* ($1 by default). |
 | Data sent to the provider of the model | Your input, the relevant MD files, pages of the datasheet, your own files, data from LCSC and Mouser, and similar parts of the library |
@@ -348,7 +358,7 @@ Paste the link to the repository and click *Load library …*. A public reposito
 | Option | Result |
 |---|---|
 | Merge | The library from GitHub is loaded, and parts and files that exist only on this PC are added to it. If a part or file exists on both sides, the version from GitHub is used. |
-| Replace | The local library is deleted and the library from GitHub takes its place. |
+| Replace | The local library is deleted and the library from GitHub takes its place. A second window asks for confirmation first. |
 
 In both cases the previous library goes to the Windows Recycle Bin. Own stock and projects do not change. The download is
 checked first; if something is wrong with it, the local library stays as it is. Run *Check prices & stock* afterwards,
@@ -373,6 +383,20 @@ If a library exists in several versions, the newest format is used. Cache and re
 loading, a window shows what was assigned and what could not be loaded. A repository without symbols can only be merged.
 3D models and datasheets that the repository does not contain are still missing afterwards; *Check library* lists them.
 
+#### Compare with GitHub
+
+After signing in and choosing the repository under *Upload to*, click *Show differences …*. The window lists:
+
+| Entry | Meaning |
+|---|---|
+| New | The part exists only on this PC. |
+| Missing | The part exists only on GitHub. |
+| Modified | Every changed field with its value on GitHub and on this PC, a changed drawing or pins, changed footprints, 3D models and datasheets of the part, and the old name if the part was renamed or moved. |
+| Status changed | Parts with a different status. |
+| Other files | Files that belong to no part or to more than three parts. |
+
+Prices and stock are not compared. *Upload …* in the window continues with the upload.
+
 #### Upload the library
 
 1. Click *Sign in to GitHub …*. The browser sign-in needs [Git for Windows](https://git-scm.com/download/win) and uses its
@@ -382,6 +406,9 @@ loading, a window shows what was assigned and what could not be loaded. A reposi
    change. An access token needs *Administration: Read and write* for this.
 3. The program lists new, changed and deleted files and warns if GitHub has a version that this PC has not loaded yet.
    Confirm the list to upload the changes as one commit.
+
+The upload works like `git push`, without needing Git. GitHub accepts files of up to 100 MB; the program lists larger files,
+leaves them out and uploads the rest.
 
 *Upload changes automatically* uploads one minute after the last change to the library. It can be switched on after an
 upload by hand. If GitHub has a newer version or more than 20 files would be deleted, the program does not upload and
@@ -400,7 +427,7 @@ Symbols, footprints, 3D models, datasheets, templates and drawing sheets are upl
 | Prices and stock | Price break (quantity the prices apply to; a change updates all parts), critical stock level (red below it), both 100 after a new installation; Mouser on/off, Mouser API key |
 | Check prices automatically | Daily or weekly at a set time |
 | AI access | Model, overview of the API keys of all providers including Mouser (stored encrypted on this PC, only the last four characters are shown), setup guide for the models from other providers, comparison of the free models, cost limit per part, amount from which the program asks first, connection check with waiting time (up to 2 minutes, with Ollama up to 5 minutes, can be cancelled), usage and estimated cost of this program, cost history of up to 500 requests, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
-| Library on GitHub | Load a library from a link, sign in to GitHub, upload the local library, create a repository for it (see [Library on GitHub](#library-on-github)) |
+| Library on GitHub | Load a library from a link, sign in to GitHub, compare with GitHub, upload the local library, create a repository for it (see [Library on GitHub](#library-on-github)) |
 | Version | Installed and latest version, check at start, *Check for updates* |
 
 ## Updates
