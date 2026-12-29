@@ -461,6 +461,11 @@ async function openPath(p) {
   try { await invoke('open_path', { path: p }); }
   catch (e) { msg.warn('Konnte nicht geöffnet werden:\n' + p + '\n\n' + e); }
 }
+// schon im Browser geöffneten Preisbericht nach vorne holen; ist er dort nicht mehr offen, wird er wieder geöffnet
+async function showReport(p) {
+  try { if (await invoke('show_report', { path: p })) return; } catch (e) { console.warn(e); }
+  await openPath(p);
+}
 async function showInExplorer(p) {
   try { await invoke('show_in_explorer', { path: p }); }
   catch (e) { msg.warn(String(e)); }

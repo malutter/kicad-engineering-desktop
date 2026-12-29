@@ -45,7 +45,7 @@ const AI_PROVIDERS = {
   },
 };
 
-// Abweichungen einzelner Modelle von ihrem Anbieter; price: Hinweis neben der Auswahl
+// Abweichungen einzelner Modelle von ihrem Anbieter; price: Hinweis neben der Auswahl; lokale Modelle: size = Download, vram = empfohlener Grafikspeicher (GB)
 const nvidiaGuide = (name, url, start) => [
   [start || AI_PROVIDERS.nvidia.guide[0][0], `${name} bei NVIDIA öffnen`, url],
   ['Ein Schlüssel von NVIDIA gilt für alle Modelle von NVIDIA. Ist schon einer hinterlegt, reicht „Verbindung prüfen“.'],
@@ -62,10 +62,10 @@ const AI_MODELS = {
     guide: nvidiaGuide('Qwen4 35B', 'https://build.nvidia.com/qwen/qwen4-35b-a3b', 'Bei NVIDIA anmelden. Auf der Seite des Modells steht, ob es für das Konto verfügbar ist.'),
     note: 'NVIDIA bietet für Qwen4 keinen kostenlosen Zugang an, nur einen über Partner. Meldet die Prüfung „Kein Zugriff“ oder „Das Modell ist nicht verfügbar“, ist das Modell für dieses Konto nicht freigeschaltet. Seit Dezember 2026 lehnt NVIDIA viele Anfragen mit Bildern ab. Das Programm versucht es dann nur mit dem Text des Datenblatts.',
   },
-  'gemma4:12b': { cmd: 'ollama pull gemma4:12b', note: 'Der Download hat etwa 8 GB. Empfohlen ist eine Grafikkarte mit mindestens 12 GB Speicher. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
-  'ministral-3:14b': { cmd: 'ollama pull ministral-3:14b', note: 'Der Download hat etwa 9 GB. Empfohlen ist eine Grafikkarte mit mindestens 16 GB Speicher. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
-  'qwen3-vl:8b': { cmd: 'ollama pull qwen3-vl:8b', note: 'Der Download hat etwa 6 GB. Empfohlen ist eine Grafikkarte mit mindestens 12 GB Speicher. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
-  'gemma4:31b': { cmd: 'ollama pull gemma4:31b', note: 'Der Download hat etwa 20 GB. Empfohlen ist eine Grafikkarte mit mindestens 24 GB Speicher. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
+  'gemma4:12b': { size: 8, vram: 12, cmd: 'ollama pull gemma4:12b', note: 'Der Download hat etwa 8 GB. Empfohlen ist eine Grafikkarte mit mindestens 12 GB Speicher. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
+  'ministral-3:14b': { size: 9, vram: 16, cmd: 'ollama pull ministral-3:14b', note: 'Der Download hat etwa 9 GB. Empfohlen ist eine Grafikkarte mit mindestens 16 GB Speicher. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
+  'qwen3-vl:8b': { size: 6, vram: 12, cmd: 'ollama pull qwen3-vl:8b', note: 'Der Download hat etwa 6 GB. Empfohlen ist eine Grafikkarte mit mindestens 12 GB Speicher. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
+  'gemma4:31b': { size: 20, vram: 24, cmd: 'ollama pull gemma4:31b', note: 'Der Download hat etwa 20 GB. Empfohlen ist eine Grafikkarte mit mindestens 24 GB Speicher. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
 };
 // Übersicht „Kostenlos nutzen“: [Modell, Weg, Grenze, Eignung]
 const AI_FREE = [
@@ -164,6 +164,31 @@ const AiPart = {
   modelName(s) { return (s.models.find(x => x.id === s.model) || {}).name || s.model; },
   // Anbieter zum Fehler oder Modell, sonst der eingestellte
   provider(name) { return Object.values(AI_PROVIDERS).find(p => p.name === name) || AI_PROVIDERS[(this.status || {}).provider] || AI_PROVIDERS.claude; },
+  // Arbeitsspeicher und Grafikkarten, einmal je Programmstart gelesen
+  hw: null,
+  async hardware() {
+    if (!this.hw) this.hw = await invoke('hardware_info').catch(() => null);
+    return this.hw;
+  },
+  // Reicht die Hardware für ein lokales Modell? null = ja, nicht lokal oder nicht feststellbar, sonst { level: bad | slow, short, text, found }
+  fit(id) {
+    const m = AI_MODELS[id], w = this.hw;
+    if (!m || !m.vram || !w || !(w.ram > 0)) return null;
+    const vram = w.gpus.reduce((n, g) => n + g.vram, 0);
+    if (vram + 0.6 >= m.vram) return null;                 // eine Karte mit 12 GB meldet etwas weniger
+    const gb = v => nf0.format(Math.round(v));
+    const found = (w.gpus.length ? `Dieser PC: ${w.gpus.map(g => g.name).join(' + ')} mit ${gb(vram)} GB Grafikspeicher, ${gb(w.ram)} GB Arbeitsspeicher.`
+      : `Dieser PC: keine geeignete Grafikkarte, ${gb(w.ram)} GB Arbeitsspeicher.`);
+    const need = `Empfohlen: Grafikkarte mit mindestens ${m.vram} GB Speicher.`;
+    // Modell und Kontext müssen in Grafik- und Arbeitsspeicher zusammen passen, 4 GB bleiben für Windows und andere Programme
+    if (vram + w.ram - 4 < m.size + 3) return { level: 'bad', short: 'Hardware reicht nicht', found, need, text: 'Der Speicher dieses PCs reicht für das Modell wahrscheinlich nicht. Ollama kann abbrechen, oder der ganze PC wird sehr langsam.' };
+    return { level: 'slow', short: 'auf diesem PC langsam', found, need, text: vram ? 'Der Grafikspeicher ist kleiner als empfohlen. Ein Teil des Modells kann im Arbeitsspeicher landen, dann dauert ein Bauteil deutlich länger.'
+      : 'Ohne geeignete Grafikkarte rechnet der Prozessor. Ein Bauteil kann sehr lange dauern oder wegen Zeitüberschreitung abbrechen.' };
+  },
+  fitHtml(id) {
+    const f = this.fit(id);
+    return f ? `<div class="ai-fit ${f.level}">${icon('alert')}<div><b>${esc(f.text)}</b><div>${esc(f.found)}</div><div>${esc(f.need)}</div></div></div>` : '';
+  },
   // Angaben zum eingestellten Modell
   chosen(s) { return { ...AI_PROVIDERS[s.provider], ...AI_MODELS[s.model] }; },
   // Ab der 2. Quelle: belegt, wenn eines der Felder gefüllt ist
@@ -177,6 +202,20 @@ const AiPart = {
     this.form = { text: '', slot: 1, part: p || null, into: into || '', files: [] };
     this.frame('Bauteil mit KI anlegen');
     this.showForm();
+  },
+  // nächste freie weitere Quelle (2 oder 3), 0 = beide belegt
+  freeSlot(p) { return ALT_N.find(n => !this.used(p, n)) || 0; },
+  // Alternative für ein vorhandenes Bauteil: sucht sofort und zeigt danach die Auswahl der gefundenen Bauteile
+  async openAlternative(p) {
+    if (Tools.running) { msg.info('Im Reiter Werkzeuge läuft gerade eine Aufgabe. Bitte warten, bis sie fertig ist.'); return; }
+    const key = partKey(p);
+    if (!await this.ready()) return;
+    const q = LibDesk.find(key) || p, slot = this.freeSlot(q);      // beim Speichern offener Änderungen neu eingelesen
+    if (!slot) return;
+    await this.loadDrafts();
+    this.form = { text: '', slot, part: q, into: '', files: [] };
+    this.frame('Alternative mit KI hinzufügen');
+    this.identify();
   },
   // Symbol und Footprint eines vorhandenen Bauteils ändern: dieselbe Vorschau wie bei der Neuanlage
   async openChange(p) {
@@ -205,6 +244,7 @@ const AiPart = {
     catch (e) { msg.error(String(e)); return false; }
     if (!st.has_key && !noKey) { this.status = st; this.shortError('no_key', ''); return false; }
     this.status = st;
+    await this.hardware();
     return !this.win;
   },
   frame(title) {
@@ -260,7 +300,7 @@ const AiPart = {
       <label class="ai-l" id="aiIntoRow"><span>Bibliothek:</span><select class="field" id="aiInto"><option value="">Passend zur Kategorie</option>${LibDesk.symLibs().map(l => `<option data-no-i18n${l === f.into ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
       <div class="ai-pick" id="aiPick"><label class="ai-l"><span>Vorhandenes Bauteil:</span><input class="field" id="aiFind" placeholder="Name, Wert, MPN oder LCSC-Nummer suchen" spellcheck="false" autocomplete="off"></label><div class="ai-list" id="aiList" role="listbox"></div></div>
       <div class="ai-l ai-own"><span>Eigene Dateien:</span><div><div class="ai-files" id="aiFiles"></div><button class="btn" id="aiAdd">${icon('plus')}<span>Dateien hinzufügen …</span></button><div class="muted small" id="aiOwnHint">${esc(this.ownHint())}</div></div></div>
-      <div class="info-box" id="aiInfo"></div>
+      ${this.fitHtml(this.status.model)}<div class="info-box" id="aiInfo"></div>
       <div class="warn-text small ai-err" id="aiErr"></div></div>`);
     const no = $('#aiNo', el), find = $('#aiFind', el), list = $('#aiList', el), err = $('#aiErr', el);
     const problem = part => f.slot === 1 ? '' : this.used(part, f.slot) ? `${f.slot}. Quelle belegt` : f.slot === 3 && !this.used(part, 2) ? 'noch keine 2. Quelle' : '';
@@ -480,7 +520,7 @@ const AiPart = {
   },
   showRun() {
     const el = h(`<div class="ai-run"><div class="ai-steps">${this.stepList.map(([k, t]) => `<div class="ai-step" data-s="${k}"><span class="ai-st"></span><span class="ai-t">${esc(t)}</span><span class="ai-x muted small"></span></div>`).join('')}</div>
-      <div class="ai-log" id="aiLog" hidden></div><div class="ai-meter muted small"><span id="aiTime"></span><span id="aiCost"></span></div></div>`);
+      <div class="ai-log" id="aiLog" hidden></div>${this.stepList.some(x => x[0] === 'ai') ? this.fitHtml(this.status.model) : ''}<div class="ai-meter muted small"><span id="aiTime"></span><span id="aiCost"></span></div></div>`);
     this.show('run', this.sub, el, [{ label: 'Abbrechen', fn: e => {
       this.cancelling = true;
       e.target.disabled = true; e.target.textContent = 'Wird abgebrochen …';
@@ -578,12 +618,13 @@ const AiPart = {
         'Vor dem Speichern siehst du wie immer die Vorschau.',
       ], [{ label: 'Von der KI erstellen lassen', primary: true, fn: () => answer('yes:' + $('#aiDraw', this.win).value) }, stop],
       `<label class="ai-l ai-dm"><span>KI-Modell:</span><select class="field" id="aiDraw">${a.models.map(m => `<option value="${esc(m.id)}"${m.id === a.model ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
-      <div class="muted small ai-c">Die Auswahl gilt nur für dieses Bauteil, die Einstellung bleibt unverändert.</div><div class="muted small ai-c" id="aiDrawUsd"></div><div class="muted small ai-c" id="aiDrawTo"></div>`);
+      <div class="muted small ai-c">Die Auswahl gilt nur für dieses Bauteil, die Einstellung bleibt unverändert.</div><div class="muted small ai-c" id="aiDrawUsd"></div><div class="muted small ai-c" id="aiDrawTo"></div><div id="aiDrawFit"></div>`);
       const sel = $('#aiDraw', this.win);
       const upd = () => { $('#aiDrawUsd', this.win).textContent = `Geschätzte Kosten für dieses Bauteil: etwa ${this.usd(a.models.find(m => m.id === sel.value).usd)}`;
         // Mit Ollama blieb bisher alles auf diesem PC
         const to = AI_PROVIDERS[(this.status.models.find(m => m.id === sel.value) || {}).provider];
         $('#aiDrawTo', this.win).textContent = this.provider().local && to && !to.local ? `Mit diesem Modell gehen Datenblatt, Eingabe und eigene Dateien an ${to.name}.` : '';
+        $('#aiDrawFit', this.win).innerHTML = this.fitHtml(sel.value);
       };
       sel.onchange = upd;
       upd();
@@ -939,6 +980,7 @@ const AiPart = {
       try { s = await invoke('ai_status', { now: fmtDate(Date.now()) }); }
       catch (e) { box.innerHTML = `<div class="warn-text">${esc(String(e))}</div>`; return; }
       this.status = s;
+      await this.hardware();
       const p = this.chosen(s), claude = s.provider === 'claude';
       const err = s.usage.last_error && s.usage.last_error.code ? s.usage.last_error : null;
       const [cls, text] = !s.has_key ? ['warn', 'Kein API-Schlüssel hinterlegt']
@@ -987,6 +1029,7 @@ const AiPart = {
         ),
         group(
           wide(srow('Modell:', [sel, say(price)])),
+          ...(this.fit(s.model) ? [wide(srow('Hardware:', h(this.fitHtml(s.model))))] : []),
           ...(s.provider === 'google' ? [wide(srow('Abrechnung:', free))] : []),
           wide(srow('Kostenlos:', h(`<a href="#" id="aiFree">${esc('Kostenlose Modelle vergleichen …')}</a>`))),
           ...(p.guide ? [wide(srow('So geht’s:', this.guide(p)))] : []),
@@ -1046,8 +1089,10 @@ const AiPart = {
   },
   // Übersicht der kostenlosen Wege
   async showFree(model) {
+    await this.hardware();
+    const warn = id => { const f = this.fit(id); return f ? `<br><span class="pill ${f.level === 'bad' ? 'warn' : 'slow'}" title="${esc(f.found + ' ' + f.need)}">${esc(f.short)}</span>` : ''; };
     const el = h(`<div class="ai-hist"><table class="ai-tab ai-free"><thead><tr><th>Weg</th><th>Grenze</th><th>Hinweis</th><th></th></tr></thead>
-      <tbody>${AI_FREE.map(([id, name, limit, fit]) => `<tr><td><b>${esc(name)}</b></td><td>${esc(limit)}</td><td>${esc(fit)}</td><td>${id === model ? '<span class="pill info">ausgewählt</span>' : `<button class="btn" data-id="${esc(id)}"><span>Auswählen</span></button>`}</td></tr>`).join('')}</tbody></table>
+      <tbody>${AI_FREE.map(([id, name, limit, fit]) => `<tr><td><b>${esc(name)}</b>${warn(id)}</td><td>${esc(limit)}</td><td>${esc(fit)}</td><td>${id === model ? '<span class="pill info">ausgewählt</span>' : `<button class="btn" data-id="${esc(id)}"><span>Auswählen</span></button>`}</td></tr>`).join('')}</tbody></table>
       <div class="hint-text">${paras('Jeder Nutzer trägt seinen eigenen Schlüssel ein. Nach dem Auswählen zeigt der Bereich „KI-Zugriff“ die Schritte dazu.', 'Kostenlose Modelle lesen Datenblätter weniger zuverlässig als die großen bezahlten. Bitte Pinbelegung und Footprint vor dem Speichern immer mit dem Datenblatt vergleichen.')}</div></div>`);
     $$('button[data-id]', el).forEach(b => {
       b.onclick = async () => {

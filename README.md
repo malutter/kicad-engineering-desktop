@@ -12,17 +12,15 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.22
+## What's new in 0.3.23
 
-- **Differences to GitHub:** a window lists per part what is new, missing or changed compared with the repository,
-  including status changes (see [Compare with GitHub](#compare-with-github)).
-- **Upload of large libraries:** files of up to 100 MB can now be uploaded. Before, GitHub rejected large 3D models and
-  datasheets with *Sorry, your input was too large to process*.
-- **Created and Last changed:** every part shows when it was created and last changed, in the tables, in the details and
-  as fields of the symbol in KiCad (see [Created and Last changed](#created-and-last-changed)).
-- **Replace the library:** a second window warns that all local library data will be deleted.
-- **AI models:** models that run on your own PC are marked *local*. OpenRouter with Gemma 4 31B and the automatic choice of
-  the model have been removed. If one of them was selected, Claude Haiku is used, which needs usage credit.
+- **Part details:** *Data* now also lists the technical fields of a part, for example color and forward current of an LED.
+- **Older price reports:** prices, stock and stock history also come from reports that were created before the part was
+  added to the library (see [Part details and stock history](#part-details-and-stock-history)).
+- **Check prices & stock:** *Write changes to the library* replaces the option *Only create a report* and is on by default.
+  *Open report* brings the report that is already open in the browser to the front instead of opening another tab.
+- **Add alternative with AI:** right-click a part under *Manage parts* to search for a 2nd or 3rd source.
+- **Local AI models:** a warning appears if the memory or graphics card of this PC is too small for the selected model.
 
 ## Getting started
 
@@ -110,6 +108,9 @@ Windows, only a still picture is shown.
 
 ### Part details and stock history
 
+*Data* shows status, value, package, footprint, description and dates. Below the line are the fields listed under
+*Other fields* in *Manage parts*. Empty fields are left out.
+
 The *Stock* section lists the main source, the 2nd / 3rd source and the own stock. It controls the graph below:
 
 | Action | Graph shows |
@@ -125,6 +126,12 @@ The graph shows one value per day, always the latest one of that day. Values fro
 the middle. If there is no price report from today, the last point shows the current values of the part under today's date.
 The history comes from the price reports; for the own stock also from the bookings in the Library Desktop.
 Own stock that was never entered counts as 0. Today's point shows the current own stock.
+
+Reports are matched by LCSC number, so they also count if the part had another name or was in another library at that
+time. Without an LCSC number, only the Mouser values are used, matched by Mouser number or MPN. If a part has no price and
+stock in the library yet, the tables and details show the latest values from the reports in italics, with the date of the
+report. Prices are only taken from reports with the same price break. These values are not written to the library; *Check
+prices & stock* does that. The program reads the latest 60 full and 100 partial reports.
 
 ### Projects
 
@@ -166,6 +173,9 @@ Tips:
   program pauses for 60 seconds when the limit per minute is about to be reached. Parts are searched by MPN, then by the Mouser
   number entered in the symbol.
 - Status: the most critical value from LCSC and Mouser applies. If one of them sends no status, its last known value stays.
+- *Write changes to the library* is on by default. Without it, only the report is created.
+- With *Open the report in the browser*, the report opens by itself. *Open report* in the result window then brings this
+  tab to the front. If the tab has been closed, the report opens again.
 - A query of part groups or single parts creates a *partial report*. It adds to the stock history but does not
   count as a check of the whole library.
 - A new price break (*Settings → Prices and stock*) applies to the whole library: after a confirmation all parts are
@@ -188,6 +198,8 @@ Tips:
 - **Create part with AI:** creates a part from an LCSC number, MPN or description (see [below](#create-part-with-ai)).
 - **Check part:** compares a part with online data (see [below](#check-a-part-with-ai)).
 - **Change with AI:** changes the symbol and footprint of an existing part (see [below](#change-an-existing-part-with-ai)).
+- **Right-click → Add alternative with AI:** searches for an equivalent part right away and lists the results. The selected
+  one is entered as 2nd source, or as 3rd source if there already is a 2nd. The entry is greyed out if both are in use.
 - **Right-click → Edit symbol in KiCad / Edit footprint in KiCad** starts KiCad if necessary and opens the part in the
   matching editor. This can take up to half a minute while KiCad loads its libraries. KiCad finds a part created while it
   was open only after a restart. Press F5 in the program after saving in KiCad.
@@ -269,6 +281,11 @@ If Ollama does not respond, the program starts its server in the background, wit
 icon. The program does not close Ollama, so other programs can keep using it. The model only uses graphics memory and
 RAM while a job or a connection check is running. The program unloads it afterwards, and also while it waits for your
 answer to a question. Loading the model again takes a moment.
+
+If this PC has too little memory or no suitable graphics card for the selected Ollama model, a warning appears in the
+settings, in the comparison of the free models and in the windows for creating parts. It names the detected hardware and
+the recommended graphics memory. Red means that the model will probably not run, yellow that it will be slow. The model
+can still be used.
 
 Free models read datasheets less reliably than the large paid ones. Always compare pinout and footprint with the datasheet
 before saving.

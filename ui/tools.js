@@ -103,7 +103,7 @@ const Tools = {
       pkgFormat: (await g('TauriPkgFormat', 'JLCPCB')) === 'Standard' ? 'Standard' : 'JLCPCB', pkgDrc: true, pkgStep: true, pkgOpen: true,
       pcbCost: parseFloat(await g('TauriPcbCost', '0')) || 0, asmCost: parseFloat(await g('TauriAsmCost', '0')) || 0, chkOwn: true,
       mouser: (await g('UseMouser', '1')) !== '0',
-      nurBericht: false, browser: true,
+      eintragen: true, browser: true,
       kiVer: '',
     };
     let last = await g('SelectedTool', TOOL_ORDER[0]);
@@ -285,13 +285,13 @@ const Tools = {
 
   formPrices(b) {
     const hint = h('<div class="hint-text warn" hidden></div>');
-    const nur = this.check('nurBericht', 'Nur Bericht erstellen, nichts in die Bibliothek eintragen');
+    const write = this.check('eintragen', 'Änderungen in die Bibliothek eintragen');
     const upd = () => {
       const changed = this.mengeChanged() && this.v.priceScope === 'all';
       hint.hidden = !changed;
       hint.textContent = `Andere Preisstaffel als in der Bibliothek (${nf0.format(Parts.lastMenge)} Stück): alle Preise werden für ${nf0.format(this.priceQty())} Stück neu eingetragen, die Felder werden umbenannt.`;
-      const cb = nur.querySelector('input');
-      if (changed) { cb.checked = false; this.v.nurBericht = false; }
+      const cb = write.querySelector('input');
+      if (changed) { cb.checked = true; this.v.eintragen = true; }
       cb.disabled = changed;
     };
     const pick = h('<div class="price-pick"></div>');
@@ -308,8 +308,8 @@ const Tools = {
       this.row('LCSC:', h('<span class="pill info">wird immer abgefragt</span>')),
       this.row('Mouser:', this.check('mouser', 'zusätzlich abfragen', v => { Settings.set('UseMouser', v ? '1' : '0'); App.useMouser = v; Overview.render(); }), keyBtn),
       this.section('Ausgabe', 3),
-      nur,
-      this.check('browser', 'Bericht danach im Browser öffnen'),
+      write,
+      this.check('browser', 'Bericht im Browser öffnen'),
       this.runBtn('Preise & Lager prüfen', () => this.doPrices()));
     upd();
   },
@@ -619,7 +619,7 @@ const Tools = {
       if (partial) { partial = false; o = {}; }
       if (running.length) extra.push(['-Ja']);
     }
-    let nicht = this.v.nurBericht && !newTier && !o.quiet;
+    let nicht = !this.v.eintragen && !newTier && !o.quiet;
     if (newTier && running.length && !extra.length) {
       const ok = await dialog({
         kind: 'question', title: 'KiCad ist geöffnet',
@@ -638,7 +638,8 @@ const Tools = {
       if (r === 'yes') extra.push(['-Ja']); else nicht = true;
     }
     const a = [['-LibraryRoot', App.lib], ['-Menge', String(menge)], ['-LagerMin', String(this.v.lagerMin)]];
-    if (!this.v.browser || o.quiet) a.push(['-KeinBrowser']);
+    const shown = this.v.browser && !o.quiet;      // das Skript öffnet den Bericht selbst im Browser
+    if (!shown) a.push(['-KeinBrowser']);
     if (nicht) a.push(['-NichtEintragen']);
     a.push(...extra);
     const envs = {};
@@ -674,7 +675,7 @@ const Tools = {
         lines: [['Bauteile', what], ['Preisstaffel', nf0.format(menge) + ' Stück'], ['Lieferanten', this.v.mouser ? 'LCSC und Mouser' : 'LCSC'],
           ['In die Bibliothek eingetragen', nicht ? 'nein (nur Bericht)' : 'ja – in KiCad die Bibliotheken neu laden'],
           ['Bericht', r ? r.path : App.logDir]],
-        file: r ? r.path : null, fileLabel: 'Bericht öffnen',
+        file: r ? r.path : null, fileLabel: 'Bericht öffnen', openFile: shown ? showReport : null,
       };
     }, o.quiet);
     if (!started && newTier) await this.settlePriceQty(menge);
@@ -901,7 +902,7 @@ const Tools = {
     const kind = (inf && inf.kind) || 'success';
     const r = await dialog({ kind, title: inf && inf.title || 'Fertig', wide: true, buttons, defaultValue: 'ok',
       html: `„${esc(this.runTitle)}“ wurde ${kind === 'success' ? 'erfolgreich ' : ''}abgeschlossen.${inf && inf.html ? inf.html.replace(/>\s+</g, '><') : ''}${table(inf && inf.lines)}${inf && inf.note ? `<div class="muted" style="margin-top:8px">${esc(inf.note)}</div>` : ''}` });
-    if (r === 'file') openPath(inf.file);
+    if (r === 'file') (inf.openFile || openPath)(inf.file);
     else if (r === 'folder') showInExplorer(inf.folder);
     else if (r === 'url') openPath(inf.url);
   },

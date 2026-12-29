@@ -82,9 +82,11 @@ function withCurrentStock(srcs, points) {
   if (points.some(x => x.t >= midnight)) return points;
   const x = { t: now, live: true, stock: -1, mstock: -1, alt: {}, own: -1 };
   srcs.forEach(s => {
-    if (s.n === 1) { x.stock = s.stock; x.mstock = s.mstock; } else x.alt[s.n] = { l: s.stock, m: s.mstock };
+    // Werte aus einem früheren Preisbericht (Hist.fill) sind nicht der heutige Stand
+    const o = s.old || {}, l = o.L ? -1 : s.stock, m = o.M ? -1 : s.mstock;
+    if (s.n === 1) { x.stock = l; x.mstock = m; } else x.alt[s.n] = { l, m };
   });
-  return srcs.some(s => s.stock >= 0 || s.mstock >= 0) ? [...points, x] : points;
+  return histStock(x, srcs.map(s => s.n), new Set()) >= 0 ? [...points, x] : points;
 }
 // Ein Punkt pro Tag mit dem neuesten Stand. t = Tag (12 Uhr, damit derselbe Tag in allen Linien an derselben Stelle liegt),
 // at = Zeitpunkt des neuesten Werts. Fragt ein späterer Bericht des Tages einen Lieferanten nicht ab, gilt dessen letzter
@@ -223,56 +225,145 @@ function stockChart(box, series, opts) {
 
 // ================================================================== Preisverlauf aus den gespeicherten Berichten
 const Hist = {
-  data: null,
+  data: null,         // Bibliothek:Symbol -> Punkte der Berichte, älteste zuerst
+  byKey: {},          // wie data, bleibt bis zum nächsten Einlesen gültig (data = null: Berichte neu lesen)
+  byLcsc: new Map(),  // LCSC-Nummer -> Punkte
+  byMouser: new Map(),
+  byMpn: new Map(),
+  files: new Map(),   // gelesene Berichte: Pfad -> { mtime, rep }, damit sie nur einmal ausgewertet werden
   loading: null,
   async load(force) {
     if (this.data && !force) return this.data;
     if (this.loading) return this.loading;
     this.loading = (async () => {
-      const map = {}, times = [];
+      const map = {}, times = [], files = new Map(), byLcsc = new Map(), byMouser = new Map(), byMpn = new Map();
+      const put = (m, k, x) => { if (!k) return; const l = m.get(k); if (l) l.push(x); else m.set(k, [x]); };
       try {
         // die neuesten 60 vollständigen Berichte und dazu bis zu 100 Teilberichte (Abfrage einzelner Bauteile oder Gruppen)
         const RX = /^(?:prices|preise)_(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})(_partial(?:-(\d+))?)?\.html$/i;
         const found = (await invoke('reports', { lib: App.lib })).map(r => ({ r, m: RX.exec(r.name) })).filter(x => x.m)
-          .map(({ r, m }) => ({ path: r.path, partial: !!m[6], t: new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime() + (m[7] ? +m[7] * 1000 : 0) }));
+          .map(({ r, m }) => ({ path: r.path, mtime: r.mtime, partial: !!m[6], t: new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime() + (m[7] ? +m[7] * 1000 : 0) }));
         const reps = [...found.filter(r => !r.partial).slice(0, 60), ...found.filter(r => r.partial).slice(0, 100)].sort((a, b) => a.t - b.t);
         for (const r of reps) {
-          const t = r.t;
-          let html;
-          try { html = await invoke('read_text', { path: r.path }); } catch { continue; }
-          const doc = new DOMParser().parseFromString(html, 'text/html');
-          const ths = [...doc.querySelectorAll('thead th')].map(x => x.textContent.trim());
-          const ix = re => ths.findIndex(x => re.test(x));
-          const iB = ix(/^Bibliothek$/), iS = ix(/^Symbol$/), iP = ix(/^LCSC (EUR|€|USD)/i), iSt = ix(/^LCSC Lager/i),
-            iMP = ix(/^Mouser (EUR|€)/i), iMS = ix(/^Mouser Lager/i), iO = ix(/^Eigenes Lager/i);
-          if (iS < 0) continue;
-          if (!r.partial) times.push(t);
-          doc.querySelectorAll('tbody tr').forEach(tr => {
-            const td = [...tr.children].map(x => x.textContent.trim());
-            if (!td[iS]) return;
-            const key = (iB >= 0 ? td[iB] : '') + ':' + td[iS];
-            // Lager der weiteren Quellen (data-l2 / data-m2 / data-l3 / data-m3, ab Version 0.2.3)
-            let alt = null;
-            [2, 3].forEach(n => {
-              const l = tr.getAttribute('data-l' + n), mm = tr.getAttribute('data-m' + n);
-              if (l == null && mm == null) return;
-              (alt = alt || {})[n] = { l: l != null ? +l : -1, m: mm != null ? +mm : -1 };
-            });
-            if (!alt && tr.hasAttribute('data-alt')) alt = {};
-            (map[key] = map[key] || []).push({
-              t, price: iP >= 0 ? deNum(td[iP]) : NaN, stock: iSt >= 0 ? deStock(td[iSt]) : -1,
-              mprice: iMP >= 0 ? deNum(td[iMP]) : NaN, mstock: iMS >= 0 ? deStock(td[iMS]) : -1, alt,
-              own: iO >= 0 ? Math.max(0, deStock(td[iO])) : -1, partial: r.partial,
-            });
+          const known = this.files.get(r.path);
+          let rep = known && known.mtime === r.mtime ? known.rep : null;
+          if (!rep) {
+            let html;
+            try { html = await invoke('read_text', { path: r.path }); } catch { continue; }
+            rep = this.parse(html, r);
+          }
+          files.set(r.path, { mtime: r.mtime, rep });
+          if (!rep.ok) continue;
+          if (!r.partial) times.push(r.t);
+          rep.points.forEach(x => {
+            (map[x.key] = map[x.key] || []).push(x);
+            put(byLcsc, x.lcsc, x); put(byMouser, x.mouser, x); put(byMpn, x.mpn, x);
           });
         }
       } catch (e) { console.warn(e); }
       this.data = map;
+      this.files = files;
+      this.byKey = map; this.byLcsc = byLcsc; this.byMouser = byMouser; this.byMpn = byMpn;
       this.times = times;    // Zeitpunkte der gelesenen vollständigen Preisberichte, älteste zuerst
       this.loading = null;
       return map;
     })();
     return this.loading;
+  },
+  // Schreibweise der Nummern beim Vergleichen
+  nr(v) { const t = String(v || '').trim().toUpperCase(); return t === '-' || t === '–' ? '' : t; },
+  // einen Bericht auswerten: { ok, points }
+  parse(html, r) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const ths = [...doc.querySelectorAll('thead th')].map(x => x.textContent.trim());
+    const ix = re => ths.findIndex(x => re.test(x));
+    const iB = ix(/^Bibliothek$/), iS = ix(/^Symbol$/), iP = ix(/^LCSC (EUR|€|USD)/i), iSt = ix(/^LCSC Lager/i),
+      iMP = ix(/^Mouser (EUR|€)/i), iMS = ix(/^Mouser Lager/i), iO = ix(/^Eigenes Lager/i),
+      iL = ix(/^LCSC(-Nr\.?)?$/i), iM = ix(/^MPN$/i), iMN = ix(/^Mouser-Nr/i);
+    if (iS < 0) return { ok: false, points: [] };
+    // Preisstaffel des Berichts, 0 = unbekannt
+    const q = /Preisstaffel\s+für\s+([\d.]+)\s+Stück/.exec([...doc.querySelectorAll('.sub')].map(x => x.textContent).join(' '));
+    const qty = q ? parseInt(q[1].replace(/\./g, ''), 10) : 0;
+    const eur = iP < 0 || !/USD/i.test(ths[iP]);
+    const points = [];
+    doc.querySelectorAll('tbody tr').forEach(tr => {
+      const td = [...tr.children].map(x => x.textContent.trim());
+      if (!td[iS]) return;
+      // Lager der weiteren Quellen (data-l2 / data-m2 / data-l3 / data-m3, ab Version 0.2.3)
+      let alt = null;
+      [2, 3].forEach(n => {
+        const l = tr.getAttribute('data-l' + n), mm = tr.getAttribute('data-m' + n);
+        if (l == null && mm == null) return;
+        (alt = alt || {})[n] = { l: l != null ? +l : -1, m: mm != null ? +mm : -1 };
+      });
+      if (!alt && tr.hasAttribute('data-alt')) alt = {};
+      points.push({
+        key: (iB >= 0 ? td[iB] : '') + ':' + td[iS], file: r.path, qty, eur,
+        lcsc: iL >= 0 ? this.nr(td[iL]) : '', mpn: iM >= 0 ? this.nr(td[iM]) : '', mouser: iMN >= 0 ? this.nr(td[iMN]) : '',
+        t: r.t, price: iP >= 0 ? deNum(td[iP]) : NaN, stock: iSt >= 0 ? deStock(td[iSt]) : -1,
+        mprice: iMP >= 0 ? deNum(td[iMP]) : NaN, mstock: iMS >= 0 ? deStock(td[iMS]) : -1, alt,
+        own: iO >= 0 ? Math.max(0, deStock(td[iO])) : -1, partial: r.partial,
+      });
+    });
+    return { ok: true, points };
+  },
+  // Zeilen der Berichte zu einer Bezugsquelle, auch wenn das Bauteil damals anders hieß oder in einer anderen Library lag.
+  // Es zählt die LCSC-Nummer. Ohne sie passen nur die Mouser-Werte: über die Mouser-Nummer, sonst über die MPN
+  // (dieselbe MPN gibt es bei LCSC von mehreren Herstellern mit eigenem Lager).
+  rows(lcsc, mouser, mpn) {
+    const L = this.nr(lcsc);
+    if (L) return this.byLcsc.get(L) || [];
+    const M = this.nr(mouser);
+    return ((M ? this.byMouser.get(M) : this.byMpn.get(this.nr(mpn))) || []).map(x => Object.assign({}, x, { price: NaN, stock: -1 }));
+  },
+  // Punkte eines Bauteils aus allen Berichten, höchstens einer je Bericht, älteste zuerst (nach load)
+  of(p) {
+    const key = partKey(p), L = this.nr(prop(p, 'LCSC')), best = new Map();
+    const add = (x, rank) => { const o = best.get(x.file); if (!o || rank > o.rank) best.set(x.file, { x, rank }); };
+    (this.byKey[key] || []).forEach(x => add(x, !L || !x.lcsc || x.lcsc === L ? 3 : 1));
+    // die weiteren Quellen einer fremden Zeile gehören zu dem Bauteil von damals
+    this.rows(L, prop(p, 'Mouser'), prop(p, 'MPN')).forEach(x => { if (x.key !== key) add(Object.assign({}, x, { alt: {} }), 2); });
+    const out = new Map([...best].map(([f, o]) => [f, o.x]));
+    // 2. / 3. Quelle: Werte aus Berichten, in denen sie noch als eigenes Bauteil stand
+    (p._alt || []).forEach(a => this.rows(a.lcsc, a.mouser, a.mpn).forEach(x => {
+      const o = out.get(x.file) || { file: x.file, t: x.t, qty: x.qty, eur: x.eur, price: NaN, stock: -1, mprice: NaN, mstock: -1, alt: {}, own: -1, partial: x.partial };
+      const v = (o.alt || {})[a.n] || { l: -1, m: -1 };
+      out.set(x.file, Object.assign({}, o, { alt: Object.assign({}, o.alt, { [a.n]: { l: v.l >= 0 ? v.l : x.stock, m: v.m >= 0 ? v.m : x.mstock } }) }));
+    }));
+    return [...out.values()].sort((a, b) => a.t - b.t);
+  },
+  // Bezugsquellen ohne Preis und Lager in der Library bekommen die neuesten Werte aus den Berichten. Sie stehen nur in der Anzeige,
+  // in das Symbol schreibt erst „Preise & Lager prüfen“. old = { L, M, Lp, Mp }: Zeitpunkt des Berichts je Lieferant für Lager und Preis (p).
+  // Preise gelten nur für ihre Preisstaffel. Liefert true, wenn sich etwas geändert hat.
+  missing(p) {
+    if (p._np) return [];
+    const none = (n, d) => !prop(p, `Stock ${n}(${d})`) && !propPrefix(p, `Price ${d} ${n}(EUR, `);
+    const src = (o, n, lcsc, mouser, mpn) => ({ o, lcsc, mouser, mpn, L: !!lcsc && none(n, 'LCSC'), M: !!(lcsc || mouser || mpn) && none(n, 'Mouser') });
+    return [src(p, '', prop(p, 'LCSC'), prop(p, 'Mouser'), prop(p, 'MPN')), ...p._alt.map(a => src(a, a.n + ' ', a.lcsc, a.mouser, a.mpn))].filter(s => s.L || s.M);
+  },
+  fill(p) {
+    let hit = false;
+    this.missing(p).forEach(s => {
+      const main = s.o === p, k = main ? { stock: '_stock', price: '_price', mstock: '_mstock', mprice: '_mprice' } : { stock: 'stock', price: 'price', mstock: 'mstock', mprice: 'mprice' };
+      let own = this.rows(s.lcsc, s.mouser, s.mpn);
+      if (!own.length && main) own = (this.byKey[partKey(p)] || []).filter(x => !s.lcsc || !x.lcsc);   // Berichte ohne Spalte „LCSC“
+      const take = (d, st, pr) => {
+        const last = (key, at, ok) => {
+          for (let i = own.length - 1; i >= 0; i--) {
+            if (!ok(own[i])) continue;
+            s.o[k[key]] = own[i][key];
+            (s.o.old = s.o.old || {})[at] = own[i].t;
+            hit = true;
+            return;
+          }
+        };
+        last(st, d, x => x[st] >= 0);
+        last(pr, d + 'p', x => x.eur && !isNaN(x[pr]) && (!x.qty || x.qty === Parts.lastMenge));
+      };
+      if (s.L) take('L', 'stock', 'price');
+      if (s.M) take('M', 'mstock', 'mprice');
+    });
+    return hit;
   },
   // Änderungen zwischen den beiden letzten vollständigen Berichten
   changes() {

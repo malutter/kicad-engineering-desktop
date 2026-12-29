@@ -21,6 +21,10 @@ function isAutoField(k) {
 function isEditorField(k) {
   return ED_GENERAL.some(x => x[0] === k) || ED_MAIN.some(x => x[0] === k) || ALT_N.some(n => ALT_FIELDS.some(a => k === a + ' ' + n)) || k === 'ki_fp_filters' || k === 'ki_description';
 }
+// „Weitere Felder“ eines Bauteils: technische Merkmale ohne eigenes Eingabefeld (Editor und Details im Engineering Desktop)
+function otherFields(p) {
+  return Object.keys(p.props).filter(k => !isEditorField(k) && !isAutoField(k) && !k.startsWith('ki_')).sort(collator.compare);
+}
 function lcLabel(st) { return st ? LIFECYCLE[st].label : 'unbekannt'; }
 function todayStr() { return today(); }
 function nowIso() { return new Date().toISOString(); }
@@ -728,7 +732,7 @@ const LibDesk = {
     const own = Lager.get(p);
     const st = lcOf(p);
     const inp = (k, label, opts = {}) => `<label class="ed-f${opts.wide ? ' wide' : ''}"><span>${esc(label)}</span><span class="ed-in"><input class="field" data-k="${esc(k)}" value="${esc(prop(p, k))}" spellcheck="false" autocomplete="off"${opts.list ? ` list="${opts.list}"` : ''}${opts.ph ? ` placeholder="${esc(opts.ph)}"` : ''}>${opts.btn || ''}</span></label>`;
-    const others = Object.keys(p.props).filter(k => !isEditorField(k) && !isAutoField(k) && !k.startsWith('ki_')).sort(collator.compare);
+    const others = otherFields(p);
     const autos = Object.keys(p.props).filter(k => isAutoField(k) && !/^Lifecycle/.test(k) && k !== 'Part Status').sort(collator.compare);
     const fp0 = prop(p, 'Footprint').trim();
     el.innerHTML = `<div class="ed-scroll" id="edScroll"><div class="ed-head">
@@ -1283,6 +1287,7 @@ const LibDesk = {
       { label: 'Symbol in KiCad bearbeiten', icon: 'kicad', disabled: off, action: () => this.openEditor('symbol', p) },
       { label: 'Footprint in KiCad bearbeiten', icon: 'kicad', disabled: off || !/^[^:]+:.+/.test(prop(p, 'Footprint').trim()), action: () => this.openEditor('footprint', p) },
       { label: 'Symbol und Footprint mit KI ändern …', icon: 'ai', action: () => AiPart.openChange(p) },
+      { label: AiPart.freeSlot(p) ? 'Alternative mit KI hinzufügen …' : 'Alternative mit KI hinzufügen   (2. und 3. Quelle belegt)', icon: 'ai', disabled: p._np || !AiPart.freeSlot(p), action: () => AiPart.openAlternative(p) },
       { label: 'Bauteil mit KI prüfen …', icon: 'check', disabled: p._np, action: () => AiPart.openCheck(p) },
     ];
   },

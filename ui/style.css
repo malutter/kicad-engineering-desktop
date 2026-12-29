@@ -275,6 +275,7 @@ input[type=number].field { width: 130px; }
 .pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--surface-3); color: var(--muted); }
 .pill.ok { background: var(--ok-soft); color: var(--ok); }
 .pill.warn { background: var(--warn-soft); color: var(--warn); }
+.pill.slow { background: color-mix(in srgb, #e0a100 18%, transparent); color: color-mix(in srgb, #e0a100 65%, var(--text)); }
 .pill.info { background: var(--accent-soft); color: var(--accent-text); }
 .pill.kv-pill { white-space: nowrap; padding: 4px 12px; font-size: 12px; }
 
@@ -582,6 +583,10 @@ kbd { font: 600 10.5px/1 var(--mono); padding: 3px 5px; border-radius: 4px; bord
 .pd-sec { display: flex; align-items: center; gap: 8px; margin-top: 10px; font: 650 11.5px/1 var(--font); text-transform: uppercase; letter-spacing: .6px; color: var(--accent-text); }
 .pd-sec .btn { margin-left: auto; text-transform: none; letter-spacing: 0; }
 .pd-info { margin-top: 2px; font-size: 12.3px; }
+.pd-info .k { max-width: 170px; overflow-wrap: anywhere; }
+.pd-line { grid-column: 1 / -1; height: 1px; margin: 5px 0; background: var(--border-strong); }
+/* Preis und Lager aus einem früheren Preisbericht (steht nicht in der Library) */
+td.from-report, .pd-src-d.from-report .pd-src-pr, .pd-src-d.from-report .pd-src-st { font-style: italic; opacity: .75; }
 .pd-spark { display: grid; grid-template-columns: 76px 1fr auto; align-items: center; gap: 8px; color: var(--accent); }
 .pd-spark b { color: var(--text); font-size: 12px; white-space: nowrap; }
 .pd-spark .spark { width: 100%; height: 40px; }
@@ -1333,6 +1338,7 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 /* Einstellungen → KI-Zugriff */
 .ai-last { min-width: 0; line-height: 1.5; }
 .srow .s-main > .ai-last { flex: 1; }
+.srow .s-main > .ai-fit { flex: 1; min-width: 0; }
 .srow .s-main > .ai-guide { flex: 1; min-width: 0; line-height: 1.5; max-width: 780px; }
 .ai-guide ol { margin: 4px 0; padding-left: 20px; }
 .ai-guide li + li { margin-top: 3px; }
@@ -1382,3 +1388,11 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 .gh-dt th, .gh-dt td { padding: 2px 10px 2px 2px; vertical-align: top; overflow-wrap: anywhere; }
 .gh-dt th:first-child { width: 24%; }
 .gh-dt tr.st td { font-weight: 650; }
+
+/* Warnung, wenn die Hardware für ein lokales KI-Modell nicht reicht */
+.ai-fit { flex: 1; min-width: 0; white-space: normal; display: flex; gap: 9px; align-items: flex-start; border: 1px solid var(--warn); border-radius: 8px; padding: 9px 12px; font-size: 12.5px; background: var(--surface-2); }
+.ai-fit.slow { border-color: #e0a100; }
+.ai-fit > div { min-width: 0; }
+.ai-fit svg { flex: none; width: 18px; height: 18px; color: var(--warn); }
+.ai-fit.slow svg { color: #e0a100; }
+#aiDrawFit .ai-fit { margin-top: 8px; }

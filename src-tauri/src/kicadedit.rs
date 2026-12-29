@@ -169,6 +169,25 @@ fn windows() -> Vec<Window> {
     out
 }
 
+// sichtbare Hauptfenster aller anderen Programme, oberstes zuerst: Fensterkennung, Titel, Name der .exe (für report.rs)
+pub fn other_windows() -> Vec<(usize, String, String)> {
+    let mut all: Vec<usize> = Vec::new();
+    unsafe { EnumWindows(collect, &mut all as *mut Vec<usize> as isize) };
+    let mut out = Vec::new();
+    for h in all {
+        let t = title(h);
+        if t.is_empty() || unsafe { IsWindowVisible(h as Hwnd) } == 0 {
+            continue;
+        }
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(h as Hwnd, &mut pid) };
+        if pid != std::process::id() {
+            out.push((h, t, exe_name(pid)));
+        }
+    }
+    out
+}
+
 // „Symbol Editor“, „Symboleditor“, „Footprint-Editor“ …
 fn names_editor(t: &str, kind: Kind) -> bool {
     let t: String = t.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
@@ -321,7 +340,7 @@ fn attached<T>(win: usize, f: impl FnOnce(u32) -> T) -> T {
 }
 
 // Fenster nach vorn holen, auch aus der Taskleiste
-fn raise(win: usize) {
+pub fn raise(win: usize) {
     let w = win as Hwnd;
     unsafe {
         if IsIconic(w) != 0 {

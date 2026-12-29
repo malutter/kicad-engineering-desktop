@@ -770,6 +770,8 @@ if(num)return (x-y)*d;return x.localeCompare(y,'de',{numeric:true})*d;});rs.forE
         # mehrere Teilabfragen in derselben Minute: _partial, _partial-2, _partial-3 ...
         $htmlFile = Join-Path $outDir "Prices_${stamp}_partial.html"
         for ($i = 2; Test-Path -LiteralPath $htmlFile; $i++) { $htmlFile = Join-Path $outDir "Prices_${stamp}_partial-$i.html" }
+        # eigener Titel je Teilbericht: daran erkennt das Programm den offenen Browser-Tab (report.rs)
+        $html = $html.Replace("<title>Preisbericht $stamp</title>", "<title>Preisbericht $stamp (Teil $($i - 1))</title>")
     }
     [IO.File]::WriteAllText($htmlFile, $html, (New-Object Text.UTF8Encoding $true))
     Write-Host ""

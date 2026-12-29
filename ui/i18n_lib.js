@@ -983,3 +983,17 @@ I18N.build({
   'Das betrifft Symbole, Footprints, 3D-Modelle, Datenblätter, Vorlagen und Zeichnungsblätter. Bauteile, die es nur auf diesem PC gibt, sind danach nicht mehr in der Library.': 'This affects symbols, footprints, 3D models, datasheets, templates and drawing sheets. Parts that exist only on this PC are no longer in the library afterwards.',
   'Der bisherige Stand kommt in den Windows-Papierkorb. Ist er dafür zu groß, bleibt er in einem Ordner in der Library liegen.': 'The previous state goes to the Windows Recycle Bin. If it is too large for it, it stays in a folder inside the library.',
 });
+
+// Ergänzungen 0.3.23: Warnung zur Hardware bei lokalen Modellen, Werte aus früheren Preisberichten, Alternative mit KI über das Kontextmenü
+I18N.build({
+  'Hardware:': 'Hardware:', 'Hardware reicht nicht': 'hardware not sufficient', 'auf diesem PC langsam': 'slow on this PC',
+  'Dieser PC: {0} mit {1} GB Grafikspeicher, {2} GB Arbeitsspeicher.': 'This PC: {0} with {1} GB of graphics memory, {2} GB of RAM.',
+  'Dieser PC: keine geeignete Grafikkarte, {0} GB Arbeitsspeicher.': 'This PC: no suitable graphics card, {0} GB of RAM.',
+  'Empfohlen: Grafikkarte mit mindestens {0} GB Speicher.': 'Recommended: graphics card with at least {0} GB of memory.',
+  'Der Speicher dieses PCs reicht für das Modell wahrscheinlich nicht. Ollama kann abbrechen, oder der ganze PC wird sehr langsam.': 'This PC probably does not have enough memory for the model. Ollama may stop, or the whole PC may become very slow.',
+  'Der Grafikspeicher ist kleiner als empfohlen. Ein Teil des Modells kann im Arbeitsspeicher landen, dann dauert ein Bauteil deutlich länger.': 'The graphics memory is smaller than recommended. Part of the model may end up in RAM, and a part then takes much longer.',
+  'Ohne geeignete Grafikkarte rechnet der Prozessor. Ein Bauteil kann sehr lange dauern oder wegen Zeitüberschreitung abbrechen.': 'Without a suitable graphics card, the processor does the work. A part can take very long or stop with a timeout.',
+  'Aus dem Preisbericht vom {0}': 'From the price report of {0}',
+  'Alternative mit KI hinzufügen …': 'Add alternative with AI …', 'Alternative mit KI hinzufügen': 'Add alternative with AI',
+  'Alternative mit KI hinzufügen   (2. und 3. Quelle belegt)': 'Add alternative with AI   (2nd and 3rd source in use)',
+});

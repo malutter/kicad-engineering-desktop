@@ -37,7 +37,7 @@ function altLabel(n) { return n === 2 ? '2. Quelle' : n === 3 ? '3. Quelle' : n 
 function partSources(p) {
   const main = {
     n: 1, label: 'Hauptquelle', man: prop(p, 'Manufacturer'), mpn: prop(p, 'MPN'), lcsc: prop(p, 'LCSC'), mouser: prop(p, 'Mouser'),
-    price: p._price, stock: prop(p, 'LCSC') ? p._stock : -1, mprice: p._mprice, mstock: p._mstock, st: lcMain(p),
+    price: p._price, stock: prop(p, 'LCSC') ? p._stock : -1, mprice: p._mprice, mstock: p._mstock, st: lcMain(p), old: p.old,
   };
   return [main, ...(p._alt || []).map(a => Object.assign({}, a, { label: altLabel(a.n), st: lcNorm(prop(p, 'Lifecycle ' + a.n)) }))]
     .map(s => Object.assign(s, { part: [s.man, s.mpn].filter(Boolean).join(' ') || s.lcsc || s.mouser || '–' }));
@@ -48,6 +48,9 @@ function totalStock(srcs) {
   srcs.forEach(s => [s.stock, s.mstock].forEach(v => { if (v >= 0) t = (t < 0 ? 0 : t) + v; }));
   return t;
 }
+// Zusatz im Tooltip, wenn Preis und Lager eines Lieferanten (d: L oder M, für den Preis Lp oder Mp) aus einem früheren Preisbericht stammen
+function oldNote(o, d) { return o.old && o.old[d] ? `Aus dem Preisbericht vom ${fmtDate(o.old[d])}` : ''; }
+const OLD_COLS = { stock: 'L', price: 'Lp', mstock: 'M', mprice: 'Mp' };
 // alle Lieferanten-Lagerzahlen eines Bauteils (Hauptquelle und weitere Quellen), -1 = unbekannt
 function distStocks(p) {
   const v = [prop(p, 'LCSC') ? p._stock : -1, prop(p, 'Mouser') ? p._mstock : -1];
@@ -295,6 +298,7 @@ const Parts = {
     GitHubLib.touch();
     this.all = scan.parts.filter(p => !p.power).map((p, i) => {
       p._i = i;
+      delete p.old;
       p._price = parseNum(propPrefix(p, 'Price LCSC (EUR, '));
       p._mprice = parseNum(propPrefix(p, 'Price Mouser (EUR, '));
       p._stock = parseStock(prop(p, 'Stock (LCSC)'));
@@ -314,6 +318,21 @@ const Parts = {
     this.updatePriceState();
     this.render();
     PartStatusField.sync(this.all);
+    this.fillFromReports();
+  },
+
+  // Bauteile ohne Preis und Lager in der Library: Werte aus vorhandenen Preisberichten nachtragen (nur Anzeige)
+  async fillFromReports() {
+    const all = this.all, open = all.filter(p => Hist.missing(p).length);
+    if (!open.length) return;
+    await Hist.load();
+    if (this.all !== all) return;          // inzwischen neu eingelesen
+    const got = open.filter(p => Hist.fill(p));
+    if (!got.length) return;
+    this.render();
+    Overview.render();
+    if (App.page === 'libparts') LibDesk.renderList();
+    if (this.detail && got.includes(this.cur)) this.renderDetail(this.cur);
   },
 
   lagerMin() { return (Tools.v && Tools.v.lagerMin != null) ? Tools.v.lagerMin : 1000; },
@@ -511,6 +530,8 @@ const Parts = {
     if ((c.key === 'stock' || c.key === 'mstock') && v >= 0 && v < min) cls += ' low';
     if (c.key === 'mprice' && !isNaN(v) && !isNaN(p._price) && v < p._price) cls += ' cheaper';
     const text = c.fmt ? c.fmt(v) : v;
+    const old = text && OLD_COLS[c.key] ? oldNote(p, OLD_COLS[c.key]) : '';
+    if (old) return `<td class="${cls} from-report" title="${esc(old)}">${esc(text)}</td>`;
     if (c.key === 'sym' && this.anyAlt) {
       // Aufklapper für weitere Bezugsquellen (Platz wird bei allen Zeilen frei gehalten)
       const tog = p._alt.length
@@ -539,7 +560,8 @@ const Parts = {
       if (c.key === 'price' && !isNaN(a.price) && !isNaN(p._price) && a.price < p._price) cls += ' cheaper';
       if (c.key === 'mprice' && !isNaN(a.mprice) && !isNaN(p._mprice) && a.mprice < p._mprice) cls += ' cheaper';
       if (c.key === 'sym') return `<td class="alt-sym" title="${esc(altLabel(a.n) + ' von ' + p.symbol)}"><span class="sym-cell"><span class="alt-tog none"></span><span class="alt-line"></span><span class="sym-t">${esc(text)}</span></span></td>`;
-      return `<td class="${cls}" title="${esc(text)}">${esc(text)}</td>`;
+      const old = text && OLD_COLS[c.key] ? oldNote(a, OLD_COLS[c.key]) : '';
+      return `<td class="${cls}${old ? ' from-report' : ''}" title="${esc(old || text)}">${esc(text)}</td>`;
     }).join('');
     return `<tr class="alt${sel ? ' sel-alt' : ''}" data-p="${i}">${tds}</tr>`;
   },
@@ -609,11 +631,13 @@ const Parts = {
     const srcs = partSources(p);
     if (this.histSel.key !== partKey(p)) this.histSel = { key: partKey(p), shown: new Set(['all']), off: new Set() };
     const field = (k, v) => v ? `<div class="k">${esc(k)}</div><div class="v selectable">${esc(v)}</div>` : '';
+    // technische Merkmale wie unter „Weitere Felder“ in „Bauteile verwalten“; Feldnamen stehen wie im Symbol
+    const more = otherFields(p).filter(k => prop(p, k).trim()).map(k => `<div class="k" data-no-i18n>${esc(k)}</div><div class="v selectable" data-no-i18n>${esc(prop(p, k))}</div>`).join('');
     el.innerHTML = `<div class="pd-head"><div class="pd-t">${esc(p.symbol)}</div><div class="muted small">${esc(p.library)}</div></div>
       <div class="pd-prev"><div class="pd-img" id="pdSym"><span class="muted small">Symbol wird gezeichnet …</span></div><div class="pd-grip" data-k="sym"></div>
         <div class="pd-img" id="pdFp">${fp ? '<span class="muted small">Footprint wird gezeichnet …</span>' : '<span class="muted small">kein Footprint</span>'}</div><div class="pd-grip" data-k="fp"></div></div>
       <div class="pd-sec">Daten</div>
-      <div class="d-info pd-info"><div class="k">Status</div><div class="v pd-lc">${lcIcon(lcOf(p), lcSrc(p))}<span>${esc(lcOf(p) ? LIFECYCLE[lcOf(p)].label + ' – ' + LIFECYCLE[lcOf(p)].text : 'unbekannt')}</span>${lcSrc(p) ? `<span class="muted small">${esc(lcSrc(p))}</span>` : ''}</div>${lcStatusFor(p)}${field('Wert', prop(p, 'Value'))}${field('Gehäuse', prop(p, 'Package'))}${field('Footprint', fp)}${field('Beschreibung', partDesc(p))}${field('Erstellt am', dateShow(prop(p, 'Created')))}${field('Geändert am', dateShow(prop(p, 'Modified')))}</div>
+      <div class="d-info pd-info"><div class="k">Status</div><div class="v pd-lc">${lcIcon(lcOf(p), lcSrc(p))}<span>${esc(lcOf(p) ? LIFECYCLE[lcOf(p)].label + ' – ' + LIFECYCLE[lcOf(p)].text : 'unbekannt')}</span>${lcSrc(p) ? `<span class="muted small">${esc(lcSrc(p))}</span>` : ''}</div>${lcStatusFor(p)}${field('Wert', prop(p, 'Value'))}${field('Gehäuse', prop(p, 'Package'))}${field('Footprint', fp)}${field('Beschreibung', partDesc(p))}${field('Erstellt am', dateShow(prop(p, 'Created')))}${field('Geändert am', dateShow(prop(p, 'Modified')))}${more ? '<div class="pd-line"></div>' + more : ''}</div>
       <div class="pd-sec">Lager${srcs.length > 1 ? `<span class="pd-sec-n">${srcs.length}</span>` : ''}</div>
       <div class="pd-srcs">${srcs.map(sr => this.sourceHtml(sr, srcs)).join('')}</div>
       ${p._alt.length ? '' : '<div class="muted small">Keine 2. oder 3. Quelle eingetragen (wird im Library Desktop gepflegt).</div>'}
@@ -726,9 +750,9 @@ const Parts = {
       update();
     });
     update();
-    Promise.all([Hist.load(), StockMeta.log.length ? null : StockMeta.load().catch(() => {})]).then(([m]) => {
+    Promise.all([Hist.load(), StockMeta.log.length ? null : StockMeta.load().catch(() => {})]).then(() => {
       if (gen !== this.detGen) return;
-      points = dailyPoints(withCurrentStock(srcs, m[partKey(p)] || []));
+      points = dailyPoints(withCurrentStock(srcs, Hist.of(p)));
       update();
     });
   },
@@ -780,7 +804,7 @@ const Parts = {
     const best = prices.length > 1 ? Math.min(...prices) : NaN;
     const min = this.lagerMin();
     const dist = (d, name, nr, price, stock) => nr || price > 0 || stock >= 0
-      ? `<div class="pd-src-d"><label class="check pd-cb pd-src-dn" title="Im Lagerverlauf berücksichtigen"><input type="checkbox" data-sup="${sr.n}${d}" checked>${name}</label><span class="selectable mono small">${esc(nr || '–')}</span>
+      ? `<div class="pd-src-d${sr.old && (sr.old[d] || sr.old[d + 'p']) ? ' from-report' : ''}"><label class="check pd-cb pd-src-dn" title="Im Lagerverlauf berücksichtigen"><input type="checkbox" data-sup="${sr.n}${d}" checked>${name}</label><span class="selectable mono small">${esc(nr || '–')}</span>
           <span class="pd-src-pr${price === best ? ' best' : ''}">${!isNaN(price) ? nf4.format(price) + ' €' : ''}</span>
           <span class="pd-src-st${stock >= 0 && stock < min ? ' low' : ''}">${stock >= 0 ? nf0.format(stock) + ' Stk.' : '–'}</span></div>` : '';
     const st = sr.st ? LIFECYCLE[sr.st] : null;
@@ -788,7 +812,7 @@ const Parts = {
       <div class="pd-src-h"><span class="pd-src-n n${sr.n}">${sr.n === 1 ? 'H' : sr.n}</span><span class="pd-src-l">${esc(sr.label)}</span>
         ${lcIcon(sr.st, '')}<span class="muted small">${esc(st ? st.label : 'Status unbekannt')}</span></div>
       <div class="pd-src-p selectable" title="${esc(sr.part)}">${esc(sr.part)}</div>
-      ${dist('L', 'LCSC', sr.lcsc, sr.price, sr.stock)}${dist('M', 'Mouser', sr.mouser, sr.mprice, sr.mstock)}
+      ${dist('L', 'LCSC', sr.lcsc, sr.price, sr.stock)}${dist('M', 'Mouser', sr.mouser, sr.mprice, sr.mstock)}${[...new Set(['L', 'Lp', 'M', 'Mp'].map(d => oldNote(sr, d)).filter(Boolean))].map(t => `<div class="muted small">${esc(t)}</div>`).join('')}
     </div>`;
   },
 

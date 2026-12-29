@@ -24,6 +24,7 @@ mod env;
 mod extra;
 mod files;
 mod gitpush;
+mod hardware;
 mod kicad;
 mod kicadedit;
 mod libedit;
@@ -33,6 +34,7 @@ mod libmap;
 mod libsync;
 mod lifecycle;
 mod ollama;
+mod report;
 mod runner;
 mod sidebuttons;
 
@@ -970,6 +972,17 @@ fn open_path(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn hardware_info() -> hardware::Hardware {
+    hardware::read()
+}
+
+// Preisbericht im Browser nach vorne holen; false: dort nicht mehr offen
+#[tauri::command]
+async fn show_report(path: String) -> bool {
+    tauri::async_runtime::spawn_blocking(move || report::show(&path)).await.unwrap_or(false)
+}
+
+#[tauri::command]
 fn show_in_explorer(path: String) -> Result<(), String> {
     files::show_in_explorer(&path)
 }
@@ -1450,6 +1463,8 @@ fn main() {
             ensure_docs_dirs,
             old_style_projects,
             open_path,
+            show_report,
+            hardware_info,
             show_in_explorer,
             run_kicad,
             start_program,
