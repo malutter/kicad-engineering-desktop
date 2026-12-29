@@ -1749,6 +1749,20 @@ mod tests {
         assert!(f.plan().moved_on);
     }
 
+    // 20.000 Bauteile auf beiden Seiten: neue, umbenannte und verschwundene
+    #[test]
+    fn differences_of_large_libraries() {
+        let f = fake("gross");
+        let all = |what: &str, r: std::ops::Range<usize>| lib_text(1, &r.map(|n| format!("\t(symbol \"{what}{n}\"\n\t\t(property \"LCSC\" \"C{n}\"\n\t\t)\n\t)\n")).collect::<Vec<_>>());
+        f.store.lock().unwrap().put(&[("symbols/L.kicad_sym", &all("Alt", 0..20_000))]);
+        f.write("symbols/L.kicad_sym", &all("Neu", 10_000..30_000));
+        f.write("footprints/F.pretty/x.kicad_mod", "(footprint)");
+        let d = crate::libdiff::build(&f.lib, make_plan(&f.g, &f.lib, &f.repo, &|_| {}).unwrap(), &|sha| f.g.blob("o/r", sha), &|_| {}).unwrap();
+        let n = |k: &str| d.rows.iter().filter(|r| r.kind == k).count();
+        assert_eq!((n("new"), n("missing"), n("changed")), (10_000, 10_000, 10_000));
+        assert!(d.rows.iter().filter(|r| r.kind == "changed").all(|r| r.from == r.symbol.replace("Neu", "L:Alt")));
+    }
+
     // Fenster „Unterschiede“: was ist neu, was fehlt, was hat sich an welchem Bauteil geändert
     #[test]
     fn differences_per_part() {

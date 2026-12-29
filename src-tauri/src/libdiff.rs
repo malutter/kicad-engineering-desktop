@@ -56,9 +56,11 @@ type Syms = BTreeMap<(String, String), Sym>; // (Bibliothek, Symbol)
 fn read(text: &str, lib: &str, out: &mut Syms) {
     let t = text.trim_start_matches('\u{feff}');
     let mut parts: HashMap<String, library::Part> = library::parse_symbols(t, lib).into_iter().map(|p| (p.symbol.clone(), p)).collect();
-    for (name, a, z) in extra::top_symbols(t) {
+    let list = extra::top_symbols(t);
+    let drawings = dates::spread(&list, |(name, a, z)| dates::drawing(&t[*a..=*z], name));
+    for ((name, _, _), drawing) in list.into_iter().zip(drawings) {
         if let Some(part) = parts.remove(&name) {
-            out.insert((lib.into(), name.clone()), Sym { part, drawing: dates::drawing(&t[a..=z], &name) });
+            out.insert((lib.into(), name), Sym { part, drawing });
         }
     }
 }
@@ -164,13 +166,20 @@ pub(crate) fn build(lib: &Path, c: Compared, load: &dyn Fn(&str) -> Result<Vec<u
     let mut quiet: BTreeSet<String> = touched.iter().map(|p| lib_name(p).unwrap_or("").to_string()).collect(); // Bibliotheken ohne Unterschied an einem Bauteil
     let gone: Vec<&(String, String)> = old.keys().filter(|k| !new.contains_key(*k)).collect();
     let mut paired: BTreeSet<&(String, String)> = BTreeSet::new();
+    let number = |p: &library::Part| [get(p, "LCSC"), get(p, "MPN")].into_iter().find(|x| x.len() > 1);
+    let (mut by_name, mut by_number): (HashMap<&str, Vec<_>>, HashMap<String, Vec<_>>) = (HashMap::new(), HashMap::new());
+    for g in &gone {
+        by_name.entry(&g.1).or_default().push(*g);
+        if let Some(n) = number(&old[*g].part) {
+            by_number.entry(n.to_string()).or_default().push(*g);
+        }
+    }
     for (k, s) in &new {
         let mut from = String::new();
         let o = old.get(k).or_else(|| {
             // umbenannt oder in eine andere Bibliothek verschoben: derselbe Name oder dieselbe Bestellnummer
-            let number = |p: &library::Part| [get(p, "LCSC"), get(p, "MPN")].into_iter().find(|x| x.len() > 1);
-            let find = |same: &dyn Fn(&(String, String), &Sym) -> bool| gone.iter().find(|g| !paired.contains(**g) && same(g, &old[**g])).copied();
-            let hit = find(&|g, _| g.1 == k.1).or_else(|| number(&s.part).and_then(|n| find(&|_, o| number(&o.part).as_ref() == Some(&n))))?;
+            let same = [by_name.get(k.1.as_str()), number(&s.part).and_then(|n| by_number.get(&n))];
+            let hit = same.into_iter().flatten().flatten().find(|g| !paired.contains(**g)).copied()?;
             from = format!("{}:{}", hit.0, hit.1);
             paired.insert(hit);
             Some(&old[hit])
@@ -207,6 +216,7 @@ pub(crate) fn build(lib: &Path, c: Compared, load: &dyn Fn(&str) -> Result<Vec<u
     }
     let shapes = if all.iter().any(|x| what(x.1) == "model") { models(lib) } else { HashMap::new() };
     let mut files = Vec::new();
+    let mut place: HashMap<(String, String), usize> = rows.iter().enumerate().map(|(i, r)| ((r.library.clone(), r.symbol.clone()), i)).collect();
     for (kind, path) in all {
         let w = what(path);
         if w == "symbols" {
@@ -233,7 +243,7 @@ pub(crate) fn build(lib: &Path, c: Compared, load: &dyn Fn(&str) -> Result<Vec<u
         }
         for i in hit {
             let p = &parts[i];
-            let at = rows.iter().position(|r| r.library == p.library && r.symbol == p.symbol).unwrap_or_else(|| {
+            let at = *place.entry((p.library.clone(), p.symbol.clone())).or_insert_with(|| {
                 rows.push(row("changed", p));
                 rows.len() - 1
             });

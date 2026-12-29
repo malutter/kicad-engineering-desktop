@@ -110,13 +110,35 @@ struct Sym {
     modified: String,
 }
 
+// auf alle Prozessorkerne verteilt, Reihenfolge bleibt: Große Libraries haben 200 MB und mehr
+pub fn spread<T: Sync, R: Send>(list: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let n = if list.len() < 64 { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()) };
+    if n == 1 {
+        return list.iter().map(f).collect();
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let blocks: Vec<&[T]> = list.chunks(32).collect();
+    let mut done: Vec<(usize, Vec<R>)> = std::thread::scope(|s| {
+        let work = || {
+            let mut own = Vec::new();
+            while let Some((i, b)) = Some(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)).and_then(|i| Some((i, blocks.get(i)?))) {
+                own.push((i, b.iter().map(&f).collect()));
+            }
+            own
+        };
+        let all: Vec<_> = (0..n).map(|_| s.spawn(work)).collect();
+        all.into_iter().flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    });
+    done.sort_by_key(|x| x.0);
+    done.into_iter().flat_map(|x| x.1).collect()
+}
+
 fn symbols(t: &str) -> Vec<Sym> {
-    let parts: HashMap<String, library::Part> = library::parse_symbols(t, "").into_iter().map(|p| (p.symbol.clone(), p)).collect();
     let get = |p: &library::Part, k: &str| p.props.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
-    top_symbols(t).into_iter().filter_map(|(name, a, z)| {
-        let p = parts.get(&name)?;
-        Some(Sym { hash: content(p, &t[a..=z]), created: get(p, CREATED), modified: get(p, MODIFIED), at: (a, z), name })
-    }).collect()
+    spread(&top_symbols(t), |(name, a, z)| {
+        let p = library::parse_symbols(&format!("(l {})", &t[*a..=*z]), "").pop()?;
+        Some(Sym { hash: content(&p, &t[*a..=*z]), created: get(&p, CREATED), modified: get(&p, MODIFIED), at: (*a, *z), name: name.clone() })
+    }).into_iter().flatten().collect()
 }
 
 // ================================================================== Zuletzt gesehener Stand
@@ -298,17 +320,20 @@ fn run_with(lib: &Path, now: &str, backup_dir: &Path, state: &Path) -> Vec<Strin
     }
     let past = if first { history(lib) } else { HashMap::new() };
     let now_there: BTreeMap<String, (String, String)> = texts.iter().flat_map(|(l, _, _, v)| v.iter().map(move |s| (format!("{}:{}", l, s.name), (s.hash.clone(), s.created.clone())))).chain(new.parts.iter().map(|(k, v)| (k.clone(), (v.h.clone(), v.c.clone())))).collect();
+    let mut same: HashMap<(&str, &str), Vec<&String>> = HashMap::new(); // (Prüfsumme, erstellt) -> bekannte Bauteile
+    for (k, p) in &old.parts {
+        same.entry((&p.h, &p.c)).or_default().push(k);
+    }
     for (name, file, t, syms) in texts {
         let times = if first { file_times(&file, now) } else { (now.into(), now.into()) };
-        let mut out = String::with_capacity(t.len() + syms.len() * 300);
-        let mut last = 0;
+        let mut edits = Vec::new();
         let mut found = Vec::new();
         for s in syms {
             let key = format!("{}:{}", name, s.name);
             let e = match old.parts.get(&key) {
                 Some(p) => known(p, &s, now),
                 None => {
-                    let twin = |gone: bool| !s.created.is_empty() && old.parts.iter().any(|(k, p)| *k != key && p.h == s.hash && p.c == s.created && now_there.contains_key(k) != gone);
+                    let twin = |gone: bool| !s.created.is_empty() && same.get(&(s.hash.as_str(), s.created.as_str())).is_some_and(|l| l.iter().any(|k| **k != key && now_there.contains_key(*k) != gone));
                     let (c, m) = if first {
                         match past.get(&key) {
                             Some((h, c, m)) => (c.clone(), if *h == s.hash { m.clone() } else { times.1.clone() }),
@@ -330,16 +355,24 @@ fn run_with(lib: &Path, now: &str, backup_dir: &Path, state: &Path) -> Vec<Strin
                 }
             };
             if e.c != s.created || e.m != s.modified {
-                let mut b = t[s.at.0..=s.at.1].to_string();
-                arrange::put_hidden(&mut b, CREATED, &e.c);
-                arrange::put_hidden(&mut b, MODIFIED, &e.m);
-                out.push_str(&t[last..s.at.0]);
-                out.push_str(&arrange::sort_fields(&b));
-                last = s.at.1 + 1;
+                edits.push((s.at, e.c.clone(), e.m.clone()));
             }
             found.push((key, e));
         }
-        if last > 0 {
+        if !edits.is_empty() {
+            let blocks = spread(&edits, |((a, z), c, m)| {
+                let mut b = t[*a..=*z].to_string();
+                arrange::put_hidden(&mut b, CREATED, c);
+                arrange::put_hidden(&mut b, MODIFIED, m);
+                arrange::sort_fields(&b)
+            });
+            let mut out = String::with_capacity(t.len() + edits.len() * 500);
+            let mut last = 0;
+            for (((a, z), _, _), b) in edits.iter().zip(&blocks) {
+                out.push_str(&t[last..*a]);
+                out.push_str(b);
+                last = z + 1;
+            }
             out.push_str(&t[last..]);
             if let Err(e) = aipart::copy_backup(&file, backup_dir, 100).and_then(|_| libedit::write_atomic(&file, &out)) {
                 // Datei gerade gesperrt: beim nächsten Einlesen noch einmal
@@ -398,9 +431,12 @@ mod tests {
             Env(d)
         }
         fn write(&self, lib: &str, s: &[String]) {
-            // andere Länge, damit die Datei auch bei grober Zeitauflösung als geändert gilt
-            fs::write(self.file(lib), format!("(kicad_symbol_lib\n\t(version 20241209)\n{})\n", s.concat())).unwrap();
-            std::thread::sleep(Duration::from_millis(15));
+            self.put(lib, &format!("(kicad_symbol_lib\n\t(version 20241209)\n{})\n", s.concat()));
+        }
+        // Windows zählt die Dateizeit in Schritten von bis zu 16 ms; bei gleicher Länge fiele die Änderung sonst nicht auf
+        fn put(&self, lib: &str, t: &str) {
+            std::thread::sleep(Duration::from_millis(50));
+            fs::write(self.file(lib), t).unwrap();
         }
         fn file(&self, lib: &str) -> PathBuf {
             self.0.join("lib").join("symbols").join(format!("{}.kicad_sym", lib))
@@ -417,7 +453,7 @@ mod tests {
         fn edit(&self, lib: &str, a: &str, b: &str) {
             let t = fs::read_to_string(self.file(lib)).unwrap();
             assert!(t.contains(a), "{}", a);
-            fs::write(self.file(lib), t.replace(a, b)).unwrap();
+            self.put(lib, &t.replace(a, b));
         }
     }
 
@@ -467,13 +503,13 @@ mod tests {
         e.run(C);
         assert_eq!(e.dates("T", "Neu"), pair(A, B));
         // „Rückgängig“ holt auch das Datum zurück
-        fs::write(e.file("T"), &before).unwrap();
+        e.put("T", &before);
         e.run(C);
         assert_eq!(e.dates("T", "Neu"), pair(A, A));
         // KiCad hatte die Datei noch offen und speichert mit dem alten Datum
         e.edit("T", "\"2k\"", "\"2,2k\"");
         e.run(B);
-        fs::write(e.file("T"), before.replace("\"2k\"", "\"3,3k\"")).unwrap();
+        e.put("T", &before.replace("\"2k\"", "\"3,3k\""));
         e.run(C);
         assert_eq!(e.dates("T", "Neu"), pair(A, C));
     }
