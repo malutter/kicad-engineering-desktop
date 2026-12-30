@@ -12,10 +12,14 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.26
+## What's new in 0.3.27
 
-- **Settings:** the page is wider in large windows (up to 980 instead of 900 pixels), so input fields are longer and
-  texts wrap less often.
+- **Parts without LCSC:** *Create part with AI* also creates parts that LCSC does not carry. The AI reads manufacturer,
+  MPN, package and datasheet from the web and you confirm them before anything is created.
+- **Prices and stock:** *Check prices & stock* queries parts without an LCSC number at Mouser by MPN, so they also appear
+  in the reports and in the stock graph.
+- **BOM and Check project:** both use the Mouser price if LCSC has none and list the parts without a price. A missing LCSC
+  number now shows yellow instead of red.
 
 ## Getting started
 
@@ -123,7 +127,8 @@ The history comes from the price reports; for the own stock also from the bookin
 Own stock that was never entered counts as 0. Today's point shows the current own stock.
 
 Reports are matched by LCSC number, so they also count if the part had another name or was in another library at that
-time. Without an LCSC number, only the Mouser values are used, matched by Mouser number or MPN. If a part has no price and
+time. Without an LCSC number, only the Mouser values are used, matched by Mouser number or MPN. Such parts carry the label
+*not at LCSC* in the details. If a part has no price and
 stock in the library yet, the tables and details show the latest values from the reports in italics, with the date of the
 report. Prices are only taken from reports with the same price break. These values are not written to the library; *Check
 prices & stock* does that. The program reads the latest 60 full and 100 partial reports.
@@ -150,11 +155,11 @@ New projects and revisions get this layout:
 | Tool | Result |
 |---|---|
 | Manufacturing package | Gerber, drill, pick & place, BOM, schematic PDF and STEP in one folder plus ZIP |
-| Generate BOM | `bom\` with LCSC, cost, Mouser and JLCPCB lists (CSV) |
+| Generate BOM | `bom\` with LCSC, cost, Mouser and JLCPCB lists (CSV). The cost list names the supplier, its stock and your own stock for each line; parts without a price are listed below the total. |
 | Generate Gerber files | `cam-data\` in Gerber Standard, Gerber JLCPCB, ODB++ or IPC-2581 |
 | Generate pick & place | `production\bestueckung\`, general or JLCPCB format |
-| Check project | Traffic light for ERC, DRC, LCSC numbers, prices, stock and cost (HTML report in `.misc`) |
-| Check prices & stock | Updates price, stock and status from LCSC (and Mouser) for all parts, part groups or single parts |
+| Check project | Traffic light for ERC, DRC, LCSC numbers, prices, stock and cost (HTML report in `.misc`). Parts without an LCSC number, price or supplier stock show yellow. |
+| Check prices & stock | Updates price, stock and status from LCSC (and Mouser) for all parts, part groups or single parts. With Mouser switched on, this includes parts without an LCSC number that have an MPN. |
 | Set up KiCad | Registers the library, templates and `KICAD_LIBRARY` in KiCad. Runs by itself at the start if the library is not registered yet, and after a new library was created in the program. If KiCad is open, it waits until KiCad has been closed. |
 
 Tips:
@@ -309,6 +314,7 @@ before saving.
 | Item | Rule |
 |---|---|
 | Finding the part | An LCSC number or a complete MPN is looked up directly at LCSC without AI. For everything else, the AI searches the parts catalog of JLCPCB. Every suggestion is checked at LCSC before it is shown. |
+| Parts not at LCSC | The AI searches the web for manufacturer, MPN, package, description and datasheet and shows the source of each detail. You can correct them and enter a C number for the assembly service. Models without web search (all except Claude and Gemini with active billing) ask you for MPN, manufacturer and datasheet instead. *Find alternatives* only suggests parts from LCSC. |
 | Symbol | Copied from a part of the same kind in the library, also from another package size. With three or more pins, the pinout is checked against the datasheet. If there is no such part, the full process with the AI runs. |
 | Pin arrangement | Supply, enable, decoupling, bootstrap and crystal pins go to the top left and right, reset inputs to the left, pins that very likely get a resistor to ground to the bottom left, ground and exposed pad to the bottom. The program enforces the sides of reset inputs and the exposed pad. For everything else, the AI gets the pin order and groups of up to three ICs from the library, those in the selected library first, and then the groups of the part category. |
 | Transistors, diodes, LEDs | If the library has no matching symbol, the program uses a built-in template and enters the pin numbers from the datasheet. Several pins of one connection, such as the source pins of a DFN-8, lie on top of each other. Parts without a template, such as IGBTs or dual MOSFETs, use a KiCad symbol. |
@@ -320,7 +326,7 @@ before saving.
 | Footprint | Searched in this order: own library, installed KiCad, KiCad libraries online, EasyEDA/LCSC, drawn by the AI from the datasheet. For packages with an exposed pad, footprints with the pad size from the datasheet come first. If the AI rejects a part because of its footprint although the program found candidates, it has to check them once more. |
 | EasyEDA/LCSC | The program asks for every part. The footprint is converted, compared with the datasheet by the AI and marked in the preview. Source and links ([lceda.cn](https://lceda.cn/), [easyeda.com](https://easyeda.com)) are stored in the footprint. The license note of EasyEDA expressly permits use only within EasyEDA and does not mention KiCad. There is no 3D model from this source. |
 | Rules for the AI | MD files in [ai/](https://github.com/malutter/kicad-engineering-desktop/tree/main/ai). The AI only gets the files it needs. |
-| Price and stock | Entered from LCSC and Mouser when the part is created, for the price break from *Settings → Prices and stock*. LCSC prices are in euros. |
+| Price and stock | Entered from LCSC and Mouser when the part is created, for the price break from *Settings → Prices and stock*. LCSC prices are in euros. If neither supplier carries the part, both stay empty. |
 | Checks | Pins against pads, pinout against the datasheet, and whether KiCad can read symbol and footprint. If a check fails, the log shows the reason and the AI corrects its data. The job stops after 3 failed checks with a model on your own PC and after 8 with the others. |
 | Saving | Changes the local library. It is only uploaded to GitHub when you click *Upload …* (see [Library on GitHub](#library-on-github)). The symbol file is backed up first; the last 20 backups are kept. |
 | Undo | *Back* removes the symbol or the added fields again. New footprint, 3D model and datasheet files stay. |

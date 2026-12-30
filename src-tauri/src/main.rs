@@ -18,6 +18,7 @@ mod airef;
 mod airules;
 mod aisource;
 mod aitemplate;
+mod aiweb;
 mod arrange;
 mod dates;
 mod env;
@@ -731,6 +732,12 @@ async fn ai_identify(app: AppHandle, req: aiident::Query) -> Result<aiident::Fou
         })
     };
     blocking(run).await.map_err(ai_failed)?
+}
+
+// Datenblatt zu einem Bauteil ohne LCSC: Webadresse oder Datei des Nutzers. Rückgabe: Anzahl der Seiten
+#[tauri::command]
+async fn ai_web_sheet(url: String, file: String) -> Result<usize, String> {
+    blocking(move || aiweb::check_sheet(&url, &file)).await?
 }
 
 // vorhandenes Bauteil mit den Daten im Netz vergleichen
@@ -1499,6 +1506,7 @@ fn main() {
             ai_files,
             ai_keys,
             ai_identify,
+            ai_web_sheet,
             ai_change,
             ai_check,
             ai_store_draft,

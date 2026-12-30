@@ -172,14 +172,16 @@ try {
         [void](Invoke-KiCadCli @("sch", "export", "bom", "--output", $tmp,
             "--fields", 'Reference,Value,Footprint,${QUANTITY},LCSC,MPN,Manufacturer,Mouser',
             "--labels", "Ref,Value,Footprint,Qty,LCSC,MPN,Manufacturer,Mouser",
-            "--group-by", "LCSC,Value,Footprint", "--exclude-dnp",
+            "--group-by", "LCSC,MPN,Manufacturer,Value,Footprint", "--exclude-dnp",
             "--field-delimiter", ",", "--string-delimiter", '"', "--ref-delimiter", ", ", "--ref-range-delimiter", "", $sch))
-        $bom = @(Import-Csv -LiteralPath $tmp -Encoding UTF8 | ForEach-Object {
+        $stScript0 = Join-Path $PSScriptRoot "KED_Status.ps1"
+        $raw = @(Import-Csv -LiteralPath $tmp -Encoding UTF8)
+        if (Test-Path -LiteralPath $stScript0) { . $stScript0; $raw = @(Merge-KedBomRows $raw) }
+        $bom = @($raw | ForEach-Object {
             [ordered]@{ ref = $_.Ref; value = $_.Value; footprint = $_.Footprint; qty = [int]("0" + ($_.Qty -replace '\D', '')); lcsc = ([string]$_.LCSC).Trim(); mpn = $_.MPN; manufacturer = $_.Manufacturer; mouser = $_.Mouser }
         })
         # Fiducials und Testpunkte sind keine Bauteile (keine Bestellung, keine Preise)
-        $stScript0 = Join-Path $PSScriptRoot "KED_Status.ps1"
-        if (Test-Path -LiteralPath $stScript0) { . $stScript0; $bom = @($bom | Where-Object { -not (Test-KedNonPart $_.ref $_.value $_.footprint) }) }
+        if (Test-Path -LiteralPath $stScript0) { $bom = @($bom | Where-Object { -not (Test-KedNonPart $_.ref $_.value $_.footprint) }) }
         Remove-Item -ErrorAction SilentlyContinue $tmp
         Write-Host ("   {0} Positionen" -f $bom.Count)
     }

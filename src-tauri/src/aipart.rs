@@ -555,6 +555,7 @@ pub struct Facts {
     pub mouser_note: String,    // Grund, wenn es keine Mouser-Daten gibt
     pub date: String,           // TT.MM.JJJJ
     pub qty: u32,
+    pub web: bool,              // LCSC führt das Bauteil nicht: Angaben aus dem Web, vom Nutzer bestätigt
 }
 
 // Preis der höchsten Staffel, die qty nicht überschreitet (wie Check_Prices.ps1), nur in Euro
@@ -620,7 +621,16 @@ impl Facts {
         !self.mouser_number.is_empty() && !self.model.is_empty() && n(&self.model) == n(&self.mouser_model) && same_maker(&self.maker, &self.mouser_maker)
     }
 
+    // Bezeichnung in Texten: LCSC-Nummer, sonst Hersteller und Herstellernummer
+    pub fn label(&self) -> String {
+        if self.lcsc.is_empty() { format!("{} {}", self.maker, self.model).trim().to_string() } else { self.lcsc.clone() }
+    }
+
     fn lifecycle(&self, mouser: bool) -> (String, String) {
+        // Ohne LCSC kennt nur Mouser den Status
+        if self.web {
+            return if mouser && !self.mouser_status.is_empty() { (self.mouser_status.clone(), format!("Mouser ({})", self.date)) } else { Default::default() };
+        }
         let l = if self.lcsc_status.is_empty() { "Mass Production" } else { &self.lcsc_status };
         if mouser && worse(l, &self.mouser_status) {
             (self.mouser_status.clone(), format!("Mouser ({})", self.date))
@@ -1232,7 +1242,7 @@ fn stage_sheet(o: &Order, library: &str, file: &str, files: &mut Vec<(PathBuf, P
     };
     let n = safe_name(file, "datasheet_file")?;
     if !n.to_lowercase().ends_with(".pdf") || !n.contains(&o.facts.lcsc) {
-        return Err(format!("datasheet_file: bitte <Hersteller>_<Teil>_{}.pdf verwenden.", o.facts.lcsc));
+        return Err(if o.facts.lcsc.is_empty() { "datasheet_file: bitte <Hersteller>_<Teil>.pdf verwenden.".into() } else { format!("datasheet_file: bitte <Hersteller>_<Teil>_{}.pdf verwenden.", o.facts.lcsc) });
     }
     put_file(o, files, sheet_path(&o.lib, library, &n), fs::read(src).map_err(|e| e.to_string())?, "datasheet_file")?;
     checks.push(Check { state: "ok".into(), text: format!("Datenblatt geladen: {}", n) });
@@ -1241,10 +1251,13 @@ fn stage_sheet(o: &Order, library: &str, file: &str, files: &mut Vec<(PathBuf, P
 
 fn status_checks(o: &Order, mouser: bool, checks: &mut Vec<Check>) {
     let (lc, src) = o.facts.lifecycle(mouser);
-    if lc != "Mass Production" {
+    if lc != "Mass Production" && !lc.is_empty() {
         checks.push(Check { state: "warn".into(), text: format!("Status {} laut {}", lc, src) });
     }
-    if o.facts.price.is_empty() {
+    if o.facts.web {
+        let t = if mouser { "LCSC führt das Bauteil nicht, Preis und Lager kommen von Mouser." } else { "Kein Preis und kein Lager: LCSC führt das Bauteil nicht, bei Mouser wurde es nicht gefunden." };
+        checks.push(Check { state: "warn".into(), text: t.into() });
+    } else if o.facts.price.is_empty() {
         checks.push(Check { state: "warn".into(), text: "LCSC nennt keinen Preis. „Preise & Lager prüfen“ trägt ihn später ein.".into() });
     }
     if !mouser {
@@ -1310,6 +1323,8 @@ pub fn prepare_part(o: &Order, s: &PartSpec) -> Result<Draft, String> {
         program.push(("Mouser".into(), f.mouser_number.clone()));
         program.push((format!("Price Mouser (EUR, {} pcs)", f.qty), f.mouser_price.clone()));
         program.push(("Stock (Mouser)".into(), f.mouser_stock.clone()));
+    } else if f.web && f.mouser_number.is_empty() && !f.mouser_stock.is_empty() {
+        program.push(("Stock (Mouser)".into(), f.mouser_stock.clone())); // „nicht gelistet“
     }
     let pads = pads_of(&fp.text);
     let b = build_symbol(o, &s, &program, &pads)?;
@@ -1348,7 +1363,7 @@ pub fn prepare_part(o: &Order, s: &PartSpec) -> Result<Draft, String> {
     stage_symbol(&o.stage, &s.library, &head, &name, &b.block, &b.fields)?;
     let (symbol_svg, footprint_svg) = render(o, &s.library, &name, &format!("{}:{}", s.library, fp.name), &mut checks)?;
     if f.model.split_whitespace().collect::<String>().to_uppercase() != mpn.split_whitespace().collect::<String>().to_uppercase() && !f.model.is_empty() {
-        checks.push(Check { state: "warn".into(), text: format!("LCSC nennt eine andere Herstellernummer: {}", f.model) });
+        checks.push(Check { state: "warn".into(), text: format!("{} nennt eine andere Herstellernummer: {}", if f.web { "Die Websuche" } else { "LCSC" }, f.model) });
     }
     status_checks(o, mouser, &mut checks);
     if new_library {
@@ -1531,7 +1546,10 @@ pub fn prepare_source(o: &Order, s: &SourceSpec) -> Result<Draft, String> {
     checks.push(Check { state: "ok".into(), text: format!("Pinbelegung: {}", s.pinout_check.trim()) });
     let sheet = stage_sheet(o, library, &s.datasheet_file, &mut files, &mut checks)?;
     let (lc, lcs) = f.lifecycle(mouser);
-    let mut rows = vec![(format!("Manufacturer {}", n), maker.to_string()), (format!("MPN {}", n), mpn.to_string()), (format!("LCSC {}", n), f.lcsc.clone())];
+    let mut rows = vec![(format!("Manufacturer {}", n), maker.to_string()), (format!("MPN {}", n), mpn.to_string())];
+    if !f.lcsc.is_empty() {
+        rows.push((format!("LCSC {}", n), f.lcsc.clone()));
+    }
     if mouser {
         rows.push((format!("Mouser {}", n), f.mouser_number.clone()));
     }
@@ -1553,8 +1571,10 @@ pub fn prepare_source(o: &Order, s: &SourceSpec) -> Result<Draft, String> {
     if mouser && !f.mouser_stock.is_empty() {
         rows.push((format!("Stock {} (Mouser)", n), f.mouser_stock.clone()));
     }
-    rows.push((format!("Lifecycle {}", n), lc));
-    rows.push((format!("Lifecycle {} Source", n), lcs));
+    if !lc.is_empty() {
+        rows.push((format!("Lifecycle {}", n), lc));
+        rows.push((format!("Lifecycle {} Source", n), lcs));
+    }
     checks.extend(s.differences.iter().filter(|d| !d.trim().is_empty()).map(|d| Check { state: "warn".into(), text: format!("Abweichung: {}", d.trim()) }));
     status_checks(o, mouser, &mut checks);
     Ok(Draft {
@@ -1723,8 +1743,10 @@ pub(crate) fn copy_backup(file: &Path, dir: &Path, keep: usize) -> Result<PathBu
 pub fn commit(lib: &Path, d: &Draft, backup_dir: &Path) -> Result<Saved, String> {
     let file = sym_path(lib, &d.library);
     // seit der Prüfung kann sich die Library geändert haben
-    let lcsc = d.fields.iter().find(|r| r.name == "LCSC" || r.name == format!("LCSC {}", d.slot)).map(|r| r.value.clone()).unwrap_or_default();
-    if let Some(h) = find_part(lib, &lcsc, "", "") {
+    let get = |k: &str| d.fields.iter().find(|r| if d.slot > 1 { r.name == format!("{} {}", k, d.slot) } else { r.name == k }).map(|r| r.value.clone()).unwrap_or_default();
+    let lcsc = get("LCSC");
+    let (mpn, maker) = if lcsc.is_empty() { (get("MPN"), get("Manufacturer")) } else { Default::default() };
+    if let Some(h) = find_part(lib, &lcsc, &mpn, &maker) {
         return Err(format!("Das Bauteil gibt es inzwischen: {}:{}.", h.library, h.symbol));
     }
     let mut made: Vec<PathBuf> = Vec::new();

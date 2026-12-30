@@ -2,7 +2,7 @@
 // gemeinte Bauteil finden. LCSC-Nummer und vollständige Herstellernummer klärt das Programm selbst, sonst sucht die KI.
 // Jeder Vorschlag wird über seine LCSC-Nummer bei LCSC nachgeschlagen, die Auswahl bestätigt immer der Nutzer.
 use crate::ai::{self, err, AiError, Meter};
-use crate::{aipart, extra};
+use crate::{aipart, aiweb, extra};
 use anthropic::types::messages::{CacheControl, CacheControlEphemeral, EffortLevel, MessageCreateParams, MessageParam, OutputConfig, StopReason, TextBlockParam, ToolResultBlockParam, ToolUnion, WebSearchTool20260318};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -60,6 +60,7 @@ pub struct Found {
     pub sure: bool, // eindeutig; bestätigen muss der Nutzer trotzdem
     pub note: String,
     pub usd: f64,
+    pub web: Option<aiweb::Web>, // LCSC führt das Bauteil nicht: Angaben aus dem Web, die Liste ist dann leer
 }
 
 fn norm(t: &str) -> String {
@@ -209,12 +210,28 @@ pub(crate) fn run(meter: &mut Meter, q: &Query, base_url: Option<&str>) -> Resul
         return Err(err("not_found", ""));
     }
     meter.step("start", "run", "");
-    let done = |meter: &Meter, candidates: Vec<Candidate>, sure: bool, note: String| Found { id: meter.id, sure: sure && candidates.len() == 1, candidates, note, usd: meter.usd() };
+    let done = |meter: &Meter, candidates: Vec<Candidate>, sure: bool, note: String| Found { id: meter.id, sure: sure && candidates.len() == 1, candidates, note, usd: meter.usd(), web: None };
+    // LCSC führt das Teil nicht: Die KI sucht die Angaben im Web, der Nutzer bestätigt oder ergänzt sie
+    let elsewhere = |meter: &mut Meter, code: &str, note: String| -> Result<Found, AiError> {
+        let web = aiweb::find(meter, text, code, q.lang == "en", base_url)?;
+        Ok(Found { id: meter.id, note, usd: meter.usd(), web: Some(web), ..Default::default() })
+    };
 
     // LCSC-Nummer oder Link
     if let Some(code) = code_in(text) {
         meter.log(format!("Fragt {} bei LCSC ab", code));
-        let c = candidate(lib, &code, "", q.qty).map_err(|e| if e.contains("kennt die Nummer") { err("lcsc_unknown", code.clone()) } else { err("lcsc", ai::first_line(&e)) })?;
+        let c = match candidate(lib, &code, "", q.qty) {
+            Ok(c) => c,
+            Err(e) if e.contains("kennt die Nummer") => {
+                ai::check_cancel(meter.id)?;
+                // die Nummer kann trotzdem schon in der Library stehen
+                if let Some(h) = aipart::find_part(lib, &code, "", "") {
+                    return Err(err("duplicate", format!("{}:{} ({})", h.library, h.symbol, h.field)));
+                }
+                return elsewhere(meter, &code, String::new());
+            }
+            Err(e) => return Err(err("lcsc", ai::first_line(&e))),
+        };
         ai::check_cancel(meter.id)?;
         return Ok(done(meter, vec![c], true, String::new()));
     }
@@ -291,13 +308,17 @@ pub(crate) fn run(meter: &mut Meter, q: &Query, base_url: Option<&str>) -> Resul
                                 }
                             }
                             if list.is_empty() {
-                                return Err(err("not_found", note));
+                                return if alt { Err(err("not_found", note)) } else { elsewhere(meter, "", note) };
                             }
                             meter.log("Prüft die Vorschläge bei LCSC");
                             let (ok, bad) = lookup(lib, &list, q.qty);
                             if !ok.is_empty() {
                                 meter.step("ai", "ok", m.name);
                                 return Ok(done(meter, ok, !alt && c.input["sure"].as_bool() == Some(true) && bad.is_empty(), note));
+                            }
+                            // Es gibt Teile, deren Nummer nur für die Bestückung gilt: LCSC selbst führt sie nicht
+                            if !alt && bad.iter().all(|b| b.contains("kennt die Nummer")) {
+                                return elsewhere(meter, "", String::new());
                             }
                             results.push(c.error_result(format!("Keine dieser Nummern lässt sich bei LCSC abrufen: {}. Bitte andere vorschlagen.", bad.join("; "))));
                         }

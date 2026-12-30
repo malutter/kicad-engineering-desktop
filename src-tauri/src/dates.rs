@@ -478,6 +478,8 @@ mod tests {
     fn dates_follow_the_part() {
         let e = Env::new("folgen");
         e.write("T", &[sym("Alt", "1k", "")]);
+        // Datei von gestern: Die Zeitzone wird auf Viertelstunden gerundet, eine frische Datei träfe sonst manchmal genau A
+        fs::File::options().write(true).open(e.file("T")).unwrap().set_modified(SystemTime::now() - Duration::from_secs(86_400)).unwrap();
         e.run(A);
         // vorhandenes Bauteil: Zeit der Datei, nicht der Einrichtung
         let first = e.dates("T", "Alt");

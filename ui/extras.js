@@ -1150,6 +1150,22 @@ const Updates = {
 };
 
 // ================================================================== Projekt prüfen: Ampel und Kosten
+// Bauteil der Bibliothek zu einer Position der Stückliste: LCSC-Nummer, sonst MPN mit Hersteller, sonst eine eindeutige MPN
+function bomLookup() {
+  const L = new Map(), M = new Map(), nr = v => String(v || '').replace(/[\s-]+/g, '').toUpperCase(), man = v => String(v || '').trim().toLowerCase().split(/[^\p{L}\p{N}]+/u)[0];
+  Parts.all.forEach(p => {
+    if (p._np) return;
+    const l = nr(prop(p, 'LCSC')), m = isMpn(prop(p, 'MPN')) ? nr(prop(p, 'MPN')) : '';
+    if (l) L.set(l, p);
+    if (m) M.set(m, [...(M.get(m) || []), p]);
+  });
+  return b => {
+    const l = nr(b.lcsc);
+    if (l && L.has(l)) return L.get(l);
+    const hits = isMpn(b.mpn) ? (M.get(nr(b.mpn)) || []).filter(p => !l || !prop(p, 'LCSC').trim()) : [];
+    return hits.find(p => man(b.manufacturer) && man(prop(p, 'Manufacturer')) === man(b.manufacturer)) || (hits.length === 1 && (!man(b.manufacturer) || !man(prop(hits[0], 'Manufacturer'))) ? hits[0] : undefined);
+  };
+}
 function evaluateCheck(j, opts) {
   const rows = [];
   const lvl = (bad, warn) => bad ? 'red' : warn ? 'yellow' : 'green';
@@ -1159,35 +1175,47 @@ function evaluateCheck(j, opts) {
     rows.push([lvl(j.drc.errors || j.drc.unconnected, j.drc.warnings), 'Leiterplatte (DRC)', `${j.drc.errors} Fehler, ${j.drc.warnings} Warnungen, ${j.drc.unconnected} nicht verbunden`]);
     rows.push([lvl(0, j.drc.parity), 'Abgleich Schaltplan ↔ Layout', j.drc.parity ? j.drc.parity + ' Abweichungen' : 'stimmt überein']);
   } else rows.push(['grey', 'Leiterplatte (DRC)', j.pcb ? 'nicht geprüft' : 'noch keine Leiterplatte']);
-  const byL = {};
-  Parts.all.forEach(p => { const l = prop(p, 'LCSC').trim(); if (l && !p._np) byL[l] = p; });
+  const find = bomLookup();
   const n = opts.platinen;
-  let noL = 0, noPrice = 0, short = [], total = 0, ownUsed = 0;
-  const missL = [], missP = [];
+  let short = [], total = 0, ownUsed = 0;
+  const missL = [], missP = [], unl = [], noSup = [], viaMouser = [];
   const lines = (j.bom || []).map(b => {
-    const p = byL[b.lcsc];
+    const p = find(b);
     const need = b.qty * n;
     const own = opts.useOwn && p ? Math.max(0, Lager.get(p)) : 0;
     const order = Math.max(0, need - own);
     if (own) ownUsed++;
-    const price = p ? p._price : NaN;
+    // ohne Preis von LCSC gilt der von Mouser
+    const mouser = !!p && isNaN(p._price) && !isNaN(p._mprice);
+    const price = p ? (mouser ? p._mprice : p._price) : NaN;
     const stock = p ? Math.max(p._stock, p._mstock) : -1;
-    if (!b.lcsc) { noL++; missL.push(b); }
-    else if (isNaN(price)) { noPrice++; missP.push(b); }
-    if (order > 0 && stock >= 0 && stock < order) short.push(`${b.ref} (${b.lcsc}): braucht ${order}, Lager ${nf0.format(stock)}`);
+    if (!b.lcsc) missL.push(b);
+    else if (p && unlisted(p, '', 'LCSC')) unl.push(b);
+    if (isNaN(price)) missP.push(b);
+    else if (mouser) viaMouser.push(b);
+    if (order > 0 && stock >= 0 && stock < order) short.push(`${b.ref} (${b.lcsc || b.mpn || b.value}): braucht ${order}, Lager ${nf0.format(stock)}`);
+    if (order > 0 && stock < 0) noSup.push({ b, own, order });
     const sum = isNaN(price) ? NaN : price * order;
     if (!isNaN(sum)) total += sum;
     return { b, need, own, order, price, sum };
   });
-  rows.push([lvl(noL, 0), 'LCSC-Nummern', noL ? noL + ' Positionen ohne LCSC-Nummer' : 'alle Positionen haben eine']);
-  rows.push([lvl(0, noPrice), 'Preise', noPrice ? noPrice + ' Positionen ohne Preis in der Bibliothek' : 'für alle vorhanden']);
-  rows.push([lvl(short.length, 0), `Lager für ${n} Platine${n === 1 ? '' : 'n'}`, short.length ? short.length + ' Positionen reichen nicht' : 'reicht bei allen Positionen' + (ownUsed ? ` (eigenes Lager bei ${ownUsed} berücksichtigt)` : '')]);
+  const noPrice = missP.length;
+  const refs = (l, max = 6) => l.slice(0, max).map(b => b.ref).join(', ') + (l.length > max ? ', …' : '');
+  const pos = c => c === 1 ? '1 Position' : c + ' Positionen';
+  // LCSC ist nicht Pflicht: Solche Teile kommen von Mouser oder aus dem eigenen Lager
+  const lNote = [missL.length ? `${pos(missL.length)} ohne LCSC-Nummer: ${refs(missL)}` : '', unl.length ? `bei LCSC nicht gelistet: ${refs(unl)}` : ''].filter(Boolean).join(' · ');
+  rows.push([lvl(0, lNote), 'LCSC-Nummern', lNote || 'alle Positionen haben eine']);
+  const nowhere = noPrice && missP.every(b => { const p = find(b); return p && (!b.lcsc || unl.includes(b)) && unlisted(p, '', 'Mouser'); });
+  rows.push([lvl(0, noPrice), 'Preise', noPrice ? `${pos(noPrice)} ohne Preis: ${refs(missP)}${nowhere ? ' (weder bei LCSC noch bei Mouser)' : ''}` : 'für alle vorhanden']);
+  const lack = x => x.own ? `${x.b.ref} (eigenes Lager ${x.own}, es fehlen ${x.order})` : `${x.b.ref} (es fehlen ${x.order})`;
+  const sNote = noSup.length ? `${pos(noSup.length)} ohne Lieferantenlager: ${noSup.slice(0, 4).map(lack).join(', ')}${noSup.length > 4 ? ', …' : ''}` : '';
+  rows.push([lvl(short.length, noSup.length), `Lager für ${n} Platine${n === 1 ? '' : 'n'}`, short.length || sNote ? [short.length ? (short.length === 1 ? '1 Position reicht nicht' : short.length + ' Positionen reichen nicht') : '', sNote].filter(Boolean).join(' · ') : 'reicht bei allen Positionen' + (ownUsed ? ` (eigenes Lager bei ${ownUsed} berücksichtigt)` : '')]);
   rows.push([j.gerber.exists && !j.gerber.outdated ? 'green' : 'yellow', 'Gerber-Daten', !j.gerber.exists ? 'noch nicht erzeugt' : j.gerber.outdated ? 'älter als die Leiterplatte – neu erzeugen' : 'aktuell']);
   // Bauteilstatus: aus der Prüfung (Bibliothek + Schaltplan), bei älteren Ergebnissen aus der Stückliste
   let st = Array.isArray(j.status) ? j.status.map(x => ({ ref: x.ref, status: lcNorm(x.status) })) : null;
   if (!st) {
     st = [];
-    (j.bom || []).forEach(b => { const p = byL[b.lcsc]; const s = p && lcOf(p); if (s && s !== 'Mass Production') String(b.ref).split(/,\s*/).forEach(r => st.push({ ref: r, status: s })); });
+    (j.bom || []).forEach(b => { const p = find(b); const s = p && lcOf(p); if (s && s !== 'Mass Production') String(b.ref).split(/,\s*/).forEach(r => st.push({ ref: r, status: s })); });
   }
   st = st.filter(x => x.status && x.status !== 'Mass Production');
   if (st.length) {
@@ -1197,14 +1225,16 @@ function evaluateCheck(j, opts) {
   const worst = rows.some(r => r[0] === 'red') ? 'red' : rows.some(r => r[0] === 'yellow') ? 'yellow' : 'green';
   const pcb = opts.pcbCost || 0, asm = opts.asmCost || 0;
   const all = total + pcb + asm;
+  const notes = [viaMouser.length ? `${refs(viaMouser)} mit Mouser-Preis gerechnet.` : '',
+    noPrice ? (noPrice === 1 && !/,/.test(missP[0].ref) ? `${missP[0].ref} hat keinen Preis und ist nicht enthalten.` : `${refs(missP)} haben keinen Preis und sind nicht enthalten.`) : ''].filter(Boolean);
   const html = `<div class="ampel-head">${dot(worst)}<b>${worst === 'green' ? 'Bereit für die Fertigung' : worst === 'yellow' ? 'Fertigung möglich – Hinweise beachten' : 'Noch nicht fertigungsbereit'}</b></div>
     <div class="ampel">${rows.map(r => `<div class="ar">${dot(r[0])}<span class="k">${esc(r[1])}</span><span class="v">${esc(r[2])}</span></div>`).join('')}</div>
     <div class="cost"><div class="ch">Kosten für ${n} Platine${n === 1 ? '' : 'n'}</div>
       <div class="cr"><span>Bauteile (Preise laut Bibliothek)</span><b>${euro(total)}</b></div>
       ${pcb ? `<div class="cr"><span>Leiterplatten</span><b>${euro(pcb)}</b></div>` : ''}${asm ? `<div class="cr"><span>Bestückung / Sonstiges</span><b>${euro(asm)}</b></div>` : ''}
       <div class="cr sum"><span>Gesamt</span><b>${euro(all)}</b></div><div class="cr"><span>pro Platine</span><b>${euro(all / n)}</b></div>
-      ${noPrice ? `<div class="muted small">${noPrice} Positionen ohne Preis sind nicht enthalten.</div>` : ''}</div>`;
-  return { worst, rows, lines, short, total, all, html, missL, missP, st, n, pcb, asm, noPrice };
+      ${notes.map(t => `<div class="muted small">${esc(t)}</div>`).join('')}</div>`;
+  return { worst, rows, lines, short, total, all, html, missL, missP, unl, noSup, lack, notes, st, n, pcb, asm, noPrice };
 }
 
 // Prüfbericht als eigenständige HTML-Datei: was ist noch fehlerhaft, mit allen Einzelheiten
@@ -1234,9 +1264,11 @@ function checkReportHtml(j, r, info) {
   } else if (j.drc) open.push(sec('grey', 'Leiterplatte (DRC)', `<p>${e(j.pcb ? 'nicht geprüft' : 'noch keine Leiterplatte')}</p>`));
   const bomT = (list, extra) => `<table><thead><tr><th>${e('Referenzen')}</th><th>${e('Wert')}</th><th>${e('Footprint')}</th><th>MPN</th>${extra ? `<th>LCSC</th>` : ''}</tr></thead><tbody>`
     + list.map(b => `<tr><td>${esc(b.ref)}</td><td>${esc(b.value)}</td><td>${esc(String(b.footprint || '').replace(/^[^:]*:/, ''))}</td><td>${esc(b.mpn || '')}</td>${extra ? `<td>${esc(b.lcsc)}</td>` : ''}</tr>`).join('') + '</tbody></table>';
-  if (r.missL.length) open.push(sec('red', 'Positionen ohne LCSC-Nummer', bomT(r.missL, false), r.missL.length));
+  if (r.missL.length) open.push(sec('yellow', 'Positionen ohne LCSC-Nummer', bomT(r.missL, false), r.missL.length));
+  if (r.unl.length) open.push(sec('yellow', 'Bei LCSC nicht gelistet', bomT(r.unl, true), r.unl.length));
   if (r.missP.length) open.push(sec('yellow', 'Positionen ohne Preis in der Bibliothek', `<p class="m">${e('„Preise & Lager prüfen“ ausführen, damit die Preise eingetragen werden.')}</p>` + bomT(r.missP, true), r.missP.length));
   if (r.short.length) open.push(sec('red', `Lager reicht nicht für ${r.n} Platine${r.n === 1 ? '' : 'n'}`, '<ul>' + r.short.map(s => `<li>${e(s)}</li>`).join('') + '</ul>', r.short.length));
+  if (r.noSup.length) open.push(sec('yellow', 'Positionen ohne Lieferantenlager', '<ul>' + r.noSup.map(x => `<li>${e(r.lack(x))}</li>`).join('') + '</ul>', r.noSup.length));
   if (r.st.length) {
     const lvl = r.st.some(x => x.status !== 'NRND') ? 'red' : 'yellow';
     open.push(sec(lvl, 'Bauteilstatus', `<table><thead><tr><th>${e('Referenz')}</th><th>${e('Status')}</th><th>${e('Bedeutung')}</th></tr></thead><tbody>`
@@ -1275,7 +1307,7 @@ ${open.length ? `<h2 style="margin:22px 4px 10px">${e('Was noch zu tun ist')}</h
 <tr><td>${e('Bauteile (Preise laut Bibliothek)')}</td><td class="r">${esc(euro(r.total))}</td></tr>
 ${r.pcb ? `<tr><td>${e('Leiterplatten')}</td><td class="r">${esc(euro(r.pcb))}</td></tr>` : ''}${r.asm ? `<tr><td>${e('Bestückung / Sonstiges')}</td><td class="r">${esc(euro(r.asm))}</td></tr>` : ''}
 <tr class="t"><td>${e('Gesamt')}</td><td class="r">${esc(euro(r.all))}</td></tr><tr><td>${e('pro Platine')}</td><td class="r">${esc(euro(r.all / r.n))}</td></tr></table>
-${r.noPrice ? `<p class="m">${e(`${r.noPrice} Positionen ohne Preis sind nicht enthalten.`)}</p>` : ''}
+${r.notes.map(x => `<p class="m">${e(x)}</p>`).join('')}
 <details><summary>${e('Stückliste')} (${r.lines.length})</summary><table><thead><tr><th>${e('Referenzen')}</th><th>${e('Wert')}</th><th>LCSC</th><th class="r">${e('Bedarf')}</th><th class="r">${e('Eigenes Lager')}</th><th class="r">${e('Bestellen')}</th><th class="r">${e('Preis')}</th><th class="r">${e('Summe')}</th></tr></thead><tbody>${lines}</tbody></table></details></section>
 </div></body></html>`;
 }

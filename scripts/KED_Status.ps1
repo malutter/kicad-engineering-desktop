@@ -67,6 +67,23 @@ function Test-KedNonPart([string]$Ref, [string]$Value = "", [string]$Footprint =
     return (($Value + " " + $Footprint + " " + $LibId) -match '(?i)fiducial|test[ _-]?point|testpunkt|passermarke|^prog_|[ :_]prog_|avr[ _-]?isp|arm[ _-]?swd|\bswd\b|\bisp\b|programmierport|programming[ _-]?port')
 }
 
+# kicad-cli gruppiert auch nach MPN und Hersteller, damit verschiedene Teile ohne LCSC-Nummer getrennte Positionen bleiben.
+# Mit LCSC-Nummer ist das Teil eindeutig: Zeilen mit derselben Nummer, demselben Wert und Footprint kommen wieder zusammen.
+function Merge-KedBomRows($Rows) {
+    $seen = @{}
+    $out = New-Object System.Collections.Generic.List[object]
+    foreach ($r in @($Rows)) {
+        $lc = ([string]$r.LCSC).Trim()
+        $k = @($lc, $r.Value, $r.Footprint) -join "`t"
+        if (-not $lc -or -not $seen.ContainsKey($k)) { $out.Add($r); if ($lc) { $seen[$k] = $r }; continue }
+        $o = $seen[$k]
+        $o.Ref = (@(($o.Ref + "," + $r.Ref) -split '\s*,\s*' | Where-Object { $_ }) | Sort-Object { [regex]::Replace($_, '\d+', { param($m) $m.Value.PadLeft(6, '0') }) }) -join ", "
+        $o.Qty = [string]([int]("0" + ($o.Qty -replace '\D', '')) + [int]("0" + ($r.Qty -replace '\D', '')))
+        foreach ($n in "MPN", "Manufacturer", "Mouser") { if (-not $o.$n) { $o.$n = $r.$n } }
+    }
+    return $out.ToArray()
+}
+
 function ConvertTo-KedLifecycle([string]$s) {
     $t = $s.Trim().ToLowerInvariant()
     if (-not $t) { return "" }

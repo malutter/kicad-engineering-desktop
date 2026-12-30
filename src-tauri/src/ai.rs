@@ -5,7 +5,7 @@
 use crate::aiapi::{self, Api, Other, Provider, Style};
 use crate::aifind::{self, Class, Found, Simple};
 use crate::aipart::{self, Draft, Facts, Order, PartSpec, SourceSpec};
-use crate::{aichange, aicheck, aidraft, aiident, aidraw, aimd, aiown, airules, aisource, aitemplate};
+use crate::{aichange, aicheck, aidraft, aiident, aidraw, aimd, aiown, airules, aisource, aitemplate, aiweb};
 use crate::env;
 use crate::extra;
 use crate::libedit;
@@ -327,6 +327,7 @@ pub struct Status {
     pub provider: &'static str, // Anbieter des eingestellten Modells
     pub providers: Vec<ProviderInfo>,
     pub google_free: bool,
+    pub web: bool,     // das eingestellte Modell kann im Web suchen
     pub model: String, // Kennung des Modells
     pub models: &'static [Model],
     pub max_cost: f64,
@@ -355,6 +356,7 @@ pub fn status(now: &str) -> Status {
         provider: p.id,
         providers: aiapi::PROVIDERS.iter().map(|p| ProviderInfo { id: p.id, name: p.name, has_key: p.has_key() }).collect(),
         google_free: aiapi::google_free(),
+        web: p.can_search(),
         model: current().id.into(),
         models: &MODELS,
         max_cost: max_cost(),
@@ -520,6 +522,7 @@ fn note(now: &str, e: Option<&AiError>) {
 pub struct Request {
     pub lib: String,
     pub lcsc: String,
+    pub web: Option<aiweb::Web>, // Bauteil, das LCSC nicht führt: vom Nutzer bestätigte Angaben; lcsc ist dann leer
     pub slot: u8, // 1 = Neuanlage, 2 oder 3 = weitere Quelle
     pub library: String,
     pub symbol: String,
@@ -692,7 +695,7 @@ fn outcome(o: &Open) -> Outcome {
         .collect();
     let f = &o.ctx.order;
     let sheet = f.sheet.as_ref().filter(|p| p.is_file()).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| f.sheet_url.clone());
-    Outcome { id: o.id, lcsc: f.facts.lcsc.clone(), draft: o.draft().clone(), usd: o.ctx.usd, seconds: o.ctx.seconds, versions, current: o.current, sheet, saved: o.saved.is_some() }
+    Outcome { id: o.id, lcsc: if f.facts.web { String::new() } else { f.facts.lcsc.clone() }, draft: o.draft().clone(), usd: o.ctx.usd, seconds: o.ctx.seconds, versions, current: o.current, sheet, saved: o.saved.is_some() }
 }
 
 struct Job<'a, 'e> {
@@ -743,7 +746,7 @@ pub fn run(req: Request, base_url: Option<&str>, emit: Emit) -> Result<Outcome, 
     let id = JOB.fetch_add(1, Ordering::SeqCst) + 1;
     discard();
     let mut meter = Meter::new(id, emit, &req.now, req.before);
-    let mut part = req.lcsc.trim().to_uppercase();
+    let mut part = req.web.as_ref().map(|w| w.mpn.trim().to_string()).unwrap_or_else(|| req.lcsc.trim().to_uppercase());
     let r = run_inner(&mut meter, &req, base_url, &mut part);
     note(&req.now, r.as_ref().err());
     let kind = match req.slot {
@@ -1032,7 +1035,15 @@ fn run_inner(meter: &mut Meter, req: &Request, base_url: Option<&str>, part: &mu
     // 1. Zugang und Eingaben
     step("access", "run", "");
     let lib = PathBuf::from(&req.lib);
-    let code = aipart::valid_lcsc(&req.lcsc).ok_or_else(|| err("bad_number", req.lcsc.trim()))?;
+    // Ohne LCSC ist die Nummer freiwillig: Es gibt Teile, die nur bei der Bestückung eine haben
+    let number = req.web.as_ref().map(|w| w.code.trim()).unwrap_or(req.lcsc.trim());
+    let code = match &req.web {
+        Some(_) if number.is_empty() => String::new(),
+        _ => aipart::valid_lcsc(number).ok_or_else(|| err("bad_number", number))?,
+    };
+    if req.web.as_ref().is_some_and(|w| w.mpn.trim().is_empty() || w.maker.trim().is_empty()) {
+        return Err(err("not_found", ""));
+    }
     provider().check_key()?;
     let slot = req.slot.clamp(1, 3);
     let mut target_props = Default::default();
@@ -1055,27 +1066,53 @@ fn run_inner(meter: &mut Meter, req: &Request, base_url: Option<&str>, part: &mu
 
     // 3. LCSC
     step("lcsc", "run", "");
-    let raw = extra::lcsc_lookup(&code).map_err(|e| if e.contains("kennt die Nummer") { err("lcsc_unknown", code.clone()) } else { err("lcsc", first_line(&e)) })?;
-    let lcsc: Value = serde_json::from_str(&raw).map_err(|e| err("lcsc", e.to_string()))?;
+    let raw = if code.is_empty() { None } else {
+        match extra::lcsc_lookup(&code) {
+            Ok(t) => Some(t),
+            Err(e) if e.contains("kennt die Nummer") && req.web.is_some() => None,
+            Err(e) if e.contains("kennt die Nummer") => return Err(err("lcsc_unknown", code.clone())),
+            Err(e) => return Err(err("lcsc", first_line(&e))),
+        }
+    };
+    let web = req.web.as_ref().filter(|_| raw.is_none());
+    let lcsc: Value = match (&raw, web) {
+        (Some(t), _) => serde_json::from_str(t).map_err(|e| err("lcsc", e.to_string()))?,
+        (None, Some(w)) => w.product(),
+        (None, None) => return Err(err("lcsc_unknown", code)),
+    };
+    // Kennt LCSC die eingetragene Nummer doch, muss sie zum bestätigten Bauteil gehören
+    if let (Some(_), Some(w)) = (&raw, &req.web) {
+        let model = lcsc["productModel"].as_str().unwrap_or("").trim();
+        if !aiweb::same_number(model, &w.mpn) {
+            return Err(err("web_code", format!("{}: {}", code, model)));
+        }
+    }
     check_cancel(id)?;
     let date = req.now.get(..10).unwrap_or("").to_string();
     let txt = |k: &str| lcsc[k].as_str().unwrap_or("").trim().to_string();
-    let mut f = Facts { lcsc: code.clone(), model: txt("productModel"), maker: txt("brandNameEn"), date: date.clone(), qty: req.qty.max(1), ..Default::default() };
+    let mut f = Facts { lcsc: code.clone(), model: txt("productModel"), maker: txt("brandNameEn"), date: date.clone(), qty: req.qty.max(1), web: web.is_some(), ..Default::default() };
     f.price = aipart::lcsc_price(&lcsc, f.qty);
+    if web.is_some() && !code.is_empty() {
+        f.stock = format!("nicht gelistet ({})", date); // wie in Check_Prices.ps1
+    }
     if let Some(n) = lcsc["stockNumber"].as_i64().or_else(|| lcsc["stockNumber"].as_str().and_then(|x| x.parse().ok())) {
         f.stock = format!("{} ({})", n, date);
     }
     if !f.model.is_empty() {
-        *part = format!("{} ({})", f.model, code);
+        *part = if code.is_empty() { f.model.clone() } else { format!("{} ({})", f.model, code) };
     }
     dup(&f.model, &f.maker)?;
     step("duplicate", "ok", "");
-    step("lcsc", "ok", &format!("{} {}", f.maker, f.model));
+    if web.is_some() {
+        step("lcsc", "warn", "LCSC führt das Bauteil nicht");
+    } else {
+        step("lcsc", "ok", &format!("{} {}", f.maker, f.model));
+    }
 
     // 4. Mouser und Status
     step("mouser", "run", "");
     let has_mouser = env::get_setting("MouserApiKey").map(|v| !v.is_empty()).unwrap_or(false);
-    f.lcsc_status = lcsc_status(&lcsc);
+    f.lcsc_status = if web.is_some() { String::new() } else { lcsc_status(&lcsc) };
     // die Daten von LCSC liegen schon vor, abgefragt wird nur noch Mouser
     let st = if has_mouser { libedit::query_part_status("", &f.model, &f.maker, "") } else { Ok("{}".into()) };
     check_cancel(id)?;
@@ -1087,6 +1124,9 @@ fn run_inner(meter: &mut Meter, req: &Request, base_url: Option<&str>, part: &mu
             if !has_mouser {
                 f.mouser_note = "In den Einstellungen ist kein Mouser-Schlüssel hinterlegt.".into();
             } else if !g("error").is_empty() || g("number").is_empty() || g("number") == "N/A" {
+                if web.is_some() && g("error") == libedit::NOT_AT_MOUSER {
+                    f.mouser_stock = format!("nicht gelistet ({})", date);
+                }
                 f.mouser_note = if g("error").is_empty() { "Mouser führt das Teil ohne Bestellnummer.".into() } else { first_line(&g("error")) };
             } else {
                 f.mouser_number = g("number");
@@ -1111,11 +1151,21 @@ fn run_inner(meter: &mut Meter, req: &Request, base_url: Option<&str>, part: &mu
     fs::create_dir_all(&dir).map_err(|e| err("file", format!("{}: {}", dir.display(), e)))?;
     let own = aiown::take(&req.files, &dir.join("own")).map_err(|e| err("file", e))?;
     let pdf = dir.join("datasheet.pdf");
-    let sheet = download_pdf(&format!("https://www.lcsc.com/datasheet/{}.pdf", code), &txt("pdfUrl"), &pdf);
+    let sheet_url = match web {
+        Some(w) => Some(w.sheet.trim().to_string()).filter(|u| public_url(u)).unwrap_or_default(),
+        None => format!("https://www.lcsc.com/datasheet/{}.pdf", code),
+    };
+    let sheet = match (req.web.as_ref().filter(|w| !w.file.trim().is_empty()), web) {
+        (Some(w), _) => aiweb::copy_pdf(Path::new(w.file.trim()), &pdf),
+        (None, Some(_)) if sheet_url.is_empty() => Err("Keine Adresse".into()),
+        (None, Some(_)) => download_pdf(&sheet_url, "", &pdf),
+        (None, None) => download_pdf(&sheet_url, &txt("pdfUrl"), &pdf),
+    };
     check_cancel(id)?;
     let pages = if sheet.is_ok() { aipart::pdf_pages(&pdf).unwrap_or(0) } else { 0 };
     match &sheet {
         Ok(()) => step("datasheet", "ok", &pages_text(pages)),
+        Err(_) if web.is_some() => step("datasheet", "warn", "Kein PDF unter dieser Adresse"),
         Err(_) => step("datasheet", "warn", if provider().style == Style::Claude { "Kein PDF bei LCSC. Die KI sucht beim Hersteller." } else { "Kein PDF bei LCSC" }),
     }
     let old_sheet = target_props.get("Datasheet").and_then(|d: &String| {
@@ -1136,7 +1186,7 @@ fn run_inner(meter: &mut Meter, req: &Request, base_url: Option<&str>, part: &mu
             target: (req.library.clone(), req.symbol.clone()),
             new_library: None,
             sheet: sheet.is_ok().then_some(pdf),
-            sheet_url: format!("https://www.lcsc.com/datasheet/{}.pdf", code),
+            sheet_url,
             stage: dir.join("stage"),
             own,
         },
@@ -1257,7 +1307,7 @@ exit 1
 }
 
 // Adressen, die die KI nennt: nur öffentliche https-Adressen
-fn public_url(u: &str) -> bool {
+pub(crate) fn public_url(u: &str) -> bool {
     let Some(rest) = u.trim().strip_prefix("https://") else { return false };
     let host = rest.split(['/', '?', '#']).next().unwrap_or("").to_lowercase();
     let name = host.split(':').next().unwrap_or("");
@@ -1402,7 +1452,7 @@ pub(crate) fn read_tools() -> Vec<ToolUnion> {
         tool("search_kicad", "Sucht in den mit KiCad gelieferten Bibliotheken. Alle Suchwörter müssen vorkommen, Groß- und Kleinschreibung ist egal. Beim Symbol zählen Name, Beschreibung und Stichwörter, sonst der Dateiname.", obj(json!({ "kind": { "type": "string", "enum": ["symbol", "footprint", "model"] }, "query": s("Suchwörter, z. B. „SOT-23-5“") }), &["kind", "query"])),
         tool("read_kicad_symbol", "Liest ein mitgeliefertes KiCad-Symbol. Bei abgeleiteten Symbolen kommt das Basissymbol mit Grafik und Pins.", obj(json!({ "library": s("z. B. Regulator_Switching"), "symbol": s("Symbolname"), "full": full }), &["library", "symbol"])),
         tool("read_kicad_footprint", "Liest einen mitgelieferten KiCad-Footprint.", obj(json!({ "library": s("z. B. Package_TO_SOT_SMD"), "footprint": s("Name ohne Endung"), "full": full }), &["library", "footprint"])),
-        tool("read_datasheet_pages", "Liest weitere Seiten eines Datenblatts, höchstens 8 auf einmal.", obj(json!({ "which": { "type": "string", "enum": ["new", "existing"], "description": "new = Datenblatt der neuen LCSC-Nummer, existing = Datenblatt des vorhandenen Bauteils (nur bei weiterer Quelle)" }, "from": { "type": "integer" }, "to": { "type": "integer" } }), &["which", "from", "to"])),
+        tool("read_datasheet_pages", "Liest weitere Seiten eines Datenblatts, höchstens 8 auf einmal.", obj(json!({ "which": { "type": "string", "enum": ["new", "existing"], "description": "new = Datenblatt des neuen Bauteils, existing = Datenblatt des vorhandenen Bauteils (nur bei weiterer Quelle)" }, "from": { "type": "integer" }, "to": { "type": "integer" } }), &["which", "from", "to"])),
     ]
 }
 
@@ -1412,7 +1462,7 @@ fn tools(slot: u8) -> Vec<ToolUnion> {
     let obj = |p: Value, r: &[&str]| json!({ "type": "object", "properties": p, "required": r });
     let mut t = read_tools();
     t.extend([
-        tool("download_datasheet", "Lädt das Datenblatt der neuen LCSC-Nummer von einer anderen Adresse, z. B. vom Hersteller, und ersetzt damit das bisherige. Nur nötig, wenn LCSC kein oder ein falsches PDF geliefert hat.", obj(json!({ "url": s("https-Adresse, die direkt auf die PDF-Datei zeigt") }), &["url"])),
+        tool("download_datasheet", "Lädt das Datenblatt des neuen Bauteils von einer anderen Adresse, z. B. vom Hersteller, und ersetzt damit das bisherige. Nur nötig, wenn LCSC kein oder ein falsches PDF geliefert hat.", obj(json!({ "url": s("https-Adresse, die direkt auf die PDF-Datei zeigt") }), &["url"])),
         tool("reject", "Beendet den Auftrag ohne Ergebnis, etwa wenn Gehäuse oder Pinbelegung nicht passen.", obj(json!({ "reason": s("Grund, für den Nutzer verständlich") }), &["reason"])),
         WebSearchTool20260318::new().max_uses(6).into(),
         WebFetchTool20260318::new().max_uses(4).max_content_tokens(30_000).into(),
@@ -1448,7 +1498,7 @@ fn tools(slot: u8) -> Vec<ToolUnion> {
                         "source": { "type": "string", "enum": ["footprint", "library", "kicad", "custom", "none"], "description": "footprint = das im gewählten Footprint eingetragene, library = Datei der Library, kicad = Datei aus KiCad, custom = selbst erstelltes VRML" },
                         "library": s("bei library: Bibliothek"), "name": s("Dateiname; bei kicad „Ordner.3dshapes/Datei.step“"),
                         "content": s("bei custom: vollständiger VRML-Text") } },
-                    "datasheet_file": s("Nur wenn der übliche Name <Hersteller>_<Teil>_<LCSC>.pdf nicht passt"),
+                    "datasheet_file": s("Nur wenn der übliche Name <Hersteller>_<Teil>_<LCSC>.pdf (ohne LCSC-Nummer <Hersteller>_<Teil>.pdf) nicht passt"),
                     "datasheet_existing": s("Statt datasheet_file: Name eines vorhandenen Seriendatenblatts in der Zielbibliothek"),
                     "mouser_confirmed": { "type": "boolean", "description": "true nur, wenn Hersteller und vollständige MPN bei Mouser übereinstimmen" },
                     "datasheet_pins": pin_list(),
@@ -1467,7 +1517,7 @@ fn tools(slot: u8) -> Vec<ToolUnion> {
                 json!({
                     "manufacturer": s("Hersteller, Schreibweise wie bei vorhandenen Bauteilen"),
                     "mpn": s("Vollständige Herstellernummer"),
-                    "datasheet_file": s("Dateiname <Hersteller>_<Teil>_<LCSC>.pdf"),
+                    "datasheet_file": s("Dateiname <Hersteller>_<Teil>_<LCSC>.pdf, ohne LCSC-Nummer <Hersteller>_<Teil>.pdf"),
                     "mouser_confirmed": { "type": "boolean", "description": "true nur, wenn Hersteller und vollständige MPN bei Mouser übereinstimmen" },
                     "package_check": s("Vergleich der Gehäuse, ein kurzer Satz mit den Maßen"),
                     "pinout_check": s("Vergleich der Pinbelegung, ein kurzer Satz"),
@@ -1708,9 +1758,10 @@ impl Job<'_, '_> {
             }
             check_cancel(self.meter.id)?;
         }
+        // EasyEDA kennt Footprints nur zu einer LCSC-Nummer, auch zu solchen, die LCSC selbst nicht mehr führt
         if self.sources == 1 {
             self.sources = 2;
-            if self.meter.confirm("easyeda", json!({}))? {
+            if !self.order.facts.lcsc.is_empty() && self.meter.confirm("easyeda", json!({}))? {
                 self.log("Sucht den Footprint bei EasyEDA/LCSC");
                 let r = aisource::easyeda_get(&self.order.facts.lcsc).and_then(|n| aipart::read_kicad_footprint(aisource::EASYEDA, &n));
                 match r {
@@ -1818,10 +1869,11 @@ impl Job<'_, '_> {
         } else {
             format!("Keine Daten: {}", o.facts.mouser_note)
         };
-        let data = format!("Daten von LCSC:\n{}\n\nTreffer bei Mouser für {}:\n{}", lcsc_text, o.facts.model, mouser_text);
+        let head = if o.facts.web { "Angaben aus dem Web, vom Nutzer bestätigt (LCSC führt dieses Bauteil nicht, Kenndaten stehen nur im Datenblatt)" } else { "Daten von LCSC" };
+        let data = format!("{}:\n{}\n\nTreffer bei Mouser für {}:\n{}", head, lcsc_text, o.facts.model, mouser_text);
         if let Some(t) = &self.simple {
             let row = |v: &[(String, String)]| v.iter().map(|(k, v)| format!("{} | {}", k, v)).collect::<Vec<_>>().join("\n");
-            let mut x = format!("Neues Bauteil: {} in der Bibliothek {}, Baugröße {}\nSymbolname: {}\n\nVorlage {}, offene Felder (Name | Wert der Vorlage):\n{}\n\nSchon gefüllt (Name | Wert):\n{}\n{}", o.facts.lcsc, t.library, t.size, t.name.as_deref().unwrap_or("offen, bitte vergeben"), t.symbol, row(&t.fields), row(&t.known), row(&t.copied));
+            let mut x = format!("Neues Bauteil: {} in der Bibliothek {}, Baugröße {}\nSymbolname: {}\n\nVorlage {}, offene Felder (Name | Wert der Vorlage):\n{}\n\nSchon gefüllt (Name | Wert):\n{}\n{}", o.facts.label(), t.library, t.size, t.name.as_deref().unwrap_or("offen, bitte vergeben"), t.symbol, row(&t.fields), row(&t.known), row(&t.copied));
             if t.name.is_none() {
                 x.push_str(&format!("\n\nVorhandene Bauteile dieser Baugröße: {}", t.names.join("; ")));
             }
@@ -1835,10 +1887,10 @@ impl Job<'_, '_> {
             return Ok(x);
         }
         let task = if o.slot == 1 {
-            format!("Lege ein neues Bauteil an: {}", o.facts.lcsc)
+            format!("Lege ein neues Bauteil an: {}", o.facts.label())
         } else {
             let sym = aipart::symbol_block(&o.lib, &o.target.0, &o.target.1).map_err(|e| err("slot", e))?;
-            format!("Trage {} als {}. Quelle beim Symbol {}:{} ein.\n\nVorhandenes Symbol:\n{}", o.facts.lcsc, o.slot, o.target.0, o.target.1, aifind::short_symbol(&sym))
+            format!("Trage {} als {}. Quelle beim Symbol {}:{} ein.\n\nVorhandenes Symbol:\n{}", o.facts.label(), o.slot, o.target.0, o.target.1, aifind::short_symbol(&sym))
         };
         let mut t = format!("{}\n\nDatum: {}\n\nDatenblätter:\n- {}\n\n{}", task, o.facts.date, sheets.join("\n- "), data);
         if o.slot == 1 {
@@ -1870,7 +1922,8 @@ impl Job<'_, '_> {
         if self.simple.as_ref().map(|t| !t.pins.is_empty()).unwrap_or(true) {
             let mut docs: Vec<Result<(ContentBlockParam, String), String>> = Vec::new();
             match &self.order.sheet {
-                Some(p) => docs.push(self.document(p, self.sheet_pages, &format!("Datenblatt {}", self.order.facts.lcsc), &self.texts, max)),
+                Some(p) => docs.push(self.document(p, self.sheet_pages, &format!("Datenblatt {}", self.order.facts.label()), &self.texts, max)),
+                None if self.order.facts.web => docs.push(Err("Das Datenblatt ließ sich nicht laden. Bitte beim Hersteller suchen und mit download_datasheet laden.".into())),
                 None => docs.push(Err("LCSC hat kein PDF geliefert. Bitte das Datenblatt des Herstellers suchen und mit download_datasheet laden.".into())),
             }
             if let Some((p, n)) = &self.old_sheet {
@@ -2159,7 +2212,7 @@ impl Job<'_, '_> {
         if s.datasheet_file.trim().is_empty() {
             let v = |k: &str, d: &str| s.fields.iter().find(|f| f.name.trim() == k).map(|f| f.value.clone()).unwrap_or_else(|| d.to_string());
             let clean = |t: String| -> String { t.chars().map(|c| if c.is_alphanumeric() || "+-.".contains(c) { c } else { '_' }).collect() };
-            s.datasheet_file = format!("{}_{}_{}.pdf", clean(v("Manufacturer", &f.maker)), clean(v("MPN", &f.model)), f.lcsc);
+            s.datasheet_file = [clean(v("Manufacturer", &f.maker)), clean(v("MPN", &f.model)), f.lcsc.clone()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("_") + ".pdf";
         }
         s
     }

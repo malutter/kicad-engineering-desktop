@@ -81,6 +81,9 @@ try {
 
     # ---- 1. Bauelemente aus der Bibliothek lesen ---------------------------------
     $parts = New-Object System.Collections.Generic.List[object]
+    # Bauteile ohne LCSC-Nummer lassen sich nur mit Mouser abfragen
+    $mitMouser = $Mouser -and ($MouserKey -or $env:KED_MOUSER_KEY)
+    function Test-Mpn([string]$s) { $t = $s.Trim(); return $t -and $t -notmatch '^(~|-|\?|n/?a|none|see datasheet)$' }
     $ohneLcsc = New-Object System.Collections.Generic.List[string]
     $symFiles = @(Get-ChildItem -Path (Join-Path $LibraryRoot "symbols") -Filter "*.kicad_sym" | Sort-Object Name)
     $lcStore = Read-KedStatusStore
@@ -102,11 +105,8 @@ try {
             if (-not $p["Lifecycle Source"] -and $p["Lifecycle"] -eq "Gesperrt") { $p["Lifecycle Source"] = "Benutzer" }
             # Fiducials und Testpunkte sind keine Bauteile zum Bestuecken: keine Preis-, Lager- oder Statusabfrage
             if (([string]$p["Reference"]) -match '^(FID|TP)[\d?]*$' -or (($heads[$k].Groups[1].Value + " " + [string]$p["Value"] + " " + [string]$p["Footprint"]) -match 'fiducial|test[ _-]?point|testpunkt|passermarke|^prog_|[ :_]prog_|avr[ _-]?isp|arm[ _-]?swd|\bswd\b|\bisp\b|programmierport|programming[ _-]?port')) { continue }
-            if ($p["LCSC"] -notmatch '^C\d+$') {
-                # Symbole ohne LCSC-Nummer merken (Power-, Ground- und Flag-Symbole haben bewusst keine)
-                if ($blk -notmatch '\(power') { $ohneLcsc.Add($f.BaseName + ":" + $heads[$k].Groups[1].Value) }
-                continue
-            }
+            $mainL = ([string]$p["LCSC"]).Trim().ToUpperInvariant()
+            if ($mainL -notmatch '^C\d+$') { $mainL = "" }
             # weitere Bezugsquellen (2nd/3rd Source): Felder "LCSC 2", "MPN 2", "Manufacturer 2" (bzw. 3)
             $alt = @()
             foreach ($an in 2, 3) {
@@ -117,8 +117,15 @@ try {
                     $alt += [pscustomobject]@{ N = $an; LCSC = $aL; MPN = $aM; Hersteller = [string]$p["Manufacturer $an"]
                         Eur = $null; Lager = $null; Fehler = ""; MouserNr = ""; MouserEur = $null; MouserLager = $null; MouserStatus = ""
                         MouserBib = ([string]$p["Mouser $an"]).Trim(); LcBibQuelle = [string]$p["Lifecycle $an Source"]
-                        LcBib = [string]$p["Lifecycle $an"]; LcLcsc = ""; LcMouser = ""; LcNeu = ""; LcVon = "" }
+                        LcBib = [string]$p["Lifecycle $an"]; NichtLcsc = $false; LcLcsc = ""; LcMouser = ""; LcNeu = ""; LcVon = "" }
                 }
+            }
+            # ohne LCSC-Nummer fragt das Skript bei Mouser ueber die MPN (auch bei der 2. und 3. Quelle), sonst bleibt das Symbol aussen vor
+            $viaMouser = $mitMouser -and ((Test-Mpn $p["MPN"]) -or (Test-Mpn $p["Mouser"]) -or @($alt | Where-Object { (Test-Mpn $_.MPN) -or (Test-Mpn $_.MouserBib) }).Count)
+            if (-not $mainL -and ($blk -match '\(power' -or -not ($viaMouser -or @($alt | Where-Object { $_.LCSC }).Count))) {
+                # Symbole ohne Nummer merken (Power-, Ground- und Flag-Symbole haben bewusst keine)
+                if ($blk -notmatch '\(power') { $ohneLcsc.Add($f.BaseName + ":" + $heads[$k].Groups[1].Value) }
+                continue
             }
             $lib = $null
             $priceKey = @($p.Keys | Where-Object { $_ -match '^Price (?:LCSC )?\(EUR, \d+ pcs\)$' })[0]
@@ -126,18 +133,18 @@ try {
             if ($pm.Success) { $lib = [double]::Parse($pm.Value.Replace(",", "."), $Inv) }
             $parts.Add([pscustomobject]@{
                 Bibliothek = $f.BaseName; Symbol = $heads[$k].Groups[1].Value; MPN = [string]$p["MPN"]
-                Hersteller = [string]$p["Manufacturer"]; LCSC = $p["LCSC"]; PreisBib = $lib
+                Hersteller = [string]$p["Manufacturer"]; LCSC = $mainL; PreisBib = $lib
                 PreisLive = $null; Diff = $null; DiffProz = $null; Lager = $null; Staffel = ""; Status = ""
                 MouserNr = ""; MouserEur = $null; MouserLager = $null; MouserUrl = ""; MouserStatus = ""; Eigen = $null
                 MouserBib = ([string]$p["Mouser"]).Trim()
-                LcBib = [string]$p["Lifecycle"]; LcQuelle = [string]$p["Lifecycle Source"]; LcAuto = [string]$p["Lifecycle Auto"]; LcAutoQuelle = [string]$p["Lifecycle Auto Source"]; LcLcsc = ""; LcMouser = ""; LcNeu = ""; LcVon = ""
+                LcBib = [string]$p["Lifecycle"]; LcQuelle = [string]$p["Lifecycle Source"]; LcAuto = [string]$p["Lifecycle Auto"]; LcAutoQuelle = [string]$p["Lifecycle Auto Source"]; NichtLcsc = $false; LcLcsc = ""; LcMouser = ""; LcNeu = ""; LcVon = ""
                 Alt = $alt
             })
         }
     }
-    if ($Teil -and $parts.Count -eq 0) { throw "Keines der ausgewaehlten Bauteile hat eine LCSC-Nummer." }
+    if ($Teil -and $parts.Count -eq 0) { throw "Keines der ausgewaehlten Bauteile laesst sich abfragen. Noetig ist eine LCSC-Nummer oder, wenn Mouser abgefragt wird, eine MPN." }
     # leere Bibliothek: nichts abzufragen, also auch keinen leeren Preisbericht anlegen
-    if ($parts.Count -eq 0) { throw "Die Bibliothek enthaelt keine Bauteile mit LCSC-Nummer. Es wird kein Preisbericht angelegt." }
+    if ($parts.Count -eq 0) { throw "Die Bibliothek enthaelt keine Bauteile, die sich abfragen lassen (LCSC-Nummer oder, mit Mouser, MPN). Es wird kein Preisbericht angelegt." }
     # eigenes Lager (stock.json neben settings.txt, Schluessel = LCSC-Nummer bzw. "Bibliothek:Symbol")
     $ownFile = Join-Path $env:APPDATA "KiCadEngineeringDesktop\stock.json"
     if (Test-Path -LiteralPath $ownFile) {
@@ -153,14 +160,16 @@ try {
         } catch { Write-Host ("Eigenes Lager konnte nicht gelesen werden: " + $_.Exception.Message) -ForegroundColor Yellow }
     }
     $alts = @($parts | ForEach-Object { $_.Alt })
-    $codes = @(@($parts | ForEach-Object { $_.LCSC }) + @($alts | Where-Object { $_.LCSC } | ForEach-Object { $_.LCSC }) | Select-Object -Unique)
+    $codes = @(@($parts | Where-Object { $_.LCSC } | ForEach-Object { $_.LCSC }) + @($alts | Where-Object { $_.LCSC } | ForEach-Object { $_.LCSC }) | Select-Object -Unique)
     $nLibs = @($parts | ForEach-Object { $_.Bibliothek } | Select-Object -Unique).Count
     if ($Teil) { Write-Host "Nur ausgewaehlte Bauteile:" -ForegroundColor Cyan }
-    Write-Host ("{0} Bauelemente mit LCSC-Nummer in {1} Bibliotheken, {2} verschiedene LCSC-Nummern" -f $parts.Count, $nLibs, $codes.Count)
+    Write-Host ("{0} Bauelemente in {1} Bibliotheken, {2} verschiedene LCSC-Nummern" -f $parts.Count, $nLibs, $codes.Count)
+    $nurMouser = @($parts | Where-Object { -not $_.LCSC }).Count
+    if ($nurMouser) { Write-Host ("{0} Bauelemente ohne LCSC-Nummer, Abfrage bei Mouser ueber die MPN" -f $nurMouser) }
     foreach ($g in ($parts | Group-Object Bibliothek | Sort-Object Name)) { Write-Host ("   {0,-18} {1,4}" -f $g.Name, $g.Count) -ForegroundColor DarkGray }
     if ($alts.Count) { Write-Host ("{0} weitere Bezugsquellen (2./3. Quelle) bei {1} Bauelementen" -f $alts.Count, @($parts | Where-Object { @($_.Alt).Count }).Count) }
     if ($ohneLcsc.Count -gt 0) {
-        Write-Host ("{0} Symbole ohne LCSC-Nummer (werden nicht geprueft):" -f $ohneLcsc.Count) -ForegroundColor Yellow
+        Write-Host ($(if ($mitMouser) { "{0} Symbole ohne LCSC-Nummer und MPN (werden nicht geprueft):" } else { "{0} Symbole ohne LCSC-Nummer (werden nicht geprueft):" }) -f $ohneLcsc.Count) -ForegroundColor Yellow
         foreach ($s in $ohneLcsc) { Write-Host ("   " + $s) -ForegroundColor Yellow }
     }
     Write-Host ("Preisregel: Staffel fuer {0} Stueck, Preise in EUR; rot, wenn kein Lieferant mindestens {1} Stueck auf Lager hat" -f $Menge, $LagerMin)
@@ -257,6 +266,8 @@ try {
             $ses.Cookies.Add((New-Object Net.Cookie("currencyCode", "EUR", "/", "wmsc.lcsc.com")))
             $r = Invoke-RestMethod -Uri $url -UserAgent $UA -TimeoutSec 30 -WebSession $ses
             if ($r.result -and $r.result.productPriceList) { return $r.result }
+            # gueltige Antwort ohne Ergebnis: LCSC fuehrt die Nummer nicht (z. B. Teile, die es nur bei der Bestueckung gibt)
+            if ([string]$r.code -eq "200" -and -not $r.result) { return [pscustomobject]@{ NichtGelistet = $true } }
         } catch {}
         $tmp = [IO.Path]::GetTempFileName()
         try {
@@ -276,6 +287,7 @@ try {
         return [pscustomobject]@{ productModel = $model; stockNumber = [int64]$stock; productPriceList = @($list) }
     }.ToString()
     function ConvertFrom-Lcsc($res) {
+        if ($res.NichtGelistet) { return [pscustomobject]@{ Eur = $null; Lager = $null; Staffel = ""; Fehler = ""; Lc = ""; NichtGelistet = $true } }
         $ladders = @($res.productPriceList | Sort-Object { [int]$_.ladder })
         if ($ladders.Count -eq 0) { throw "keine Preisstaffel" }
         $tier = $ladders[0]
@@ -318,11 +330,12 @@ try {
             if ($em) {
                 $live[$c] = [pscustomobject]@{ Eur = $null; Lager = $null; Staffel = ""; Fehler = $em; Lc = "" }
                 Write-Host ("{0}  FEHLER: {1}" -f $label, $em) -ForegroundColor Red
-            } else { Write-Host ("{0}  {1}  Lager {2}" -f $label, $d.Result.productModel, $d.Result.stockNumber) -ForegroundColor DarkGray }
+            } elseif ($live[$c].NichtGelistet) { Write-Host ("{0}  nicht bei LCSC" -f $label) -ForegroundColor DarkGray }
+            else { Write-Host ("{0}  {1}  Lager {2}" -f $label, $d.Result.productModel, $d.Result.stockNumber) -ForegroundColor DarkGray }
         }
         $tasks.Pool.Close()
     }
-    Write-Host ("LCSC: {0} Nummern in {1} s abgefragt" -f $codes.Count, [math]::Round($watch.Elapsed.TotalSeconds)) -ForegroundColor DarkGray
+    if ($codes.Count) { Write-Host ("LCSC: {0} Nummern in {1} s abgefragt" -f $codes.Count, [math]::Round($watch.Elapsed.TotalSeconds)) -ForegroundColor DarkGray }
 
     # ---- 2b. Mouser (optional, offizielle Search API) ---------------------------------
     if (-not $MouserKey) { $MouserKey = [string]$env:KED_MOUSER_KEY }
@@ -571,16 +584,20 @@ try {
             $l = $live[$a.LCSC]
             $a.Eur = $l.Eur; $a.Lager = $l.Lager; $a.Fehler = [string]$l.Fehler
             if (-not $l.Fehler) { $a.LcLcsc = [string]$l.Lc }
+            $a.NichtLcsc = [bool]$l.NichtGelistet
         }
         Set-Lifecycle $a $a.LcBib $a.LcBibQuelle
     }
     foreach ($p in $parts) {
-        $l = $live[$p.LCSC]
+        $l = if ($p.LCSC) { $live[$p.LCSC] } else { $null }
+        $p.NichtLcsc = [bool]($l -and $l.NichtGelistet)
         $p.LcLcsc = [string]$l.Lc
         if ($p.LcAuto) { Set-Lifecycle $p $p.LcAuto $p.LcAutoQuelle }
         elseif ($p.LcQuelle -like "Benutzer*") { Set-Lifecycle $p "" "" }
         else { Set-Lifecycle $p $p.LcBib $p.LcQuelle }
         $p.PreisLive = $l.Eur; $p.Lager = $l.Lager; $p.Staffel = $l.Staffel
+        if (-not $p.LCSC) { $p.Status = "ohne LCSC"; continue }
+        if ($p.NichtLcsc) { $p.Status = "nicht bei LCSC"; continue }
         if ($l.Fehler) { $p.Status = "Fehler: " + $l.Fehler; continue }
         if ($null -eq $p.PreisBib) { $p.Status = "kein Bibliothekspreis"; continue }
         $p.Diff = [math]::Round($p.PreisLive - $p.PreisBib, 4)
@@ -620,7 +637,7 @@ try {
     Write-Host $hdr; Write-Host ("-" * $hdr.Length)
     foreach ($p in $parts) {
         $sym = if ($p.Symbol.Length -gt 30) { $p.Symbol.Substring(0, 29) + "~" } else { $p.Symbol }
-        $line = "{0,-16} {1,-30} {2,-10} {3,10} {4,10} {5,10} {6,8} {7,12}" -f $p.Bibliothek, $sym, $p.LCSC, (Fmt $p.PreisBib 4), (Fmt $p.PreisLive 4), (FmtDiff $p.Diff 4), (FmtDiff $p.DiffProz 1), (Fmt $p.Lager 0)
+        $line = "{0,-16} {1,-30} {2,-10} {3,10} {4,10} {5,10} {6,8} {7,12}" -f $p.Bibliothek, $sym, $(if ($p.LCSC) { $p.LCSC } else { "-" }), (Fmt $p.PreisBib 4), (Fmt $p.PreisLive 4), (FmtDiff $p.Diff 4), (FmtDiff $p.DiffProz 1), (Fmt $p.Lager 0)
         if ($useMouser) { $line += " {0,11} {1,12}" -f (Fmt $p.MouserEur 4), $(if ($p.MouserStatus -eq "nicht bei Mouser") { "-" } else { Fmt $p.MouserLager 0 }) }
         $col = "Gray"
         if ($p.Status -eq "teurer") { $col = "Yellow" } elseif ($p.Status -eq "billiger") { $col = "Cyan" }
@@ -645,7 +662,7 @@ try {
         foreach ($p in ($parts | Where-Object { @($_.Alt).Count })) {
             foreach ($a in @($p.Alt)) {
                 $t = "   {0}\{1}  {2}. Quelle  {3} {4}" -f $p.Bibliothek, $p.Symbol, $a.N, $a.Hersteller, $a.MPN
-                if ($a.LCSC) { $t += $(if ($a.Fehler) { "  LCSC {0} FEHLER: {1}" -f $a.LCSC, $a.Fehler } else { "  LCSC {0} {1} EUR, Lager {2}" -f $a.LCSC, (Fmt $a.Eur 4), (Fmt $a.Lager 0) }) }
+                if ($a.LCSC) { $t += $(if ($a.Fehler) { "  LCSC {0} FEHLER: {1}" -f $a.LCSC, $a.Fehler } elseif ($a.NichtLcsc) { "  LCSC -"  } else { "  LCSC {0} {1} EUR, Lager {2}" -f $a.LCSC, (Fmt $a.Eur 4), (Fmt $a.Lager 0) }) }
                 if ($useMouser -and $a.MPN) { $t += $(if ($a.MouserStatus -eq "nicht bei Mouser") { "  Mouser -" } else { "  Mouser {0} EUR, Lager {1}" -f (Fmt $a.MouserEur 4), (Fmt $a.MouserLager 0) }) }
                 Write-Host $t -ForegroundColor $(if ($a.Fehler) { "Red" } else { "DarkGray" })
             }
@@ -681,8 +698,8 @@ try {
             if ($null -ne $a.Lager -and -not $a.Fehler) { $ds += " data-l$($a.N)='$([int64]$a.Lager)'" }
             if ($useMouser -and $a.MouserStatus -ne "nicht bei Mouser" -and $null -ne $a.MouserLager) { $ds += " data-m$($a.N)='$([int64]$a.MouserLager)'" }
         }
-        "<tr class='$($cls -join ' ')'$title$ds><td>$(ConvertTo-HtmlText $p.Bibliothek)</td><td>$(ConvertTo-HtmlText $p.Symbol)</td><td>$(ConvertTo-HtmlText $p.MPN)</td><td><a href='https://www.lcsc.com/product-detail/$($p.LCSC).html' target='_blank'>$($p.LCSC)</a></td>" +
-        "<td class='n'>$(Fmt $p.PreisLive 4)</td><td class='n$(if ($null -ne $p.Lager -and $p.Lager -lt $LagerMin) { ' lowc' })'>$(Fmt $p.Lager 0)</td>" + $(if ($useMouser) { MouserCells $p } else { "" }) + $(if ($alts.Count) { "<td class='n'>$(Fmt (AltStock $p) 0)</td>" } else { "" }) + "<td class='n'>$(Fmt $p.Eigen 0)</td></tr>"
+        "<tr class='$($cls -join ' ')'$title$ds><td>$(ConvertTo-HtmlText $p.Bibliothek)</td><td>$(ConvertTo-HtmlText $p.Symbol)</td><td>$(ConvertTo-HtmlText $p.MPN)</td><td>$(if (-not $p.LCSC) { '-' } elseif ($p.NichtLcsc) { $p.LCSC } else { "<a href='https://www.lcsc.com/product-detail/$($p.LCSC).html' target='_blank'>$($p.LCSC)</a>" })</td>" +
+        "<td class='n'>$(Fmt $p.PreisLive 4)</td><td class='n$(if ($null -ne $p.Lager -and $p.Lager -lt $LagerMin) { ' lowc' })'>$(if ($p.NichtLcsc) { "<span class='na'>nicht gelistet</span>" } else { Fmt $p.Lager 0 })</td>" + $(if ($useMouser) { MouserCells $p } else { "" }) + $(if ($alts.Count) { "<td class='n'>$(Fmt (AltStock $p) 0)</td>" } else { "" }) + "<td class='n'>$(Fmt $p.Eigen 0)</td></tr>"
     }
     $html = @"
 <!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>Preisbericht $stamp</title>
@@ -792,12 +809,13 @@ if(num)return (x-y)*d;return x.localeCompare(y,'de',{numeric:true})*d;});rs.forE
         if ($doIt) {
             $today = Get-Date -Format "dd.MM.yyyy"
             # Feld setzen; fehlt es, wird es als Kopie eines vorhandenen (versteckten) Feldes hinter $After angelegt
+            # Bauteile ohne LCSC haben die ueblichen Felder nicht immer: dann hinter MPN, Hersteller oder Footprint, nur nach versteckten Feldern
             function Set-SymField([string]$Blk, [string]$Name, [string]$Value, [string[]]$After) {
                 $rx = [regex]('(\(property "' + [regex]::Escape($Name) + '" ")[^"]*(")')
                 if ($rx.IsMatch($Blk)) { return $rx.Replace($Blk, { param($m) $m.Groups[1].Value + $Value + $m.Groups[2].Value }, 1) }
-                foreach ($a in $After) {
+                foreach ($a in @($After) + $(if ($After.Count) { @("MPN", "Manufacturer", "Datasheet", "Footprint") } else { @() })) {
                     $m = [regex]::Match($Blk, '(?s)\t\t\(property "' + [regex]::Escape($a) + '" .*?\r?\n\t\t\)\r?\n')
-                    if ($m.Success) {
+                    if ($m.Success -and ($After -contains $a -or $m.Value -match '\(hide yes\)|\shide[\s)]')) {
                         $new = ([regex]'^\t\t\(property "[^"]*" "[^"]*"').Replace($m.Value, { param($x) "`t`t(property `"" + $Name + "`" `"" + $Value + "`"" }, 1)
                         return $Blk.Insert($m.Index + $m.Length, $new)
                     }
@@ -865,12 +883,14 @@ if(num)return (x-y)*d;return x.localeCompare(y,'de',{numeric:true})*d;});rs.forE
                             }
                         }
                     }
+                    if ($q -and $q.NichtLcsc) { $blk = Set-SymField $blk "Stock (LCSC)" ("nicht gelistet ({0})" -f $today) @("LCSC") }
                     if ($q -and $useMouser) {
                         $lcscAnchor = @("Stock (LCSC)", $priceName, "LCSC")
                         # Mouser-Preisfeld einer frueheren Staffel umbenennen
                         $blk = ([regex]'\(property "Price Mouser \(EUR, \d+ pcs\)"').Replace($blk, ('(property "' + $mPriceName + '"'), 1)
                         if ($q.MouserStatus -eq "nicht bei Mouser") {
-                            # nur vorhandene Felder aktualisieren, keine neuen anlegen
+                            # nur vorhandene Felder aktualisieren; ohne LCSC soll im Programm stehen, dass es keinen Lieferanten gibt
+                            if (-not $q.LCSC -or $q.NichtLcsc) { $blk = Set-SymField $blk "Stock (Mouser)" ("nicht gelistet ({0})" -f $today) $lcscAnchor }
                             if ($blk.Contains('(property "Stock (Mouser)"')) {
                                 $blk = Set-SymField $blk "Stock (Mouser)" ("nicht gelistet ({0})" -f $today) @()
                                 $blk = Set-SymField $blk $mPriceName "" @()
@@ -898,6 +918,7 @@ if(num)return (x-y)*d;return x.localeCompare(y,'de',{numeric:true})*d;});rs.forE
                                 $blk = Set-SymField $blk $aPrice ($a.Eur.ToString("0.0000", $Inv) + " " + [char]0x20AC) $aAnchor
                                 $blk = Set-SymField $blk "Stock $an (LCSC)" ("{0} ({1})" -f $a.Lager, $today) (@($aPrice) + $aAnchor)
                             }
+                            if ($a.NichtLcsc) { $blk = Set-SymField $blk "Stock $an (LCSC)" ("nicht gelistet ({0})" -f $today) $aAnchor }
                             if ($useMouser) {
                                 if ($a.MouserStatus -eq "nicht bei Mouser") {
                                     if ($blk.Contains('(property "Stock ' + $an + ' (Mouser)"')) {

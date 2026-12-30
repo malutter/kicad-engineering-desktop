@@ -251,11 +251,11 @@ try {
             $l = @("Designator,Mid X,Mid Y,Layer,Rotation")
             foreach ($r in $rows) { $l += (@($r.Ref, ($r.X + "mm"), ($r.Y + "mm"), $r.Side, $r.Rot) | ForEach-Object { & $q $_ }) -join "," }
             [IO.File]::WriteAllText($cpl, (($l -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $false))
-            # passende JLCPCB-Stückliste (gleiche Bauteile, gruppiert nach LCSC-Nummer/Wert/Footprint)
+            # passende JLCPCB-Stückliste (gleiche Bauteile, gruppiert nach LCSC-Nummer/Wert/Footprint, ohne Nummer auch nach MPN)
             $bom = Join-Path $bdir ($name + "_BOM_JLCPCB.csv")
             # Fiducials und Testpunkte: in der CPL (Position und Winkel), aber nicht in der Stückliste
             $bomRows = @($rows | Where-Object { -not ((Get-Command Test-KedNonPart -ErrorAction SilentlyContinue) -and (Test-KedNonPart $_.Ref $_.Val $_.Fp)) })
-            $g = $bomRows | Group-Object { $_.LCSC + "|" + $_.Val + "|" + $_.Fp }
+            $g = $bomRows | Group-Object { $_.LCSC + "|" + $(if (-not $_.LCSC) { $_.MPN }) + "|" + $_.Val + "|" + $_.Fp }
             $l = @("Comment,Designator,Footprint,LCSC Part #")
             foreach ($x in $g) { $f = $x.Group[0]; $l += (@($f.Val, (($x.Group | ForEach-Object { $_.Ref }) -join ","), $f.Fp, $f.LCSC) | ForEach-Object { & $q $_ }) -join "," }
             [IO.File]::WriteAllText($bom, (($l -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $false))

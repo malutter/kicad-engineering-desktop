@@ -5,18 +5,19 @@
     LCSC    <Projekt>_LCSC.csv     Stueckliste zum Hochladen im LCSC-BOM-Tool (lcsc.com/bom):
                                    Quantity (= Menge pro Platine x Anzahl Platinen), LCSC Part Number,
                                    Manufacture Part Number, Manufacturer, Comment, Designator, Footprint
-    BOM     <Projekt>_BOM.csv      Kostenuebersicht mit Hersteller, MPN, LCSC, Lagerbestand,
+    BOM     <Projekt>_BOM.csv      Kostenuebersicht mit Hersteller, MPN, LCSC, Lieferant, Lagerbestand, eigenem Lager,
                                    Einzelpreis, Zeilensumme und Gesamtsumme (fuer Excel, Trennzeichen ;)
     Mouser  <Projekt>_Mouser.csv   Bestellliste fuer das Mouser-BOM-Tool
     JLCPCB  <Projekt>_JLCPCB.csv   Bestueckungs-Stueckliste im JLCPCB-Format (PCBA):
                                    Comment, Designator, Footprint, LCSC Part # (Mengen pro Platine)
   Fiducials und Testpunkte sind keine Bauteile und stehen in keiner dieser Listen.
 
-  - Preise und Lagerbestaende kommen aus der aktuellen Bibliothek (<LIBRARY>\symbols, per LCSC-Nummer),
-    also so, wie Check_Prices sie zuletzt eingetragen hat. (Der Feldname "Price LCSC (EUR, <Menge> pcs)"
+  - Preise und Lagerbestaende kommen aus der aktuellen Bibliothek (<LIBRARY>\symbols, per LCSC-Nummer, ohne
+    LCSC-Nummer per MPN und Hersteller). Fehlt der Preis von LCSC, gilt der von Mouser. Die Werte sind
+    so, wie Check_Prices sie zuletzt eingetragen hat. (Der Feldname "Price LCSC (EUR, <Menge> pcs)"
     enthaelt ein Komma und laesst sich deshalb nicht direkt ueber kicad-cli exportieren.)
   - Bauteile mit "Nicht bestuecken" (DNP) oder "Von Stueckliste ausschliessen" werden weggelassen.
-  - Gruppiert wird nach LCSC-Nummer, Wert und Footprint.
+  - Gruppiert wird nach LCSC-Nummer, Wert und Footprint, ohne LCSC-Nummer auch nach MPN und Hersteller.
 
   Aufruf:  KiCad Engineering Desktop -> Werkzeuge -> BOM erzeugen
            (oder Schaltplan/Projekt auf "KiCadEngineeringDesktop.exe" ziehen)
@@ -29,7 +30,7 @@ param(
     [int]$Platinen = 0,
     [string]$LibraryRoot = "",
     [ValidateSet("LCSC")][string]$Format = "LCSC",
-    [string]$EigenesLager = "",    # JSON-Datei mit eigenem Bestand (LCSC-Nummer -> Stueck); wird von der Bestellmenge abgezogen
+    [string]$EigenesLager = "",    # JSON-Datei mit eigenem Bestand (LCSC-Nummer oder Bibliothek:Symbol -> Stueck); wird von der Bestellmenge abgezogen
     [switch]$MouserListe,          # zusaetzlich <Projekt>_Mouser.csv fuer das Mouser-BOM-Tool (wie "Mouser" in -Dateien)
     [string]$Dateien = "",         # Komma-Liste: LCSC, BOM, Mouser, JLCPCB (leer = LCSC,BOM)
     [switch]$KeinOrdner
@@ -118,7 +119,7 @@ try {
     Invoke-KiCadCli @("sch", "export", "bom", "--output", $tmp,
         "--fields", 'Reference,Value,Footprint,${QUANTITY},LCSC,MPN,Manufacturer,Mouser',
         "--labels", "Ref,Value,Footprint,Qty,LCSC,MPN,Manufacturer,Mouser",
-        "--group-by", "LCSC,Value,Footprint", "--exclude-dnp",
+        "--group-by", "LCSC,MPN,Manufacturer,Value,Footprint", "--exclude-dnp",
         "--field-delimiter", ",", "--string-delimiter", '"', "--ref-delimiter", ", ", "--ref-range-delimiter", "", $Pfad)
     $rows = @(Import-Csv -LiteralPath $tmp -Encoding UTF8)
     Remove-Item -ErrorAction SilentlyContinue $tmp
@@ -131,6 +132,7 @@ try {
         $stIssues = @(Get-PartStatusIssues $LibraryRoot $Pfad)
         $stByRef = Get-PartStatusByRef $stIssues
     }
+    if (Get-Command Merge-KedBomRows -ErrorAction SilentlyContinue) { $rows = @(Merge-KedBomRows $rows) }
     # Fiducials und Testpunkte gehoeren in keine Stueckliste
     if (Get-Command Test-KedNonPart -ErrorAction SilentlyContinue) {
         $np = @($rows | Where-Object { Test-KedNonPart $_.Ref $_.Value $_.Footprint })
@@ -142,7 +144,11 @@ try {
     if ($rows.Count -eq 0) { throw "Stueckliste ist leer" }
 
     # ---- 4. Aktuelle Preise und Lagerbestaende aus der Bibliothek -------------------------
-    $libInfo = @{}
+    $libInfo = @{}   # LCSC-Nummer -> Angaben
+    $byMpn = @{}     # MPN -> Liste der Angaben
+    function Get-MpnKey([string]$s) { $t = ($s -replace '[\s-]+', '').ToUpperInvariant(); if ($t -match '^(~|\?|N/?A|NONE|SEEDATASHEET)?$') { return "" }; return $t }
+    # erstes Wort des Herstellers: "Ebyte" = "EBYTE (Chengdu ...)"
+    function Get-MakerKey([string]$s) { return @($s.Trim().ToLowerInvariant() -split '[^\p{L}\p{N}]+' | Where-Object { $_ })[0] }
     $symDir = Join-Path $LibraryRoot "symbols"
     if (Test-Path $symDir) {
         foreach ($f in Get-ChildItem -Path $symDir -Filter "*.kicad_sym") {
@@ -151,16 +157,39 @@ try {
             for ($k = 0; $k -lt $heads.Count; $k++) {
                 $end = if ($k + 1 -lt $heads.Count) { $heads[$k + 1].Index } else { $txt.Length }
                 $blk = $txt.Substring($heads[$k].Index, $end - $heads[$k].Index)
-                $l = [regex]::Match($blk, '\(property "LCSC" "(C\d+)"')
-                if (-not $l.Success -or $libInfo.ContainsKey($l.Groups[1].Value)) { continue }
-                $libInfo[$l.Groups[1].Value] = [pscustomobject]@{
+                $l = [regex]::Match($blk, '\(property "LCSC" "(C\d+)"').Groups[1].Value
+                $mk = Get-MpnKey ([regex]::Match($blk, '\(property "MPN" "([^"]*)"').Groups[1].Value)
+                if (-not $l -and -not $mk) { continue }
+                $e = [pscustomobject]@{
+                    Key = $f.BaseName + ":" + $heads[$k].Groups[1].Value; LCSC = $l
+                    Maker = Get-MakerKey ([regex]::Match($blk, '\(property "Manufacturer" "([^"]*)"').Groups[1].Value)
                     Price = [regex]::Match($blk, '\(property "Price (?:LCSC )?\(EUR, \d+ pcs\)" "([^"]*)"').Groups[1].Value
                     Qty   = [regex]::Match($blk, '\(property "Price (?:LCSC )?\(EUR, (\d+) pcs\)"').Groups[1].Value
                     Stock = [regex]::Match($blk, '\(property "Stock \(LCSC\)" "([^"]*)"').Groups[1].Value
                     Mouser = [regex]::Match($blk, '\(property "Mouser" "([^"]*)"').Groups[1].Value
+                    MPrice = [regex]::Match($blk, '\(property "Price Mouser \(EUR, \d+ pcs\)" "([^"]*)"').Groups[1].Value
+                    MQty   = [regex]::Match($blk, '\(property "Price Mouser \(EUR, (\d+) pcs\)"').Groups[1].Value
+                    MStock = [regex]::Match($blk, '\(property "Stock \(Mouser\)" "([^"]*)"').Groups[1].Value
                 }
+                # LCSC fuehrt die Nummer nicht: ein alter Preis zaehlt nicht mehr
+                if ($e.Stock -match '^\s*nicht gelistet') { $e.Price = ""; $e.Qty = "" }
+                if ($l -and -not $libInfo.ContainsKey($l)) { $libInfo[$l] = $e }
+                if ($mk) { $byMpn[$mk] = @($byMpn[$mk] | Where-Object { $_ }) + $e }
             }
         }
+    }
+    # Bauteil der Bibliothek zu einer Zeile: LCSC-Nummer, sonst MPN mit Hersteller, sonst eine eindeutige MPN
+    function Find-LibInfo($r) {
+        $lc = ([string]$r.LCSC).Trim()
+        if ($lc -and $libInfo.ContainsKey($lc)) { return $libInfo[$lc] }
+        $mk = Get-MpnKey ([string]$r.MPN)
+        if (-not $mk -or -not $byMpn.ContainsKey($mk)) { return $null }
+        $hits = @($byMpn[$mk] | Where-Object { -not $lc -or -not $_.LCSC })
+        $man = Get-MakerKey ([string]$r.Manufacturer)
+        $same = @($hits | Where-Object { $man -and $_.Maker -eq $man })
+        if ($same.Count) { return $same[0] }
+        if ($hits.Count -eq 1 -and (-not $man -or -not $hits[0].Maker)) { return $hits[0] }
+        return $null
     }
     function Get-Number([string]$s) {
         $m = [regex]::Match($s, '\d+(?:[.,]\d+)?'); if (-not $m.Success) { return $null }
@@ -168,46 +197,63 @@ try {
     }
 
     # ---- 4b. Eigenes Lager (KiCad Engineering Desktop: %APPDATA%\KiCadEngineeringDesktop\stock.json) -------------
-    $own = @{}
+    $own = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)   # Gross- und Kleinschreibung zaehlt (R_1m ist nicht R_1M)
     if ($EigenesLager -and (Test-Path -LiteralPath $EigenesLager)) {
-        $oj = Get-Content -LiteralPath $EigenesLager -Raw -Encoding UTF8 | ConvertFrom-Json
-        foreach ($p in $oj.PSObject.Properties) { $own[$p.Name] = [int]$p.Value }
+        $oj = [IO.File]::ReadAllText($EigenesLager, [Text.Encoding]::UTF8)
+        foreach ($m in [regex]::Matches($oj, '"((?:[^"\\]|\\.)*)"\s*:\s*(-?\d+)')) { $own[[regex]::Unescape($m.Groups[1].Value)] = [int]$m.Groups[2].Value }
         Write-Host ("Eigenes Lager: {0} Bauteile erfasst, Bestand wird von der Bestellmenge abgezogen" -f $own.Count)
     }
-    function Get-OrderQty($r, [int]$need) {
-        $lc = ([string]$r.LCSC).Trim()
-        if ($lc -and $own.ContainsKey($lc)) { return [math]::Max(0, $need - $own[$lc]) }
-        return $need
+    # Schluessel wie im Programm: LCSC-Nummer, sonst "Bibliothek:Symbol". Mehrere Zeilen desselben Bauteils teilen sich den Bestand
+    $ownLeft = $own.Clone()
+    foreach ($r in $rows) {
+        $e = Find-LibInfo $r
+        $ok = ([string]$r.LCSC).Trim()
+        if ((-not $ok -or -not $own.ContainsKey($ok)) -and $e) { $ok = $(if ($e.LCSC) { $e.LCSC } else { $e.Key }) }
+        $need = [int](Get-Number $r.Qty) * $Platinen
+        $has = $(if ($ok -and $own.ContainsKey($ok)) { $own[$ok] } else { $null })
+        $take = $(if ($null -ne $has) { [math]::Min($need, [math]::Max(0, $ownLeft[$ok])) } else { 0 })
+        if ($take) { $ownLeft[$ok] -= $take }
+        $r | Add-Member -NotePropertyMembers @{ Lib = $e; Own = $has; Order = $need - $take } -Force
     }
 
     # ---- 5. Stueckliste mit Preisen schreiben --------------------------------------------
     $q = { param($v) '"' + ([string]$v).Replace('"', '""') + '"' }
     $hdr = @("Pos", "Anzahl/Platine")
     if ($Platinen -gt 1) { $hdr += "Anzahl gesamt ($Platinen Platinen)" }
-    $hdr += @("Referenzen", "Wert", "Footprint", "Hersteller", "MPN", "LCSC", "Status", "Lager LCSC", "Einzelpreis EUR", "Summe EUR")
+    $hdr += @("Referenzen", "Wert", "Footprint", "Hersteller", "MPN", "LCSC", "Status", "Lieferant", "Lager", "Eigenes Lager", "Einzelpreis EUR", "Summe EUR")
     $lines = @(($hdr | ForEach-Object { & $q $_ }) -join ";")
-    $total = 0.0; $pos = 0; $nParts = 0; $warn = @()
+    $total = 0.0; $pos = 0; $nParts = 0; $warn = @(); $noPrice = @(); $sup = @{}
     foreach ($r in $rows) {
         $pos++
         $qty = [int](Get-Number $r.Qty); $need = $qty * $Platinen; $nParts += $qty
         $lc = ([string]$r.LCSC).Trim()
-        $priceTxt = ""; $stockTxt = ""
-        if ($lc -and $libInfo.ContainsKey($lc)) {
-            if ($libInfo[$lc].Price) { $priceTxt = $libInfo[$lc].Price }
-            if ($libInfo[$lc].Stock) { $stockTxt = $libInfo[$lc].Stock }
-        }
-        $price = Get-Number $priceTxt
-        $stock = Get-Number (($stockTxt -split '\(')[0])
+        $e = $r.Lib
+        $lPrice = $(if ($e) { Get-Number $e.Price }); $mPrice = $(if ($e) { Get-Number $e.MPrice })
+        $lStock = $(if ($e) { Get-Number (($e.Stock -split '\(')[0]) }); $mStock = $(if ($e) { Get-Number (($e.MStock -split '\(')[0]) })
+        # LCSC, wenn LCSC das Teil fuehrt; ohne Preis von LCSC gilt Mouser
+        $listed = $lc -and -not ($e -and $e.Stock -match '^\s*nicht gelistet')
+        $atMouser = $null -ne $mPrice -or $null -ne $mStock
+        $lief = $(if ($listed -and ($null -ne $lPrice -or $null -eq $mPrice)) { "LCSC" } elseif ($atMouser) { "Mouser" } else { "kein Lieferant" })
+        $price = $(if ($lief -eq "LCSC") { $lPrice } elseif ($lief -eq "Mouser") { $mPrice })
+        $stock = $(if ($lief -eq "LCSC") { $lStock } elseif ($lief -eq "Mouser") { $mStock })
+        if ($null -ne $price) { $sup[$lief] = $true } else { $noPrice += $r.Ref }
         $sum = if ($null -ne $price) { [math]::Round($price * $need, 4) } else { $null }
         if ($null -ne $sum) { $total += $sum }
         if (-not $lc) { $warn += "ohne LCSC-Nummer: $($r.Ref) ($($r.Value))" }
-        elseif ($null -eq $price) { $warn += "ohne Preis (LCSC-Nummer nicht in der Bibliothek): $($r.Ref) ($lc)" }
-        if ($null -ne $stock -and $stock -lt $need) { $warn += "Lager reicht nicht: $($r.Ref) ($lc) braucht $need, Lager $stock" }
+        elseif (-not $listed) { $warn += "bei LCSC nicht gelistet: $($r.Ref) ($lc)" }
+        if ($null -eq $price) { $warn += "ohne Preis, nicht in der Summe enthalten: $($r.Ref) ($(if ($r.MPN) { $r.MPN } else { $r.Value }))" }
+        $most = @($lStock, $mStock | Where-Object { $null -ne $_ } | Sort-Object -Descending)
+        if ($r.Order -gt 0) {
+            if ($most.Count -and $most[0] -lt $r.Order) { $warn += "Lager reicht nicht: $($r.Ref) ($(if ($lc) { $lc } else { $r.MPN })) braucht $($r.Order), Lager $($most[0])" }
+            elseif ($lief -eq "kein Lieferant") { $warn += "kein Lieferant: $($r.Ref) ($(if ($r.MPN) { $r.MPN } else { $r.Value })), es fehlen $($r.Order)" }
+        }
         $cells = @($pos, $qty)
         if ($Platinen -gt 1) { $cells += $need }
         $cells += @($r.Ref, $r.Value, ($r.Footprint -replace '^[^:]*:', ''), $r.Manufacturer, $r.MPN, $lc,
             $(if ($stByRef.Count) { Get-WorstStatus $stByRef $r.Ref } else { "" }),
+            $lief,
             $(if ($null -ne $stock) { $stock.ToString("N0", $De) } else { "" }),
+            $(if ($null -ne $r.Own) { ([int]$r.Own).ToString("N0", $De) } else { "" }),
             $(if ($null -ne $price) { $price.ToString("0.0000", $De) } else { "" }),
             $(if ($null -ne $sum) { $sum.ToString("0.00", $De) } else { "" }))
         $lines += (($cells | ForEach-Object { & $q $_ }) -join ";")
@@ -219,12 +265,13 @@ try {
         $perRow = $empty.Clone(); $perRow[$hdr.Count - 2] = "pro Platine"; $perRow += ($total / $Platinen).ToString("0.00", $De)
         $lines += (($perRow | ForEach-Object { & $q $_ }) -join ";")
     }
-    $qtys = @($libInfo.Values | Where-Object { $_.Qty } | ForEach-Object { $_.Qty } | Select-Object -Unique)
+    $qtys = @($rows | Where-Object { $_.Lib } | ForEach-Object { $_.Lib.Qty; if ($sup["Mouser"]) { $_.Lib.MQty } } | Where-Object { $_ } | Select-Object -Unique)
     $qtyText = if ($qtys.Count) { $qtys -join "/" } else { "?" }
     if ($stIssues.Count) {
         $lines += ""; $lines += (& $q ("ACHTUNG: Auf der Platine befinden sich {0} Bauteile mit Status EOL, NRND oder Gesperrt (Spalte Status, Details in HINWEIS_Bauteilstatus.txt)" -f $stIssues.Count))
     }
-    $lines += ""; $lines += (& $q ("Preise: LCSC, Staffel $qtyText Stueck, Stand laut Bibliothek; erzeugt " + (Get-Date -Format "dd.MM.yyyy HH:mm")))
+    if ($noPrice.Count) { $lines += ""; $lines += (& $q ("Ohne Preis, nicht in der Summe enthalten: " + ($noPrice -join ", "))) }
+    $lines += ""; $lines += (& $q ("Preise: $(if ($sup["Mouser"]) { if ($sup["LCSC"]) { "LCSC bzw. Mouser" } else { "Mouser" } } else { "LCSC" }), Staffel $qtyText Stueck, Stand laut Bibliothek; erzeugt " + (Get-Date -Format "dd.MM.yyyy HH:mm")))
     $bomFile = $null
     if ($want["BOM"]) {
         $bomFile = Join-Path $outDir ($name + "_BOM.csv")
@@ -241,8 +288,7 @@ try {
         $ol = @((@("Quantity", "LCSC Part Number", "Manufacture Part Number", "Manufacturer", "Comment", "Designator", "Footprint") | ForEach-Object { & $cq $_ }) -join ",")
         $saved = 0
         foreach ($r in $rows) {
-            $qty = [int](Get-Number $r.Qty)
-            $order = Get-OrderQty $r ($qty * $Platinen)
+            $order = $r.Order
             if ($order -le 0) { $saved++; continue }
             $ol += ((@($order, ([string]$r.LCSC).Trim(), $r.MPN, $r.Manufacturer, $r.Value, $r.Ref, ($r.Footprint -replace '^[^:]*:', '')) | ForEach-Object { & $cq $_ }) -join ",")
         }
@@ -257,12 +303,10 @@ try {
         $ml = @((@("Mouser Part Number", "Manufacturer Part Number", "Manufacturer", "Quantity", "Customer Part Number") | ForEach-Object { & $cq $_ }) -join ",")
         $noNr = 0
         foreach ($r in $rows) {
-            $qty = [int](Get-Number $r.Qty)
-            $order = Get-OrderQty $r ($qty * $Platinen)
+            $order = $r.Order
             if ($order -le 0) { continue }
-            $lc = ([string]$r.LCSC).Trim()
             $mnr = ([string]$r.Mouser).Trim()
-            if (-not $mnr -and $lc -and $libInfo.ContainsKey($lc)) { $mnr = $libInfo[$lc].Mouser }
+            if (-not $mnr -and $r.Lib) { $mnr = $r.Lib.Mouser }
             if (-not $mnr -and -not $r.MPN) { $noNr++ }
             $ml += ((@($mnr, $r.MPN, $r.Manufacturer, $order, $r.Ref) | ForEach-Object { & $cq $_ }) -join ",")
         }

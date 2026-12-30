@@ -389,7 +389,7 @@ function Test-Maker($c, [string]$Maker) {
 }
 "#;
 
-const NOT_AT_MOUSER: &str = "nicht bei Mouser gefunden"; // Fehlertext aus dem Skript unten
+pub(crate) const NOT_AT_MOUSER: &str = "nicht bei Mouser gefunden"; // Fehlertext aus dem Skript unten
 
 // Bauteilstatus einzeln abfragen: LCSC über die LCSC-Nummer, Mouser über die Herstellernummer (mit API-Key). Findet Mouser
 // die Herstellernummer nicht, wird über die eingetragene Mouser-Nummer (mouser) gesucht.

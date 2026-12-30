@@ -22,6 +22,9 @@ function partDesc(p) { return prop(p, 'Description') || prop(p, 'ki_description'
 // Preise und Lager trägt „Preise & Lager prüfen“ ein: „Price LCSC 2 (EUR, <Menge> pcs)“, „Stock 2 (LCSC)“,
 // „Price Mouser 2 (EUR, <Menge> pcs)“, „Stock 2 (Mouser)“
 const ALT_N = [2, 3];
+// Der Lieferant führt das Teil nicht: „Stock (LCSC)“ bzw. „Stock (Mouser)“ steht dann auf „nicht gelistet (Datum)“ (Check_Prices.ps1).
+// C-Nummern, die nur bei der Bestückung gelten, kennt LCSC selbst nicht. n: '' für die Hauptquelle, sonst '2 ' oder '3 '
+function unlisted(p, n, d) { return /^nicht gelistet/i.test(prop(p, `Stock ${n}(${d})`).trim()); }
 const ALT_KEYS = ['Manufacturer', 'MPN', 'LCSC', 'Mouser'];
 // zusätzlich je weitere Quelle: „Datasheet 2“ / „Datasheet 3“ (Datei oder Webadresse, optional)
 const ALT_FIELDS = [...ALT_KEYS, 'Datasheet'];
@@ -29,15 +32,15 @@ function altSources(p) {
   return ALT_N.map(n => ({
     n, man: prop(p, 'Manufacturer ' + n), mpn: prop(p, 'MPN ' + n), lcsc: prop(p, 'LCSC ' + n), mouser: prop(p, 'Mouser ' + n), ds: prop(p, 'Datasheet ' + n),
     price: parseNum(propPrefix(p, `Price LCSC ${n} (EUR, `)), stock: parseStock(prop(p, `Stock ${n} (LCSC)`)),
-    mprice: parseNum(propPrefix(p, `Price Mouser ${n} (EUR, `)), mstock: parseStock(prop(p, `Stock ${n} (Mouser)`)),
-  })).filter(a => a.man || a.mpn || a.lcsc || a.mouser);
+    mprice: parseNum(propPrefix(p, `Price Mouser ${n} (EUR, `)), mstock: parseStock(prop(p, `Stock ${n} (Mouser)`)), unl: unlisted(p, n + ' ', 'LCSC'),
+  })).filter(a => a.man || a.mpn || a.lcsc || a.mouser).map(a => a.unl ? Object.assign(a, { price: NaN }) : a);
 }
 function altLabel(n) { return n === 2 ? '2. Quelle' : n === 3 ? '3. Quelle' : n + '. Quelle'; }
 // alle Bezugsquellen eines Bauteils (Hauptquelle und freigegebene 2./3. Quelle) mit Preis und Lager je Distributor
 function partSources(p) {
   const main = {
     n: 1, label: 'Hauptquelle', man: prop(p, 'Manufacturer'), mpn: prop(p, 'MPN'), lcsc: prop(p, 'LCSC'), mouser: prop(p, 'Mouser'),
-    price: p._price, stock: prop(p, 'LCSC') ? p._stock : -1, mprice: p._mprice, mstock: p._mstock, st: lcMain(p), old: p.old,
+    price: p._price, stock: prop(p, 'LCSC') ? p._stock : -1, mprice: p._mprice, mstock: p._mstock, st: lcMain(p), old: p.old, unl: unlisted(p, '', 'LCSC'),
   };
   return [main, ...(p._alt || []).map(a => Object.assign({}, a, { label: altLabel(a.n), st: lcNorm(prop(p, 'Lifecycle ' + a.n)) }))]
     .map(s => Object.assign(s, { part: [s.man, s.mpn].filter(Boolean).join(' ') || s.lcsc || s.mouser || '–' }));
@@ -99,13 +102,18 @@ async function partsAvailable(need) {
     return false;
   }
   if (need === 'lcsc' && !Parts.all.some(priceable)) {
-    await msg.info('Kein Bauteil der Bibliothek hat eine LCSC-Nummer. Preise und Lagerbestand können deshalb nicht abgefragt werden.', 'Keine abfragbaren Bauteile');
+    await msg.info(App.useMouser ? 'Kein Bauteil der Bibliothek hat eine LCSC-Nummer oder MPN. Preise und Lagerbestand können deshalb nicht abgefragt werden.'
+      : 'Kein Bauteil der Bibliothek hat eine LCSC-Nummer. Preise und Lagerbestand können deshalb nicht abgefragt werden.', 'Keine abfragbaren Bauteile');
     return false;
   }
   return true;
 }
-// von „Preise & Lager prüfen“ abfragbar: Bauteil mit LCSC-Nummer (gleiche Regel wie in Check_Prices.ps1)
-function priceable(p) { return !p._np && /^C\d+$/i.test(prop(p, 'LCSC')); }
+// von „Preise & Lager prüfen“ abfragbar (gleiche Regel wie in Check_Prices.ps1): eine der Quellen hat eine LCSC-Nummer oder,
+// wenn Mouser abgefragt wird, eine MPN oder Mouser-Nummer
+function isMpn(v) { const t = String(v || '').trim(); return !!t && !/^(~|-|–|\?|n\/?a|none|see datasheet)$/i.test(t); }
+function priceable(p) {
+  return !p._np && !p.power && ['', ...ALT_N.map(n => ' ' + n)].some(n => /^C\d+$/i.test(prop(p, 'LCSC' + n).trim()) || App.useMouser && (isMpn(prop(p, 'MPN' + n)) || isMpn(prop(p, 'Mouser' + n))));
+}
 // Status je Quelle: Hauptquelle im Feld „Lifecycle“ (von Hand gesetzt, wenn „Lifecycle Source“ mit „Benutzer“ beginnt),
 // 2./3. Quelle in „Lifecycle 2“ / „Lifecycle 3“ (aus „Preise & Lager prüfen“ bzw. der Abfrage). Der zuletzt aus dem
 // Internet ermittelte Status der Hauptquelle steht zusätzlich in „Lifecycle Auto“ (für „Zurück auf automatisch“).
@@ -298,7 +306,7 @@ const Parts = {
     this.all = scan.parts.filter(p => !p.power).map((p, i) => {
       p._i = i;
       delete p.old;
-      p._price = parseNum(propPrefix(p, 'Price LCSC (EUR, '));
+      p._price = unlisted(p, '', 'LCSC') ? NaN : parseNum(propPrefix(p, 'Price LCSC (EUR, '));
       p._mprice = parseNum(propPrefix(p, 'Price Mouser (EUR, '));
       p._stock = parseStock(prop(p, 'Stock (LCSC)'));
       p._mstock = parseStock(prop(p, 'Stock (Mouser)'));
@@ -367,7 +375,7 @@ const Parts = {
       s.parts++;
       let l = false, m = false;
       const hasL = !!prop(p, 'LCSC'), hasM = !!prop(p, 'Mouser');
-      if (hasL) { s.lcsc++; if (p._stock >= 0 && p._stock < min) { s.lowL++; l = true; } if (isNaN(p._price)) s.noPrice++; }
+      if (hasL) { s.lcsc++; if (p._stock >= 0 && p._stock < min) { s.lowL++; l = true; } if (isNaN(p._price) && !unlisted(p, '', 'LCSC')) s.noPrice++; }
       if (hasM) { s.mouser++; if (p._mstock >= 0 && p._mstock < min) { s.lowM++; m = true; } }
       // effektiv knapp: weder ein Lieferant noch das eigene Lager hat mindestens die Grenze
       // (ohne Lieferantendaten zählt ein Bauteil nicht als knapp)
@@ -764,7 +772,7 @@ const Parts = {
       const rows = $$('.pd-cb input[data-sup]').map(i => i.dataset.sup).filter(k => ns.includes(+k[0]));
       const sup = d => rows.some(k => k[1] === d && !st.off.has(k));
       const part = rows.some(k => st.off.has(k));
-      const which = !part && id === 'all' ? 'LCSC + Mouser' : [sup('L') && 'LCSC', sup('M') && 'Mouser'].filter(Boolean).join(' + ');
+      const which = !part && id === 'all' ? (srcs.some(s => s.lcsc && !s.unl) ? 'LCSC + Mouser' : 'Mouser') : [sup('L') && 'LCSC', sup('M') && 'Mouser'].filter(Boolean).join(' + ');
       const tail = id === 'all' && srcs.length > 1 ? (part ? ', ausgewählte Lieferanten' : ', alle Quellen') : '';
       series.push({ id, cls, label: name + (which ? ` (${which}${tail})` : ''),
         pts: points.map(x => Object.assign({}, x, { v: histStock(x, ns, st.off) })).filter(x => x.v >= 0) });
@@ -807,11 +815,15 @@ const Parts = {
           <span class="pd-src-pr${price === best ? ' best' : ''}">${!isNaN(price) ? nf4.format(price) + ' €' : ''}</span>
           <span class="pd-src-st${stock >= 0 && stock < min ? ' low' : ''}">${stock >= 0 ? nf0.format(stock) + ' Stk.' : '–'}</span></div>` : '';
     const st = sr.st ? LIFECYCLE[sr.st] : null;
+    // ohne LCSC: Preis und Lager kommen nur von Mouser, falls Mouser das Teil führt
+    const none = !this.cur._np && (!sr.lcsc || sr.unl), m = sr.n === 1 ? '' : sr.n + ' ';
+    const hint = !none || sr.mprice > 0 || sr.mstock >= 0 ? '' : unlisted(this.cur, m, 'Mouser') ? 'Kein Preis und kein Lager, Mouser führt das Bauteil nicht.'
+      : isMpn(sr.mpn) || isMpn(sr.mouser) ? 'Noch kein Preis und kein Lager. „Preise & Lager prüfen“ fragt das Bauteil bei Mouser ab.' : 'Kein Preis und kein Lager. Für die Abfrage braucht das Bauteil eine LCSC-Nummer oder MPN.';
     return `<div class="pd-src pd-pick${sr.n === 1 ? ' main' : ''}" data-src="${sr.n}" tabindex="0" title="${esc(PICK_TITLE)}">
       <div class="pd-src-h"><span class="pd-src-n n${sr.n}">${sr.n === 1 ? 'H' : sr.n}</span><span class="pd-src-l">${esc(sr.label)}</span>
-        ${lcIcon(sr.st, '')}<span class="muted small">${esc(st ? st.label : 'Status unbekannt')}</span></div>
+        ${lcIcon(sr.st, '')}<span class="muted small">${esc(st ? st.label : 'Status unbekannt')}</span>${none ? '<span class="pill info pd-nol">ohne LCSC</span>' : ''}</div>
       <div class="pd-src-p selectable" title="${esc(sr.part)}">${esc(sr.part)}</div>
-      ${dist('L', 'LCSC', sr.lcsc, sr.price, sr.stock)}${dist('M', 'Mouser', sr.mouser, sr.mprice, sr.mstock)}${[...new Set(['L', 'Lp', 'M', 'Mp'].map(d => oldNote(sr, d)).filter(Boolean))].map(t => `<div class="muted small">${esc(t)}</div>`).join('')}
+      ${sr.unl ? `<div class="pd-src-d"><span class="pd-src-dn">C-Nr.</span><span class="selectable mono small">${esc(sr.lcsc)}</span></div>` : dist('L', 'LCSC', sr.lcsc, sr.price, sr.stock)}${dist('M', 'Mouser', sr.mouser, sr.mprice, sr.mstock)}${[...new Set(['L', 'Lp', 'M', 'Mp'].map(d => oldNote(sr, d)).filter(Boolean))].map(t => `<div class="muted small">${esc(t)}</div>`).join('')}${hint ? `<div class="muted small">${esc(hint)}</div>` : ''}
     </div>`;
   },
 
@@ -936,7 +948,7 @@ const Parts = {
         : { label: 'Datenblatt öffnen', icon: 'datasheet', bold: true, key: 'Eingabe', disabled: !fExists && !this.datasheetUrl(p), action: () => this.openDatasheet(p) },
       { label: 'Details anzeigen', icon: 'info', key: 'Leertaste', action: () => this.showDetails(p) },
       { label: 'Alle Bauteile einklappen', icon: 'chevRight', disabled: !this.rows.some(x => x._alt.length && this.expanded.has(partKey(x))), action: () => this.collapseAll() },
-      { label: priceable(p) ? 'Preise und Lagerbestand abfragen' : 'Preise und Lagerbestand abfragen   (keine LCSC-Nummer)', icon: 'refresh', disabled: !priceable(p) || Tools.running, action: () => Tools.queryPart(p) },
+      { label: priceable(p) ? 'Preise und Lagerbestand abfragen' : App.useMouser ? 'Preise und Lagerbestand abfragen   (keine LCSC-Nummer oder MPN)' : 'Preise und Lagerbestand abfragen   (keine LCSC-Nummer)', icon: 'refresh', disabled: !priceable(p) || Tools.running, action: () => Tools.queryPart(p) },
       '-',
       { header: 'Alternativen suchen' },
       { label: 'Bei LCSC   (' + altQuery(p) + ')', icon: 'search', action: () => searchAlternatives(p, 'lcsc') },

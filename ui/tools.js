@@ -305,8 +305,8 @@ const Tools = {
       pick,
       hint,
       this.section('Lieferanten', 2),
-      this.row('LCSC:', h('<span class="pill info">wird immer abgefragt</span>')),
-      this.row('Mouser:', this.check('mouser', 'zusätzlich abfragen', v => { Settings.set('UseMouser', v ? '1' : '0'); App.useMouser = v; Overview.render(); }), keyBtn),
+      this.row('LCSC:', h('<span class="pill info">für alle Bauteile mit LCSC-Nummer</span>')),
+      this.row('Mouser:', this.check('mouser', 'abfragen, auch Bauteile ohne LCSC-Nummer (über die MPN)', v => { Settings.set('UseMouser', v ? '1' : '0'); App.useMouser = v; Overview.render(); this.fillPricePick(pick); }), keyBtn),
       this.section('Ausgabe', 3),
       write,
       this.check('browser', 'Bericht im Browser öffnen'),
@@ -649,7 +649,7 @@ const Tools = {
     if (this.v.mouser) {
       let key = await invoke('get_secret', { key: 'MouserApiKey' });
       if (!key) {
-        await msg.info('Für die Mouser-Abfrage fehlt noch der API-Key. Bitte im nächsten Fenster eintragen (oder das Häkchen „zusätzlich abfragen“ entfernen).');
+        await msg.info('Für die Mouser-Abfrage fehlt noch der API-Key. Bitte im nächsten Fenster eintragen (oder das Häkchen bei Mouser entfernen).');
         if (!await this.editMouserKey()) return;
         key = await invoke('get_secret', { key: 'MouserApiKey' });
         if (!key) return;
@@ -686,7 +686,7 @@ const Tools = {
     const cur = await invoke('get_secret', { key: 'MouserApiKey' });
     const v = await formDialog({
       title: 'Mouser-API-Key',
-      text: 'Mit dem Key fragt „Preise & Lager prüfen“ zusätzlich Preis und Lagerbestand bei Mouser ab (offizielle Mouser Search API, Suche über die Herstellernummer).',
+      text: 'Mit dem Key fragt „Preise & Lager prüfen“ auch Preis und Lagerbestand bei Mouser ab, für alle Bauteile mit MPN (offizielle Mouser Search API).',
       kind: 'info', ok: 'Speichern',
       fields: [
         { id: 'key', label: 'API-Key (Search API):', type: 'password', value: cur || '' },

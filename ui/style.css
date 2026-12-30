@@ -1064,6 +1064,7 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 .pd-src.main { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
 .pd-src-h { display: flex; align-items: center; gap: 6px; }
 .pd-src-h .lc { margin-left: auto; }
+.pd-nol { white-space: nowrap; }
 .pd-src-l { font-weight: 650; }
 .pd-src-n { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; flex: none; font: 700 10.5px/1 var(--font); color: #fff; background: var(--accent); }
 .pd-src-n.n2 { background: color-mix(in oklab, var(--accent) 70%, var(--muted)); }
@@ -1239,6 +1240,13 @@ body.col-moving, body.col-moving * { cursor: grabbing !important; user-select: n
 .ai-report .ai-rtab th:first-child, .ai-report .ai-rtab td:first-child { width: 28px; }
 
 .ai-eg { margin-top: -8px; }
+.ai-webno { grid-template-columns: auto minmax(0, 160px); justify-content: start; }
+.ai-websheet .row { display: flex; gap: 8px; width: 100%; }
+.ai-websheet .row .field { flex: 1; min-width: 0; }
+.ai-l > div > .field { width: 100%; max-width: none; }
+.ai-form .ai-web { table-layout: fixed; }
+.ai-form .ai-web th:first-child { width: 20%; }
+.ai-form .ai-web th:last-child { width: 24%; }
 .ai-own { align-items: start; }
 .ai-own > span { padding-top: 7px; }
 .ai-own > div { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }

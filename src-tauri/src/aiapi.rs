@@ -65,6 +65,11 @@ impl Provider {
         self.style == Style::Ollama
     }
 
+    // Websuche: Claude immer, Google nur mit Abrechnung, die anderen nicht
+    pub fn can_search(&self) -> bool {
+        self.style == Style::Claude || self.style == Style::Google && !google_free()
+    }
+
     pub fn has_key(&self) -> bool {
         self.local() || env::get_setting(self.setting).is_some_and(|v| !v.is_empty())
     }
@@ -143,7 +148,7 @@ impl Other {
         // Auf dem eigenen PC kann schon das Lesen der Anfrage viele Minuten dauern
         let b = if provider.local() { b.no_proxy().read_timeout(Duration::from_secs(1800)) } else { b.read_timeout(Duration::from_secs(330)) };
         let http = b.build().map_err(|e| err("api", chain(&e)))?;
-        let web = AtomicBool::new(provider.style == Style::Google && !google_free());
+        let web = AtomicBool::new(provider.can_search());
         Ok(Other { provider, http, key, base: base_url.unwrap_or(provider.base).trim_end_matches('/').into(), said: Mutex::default(), pages: Mutex::default(), web, blind: AtomicBool::new(false), context: AtomicU64::new(0), formed: Mutex::default() })
     }
 
