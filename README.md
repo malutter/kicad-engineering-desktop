@@ -12,14 +12,14 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.27
+## What's new in 0.3.28
 
-- **Parts without LCSC:** *Create part with AI* also creates parts that LCSC does not carry. The AI reads manufacturer,
-  MPN, package and datasheet from the web and you confirm them before anything is created.
-- **Prices and stock:** *Check prices & stock* queries parts without an LCSC number at Mouser by MPN, so they also appear
-  in the reports and in the stock graph.
-- **BOM and Check project:** both use the Mouser price if LCSC has none and list the parts without a price. A missing LCSC
-  number now shows yellow instead of red.
+- **Muse Glimmer 1.5:** new AI model, online through OpenRouter with your own API key or locally with Ollama.
+- **Prices and stock:** parts keep them when you load the library from GitHub, with *Merge* and with *Replace*.
+- **Graphics card:** the warning for local AI models no longer counts a card twice when a virtual display is active, for
+  example with Remote Desktop.
+- **Sidebar animation:** it starts again by itself if it stopped. If Windows has turned animation effects off, the settings
+  say so.
 
 ## Getting started
 
@@ -93,8 +93,10 @@ All of this is under *Settings → Appearance*:
 | Off | No animation (default) |
 
 The animation is blurred evenly across the whole sidebar (strength set with *Blur*) and takes the color of the current area (blue or
-red). When the area or the animation is changed, it fades over smoothly. With *Reduce motion* turned on in
-Windows, only a still picture is shown.
+red). When the area or the animation is changed, it fades over smoothly. If Windows has turned
+animation effects off (*Settings → Accessibility → Visual effects*), only a still picture is shown and the settings of the
+program show a note. A Remote Desktop connection can also turn the effects off. If the animation stops, for example after the
+screen was locked, the program starts it again within a few seconds.
 
 ## Engineering Desktop
 
@@ -256,7 +258,8 @@ This needs an API key for the selected model, except for models that run on your
 | Kimi K3.1 Pro | [NVIDIA](https://build.nvidia.com/moonshotai/kimi-k3_1-pro), developer account with a verified phone number | Free, often busy |
 | Nemotron 3.5 Super VL | [NVIDIA](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b), same key as for Kimi | Free, usually faster than Kimi but less accurate with datasheets |
 | Qwen4 35B | [NVIDIA](https://build.nvidia.com/qwen/qwen4-35b-a3b), same key as for Kimi | Not free at NVIDIA; the account needs access to this model. The program does not count the cost. |
-| Gemma 4 12B or 31B, Ministral 3 14B, Qwen3-VL 8B, Qwen4 35B (Ollama, local) | None, runs on your own PC | Free, no limits |
+| Muse Glimmer 1.5 | [OpenRouter](https://openrouter.ai/settings/keys) | Needs [credits](https://openrouter.ai/settings/credits). OpenRouter forwards requests to one of several providers; the program uses the highest of their prices for its estimate, $0.30 / $1.20 per million input / output tokens (December 2026). |
+| Gemma 4 12B or 31B, Ministral 3 14B, Qwen3-VL 8B, Qwen4 35B, Muse Glimmer 1.5 (Ollama, local) | None, runs on your own PC | Free, no limits |
 | Mistral 5 Flash | [Mistral Console](https://console.mistral.ai/api-keys) | Needs [credits](https://admin.mistral.ai/organization/billing) |
 | Gemini Helium, Gemini 4 Hydrogen | [Google AI Studio](https://aistudio.google.com/apikey) | Free with a few requests per minute and day, or paid with billing active in the Google project |
 
@@ -275,6 +278,7 @@ search, the program continues without it.
 | Gemma 4 on your own PC with [Ollama](https://ollama.com/download) | None | No account and no key. Install Ollama and run `ollama pull gemma4:12b` (about 8 GB, graphics card with 12 GB of memory recommended) or `ollama pull gemma4:31b` (about 20 GB, 24 GB recommended). Datasheets and input stay on the PC. |
 | [Ministral 3 14B](https://ollama.com/library/ministral-3:14b) or [Qwen3-VL 8B](https://ollama.com/library/qwen3-vl:8b) on your own PC with Ollama | None | As above, with `ollama pull ministral-3:14b` (about 9 GB, graphics card with 16 GB of memory recommended) or `ollama pull qwen3-vl:8b` (about 6 GB, 12 GB recommended). |
 | [Qwen4 35B](https://ollama.com/library/qwen4:35b-a3b) on your own PC with Ollama | None | As above, with `ollama pull qwen4:35b-a3b` (about 37 GB, graphics card with 24 GB of memory recommended). Needs Ollama 0.40.21 or newer. About 21 GB are in memory while the model runs. |
+| [Muse Glimmer 1.5](https://ollama.com/library/muse-glimmer-1.5:30b) on your own PC with Ollama | None | As above, with `ollama pull muse-glimmer-1.5:30b` (about 19 GB, graphics card with 24 GB of memory recommended). Needs Ollama 0.40.25 or newer. With this version, some users report errors with images and crashes on cards with 16 GB. |
 | Gemini through [Google AI Studio](https://aistudio.google.com/apikey) | A few requests per minute and day | According to the [terms of Google](https://ai.google.dev/gemini-api/terms), programs for users in the EEA, Switzerland and the UK may only use paid access. Whether this also applies with your own key is unclear. |
 | Nemotron and Kimi at [NVIDIA](https://build.nvidia.com/) | For testing only, often busy | Since December 2026, NVIDIA has rejected many requests with images. The AI then only gets the text of the datasheet, without drawings. |
 
@@ -285,7 +289,7 @@ answer to a question. Loading the model again takes a moment.
 
 If this PC has too little memory or no suitable graphics card for the selected Ollama model, a warning appears in the
 settings, in the comparison of the free models and in the windows for creating parts. It names the detected hardware and
-the recommended graphics memory. Red means that the model will probably not run, yellow that it will be slow. The model
+the recommended graphics memory. Virtual displays, such as the one of a Remote Desktop session, are not counted. Red means that the model will probably not run, yellow that it will be slow. The model
 can still be used.
 
 Free models read datasheets less reliably than the large paid ones. Always compare pinout and footprint with the datasheet
@@ -378,11 +382,14 @@ Paste the link to the repository under *Load from GitHub* and click *Load librar
 | Option | Result |
 |---|---|
 | Merge | The library from GitHub is loaded, and parts and files that exist only on this PC are added to it. If a part or file exists on both sides, the version from GitHub is used. |
-| Replace | The local library is deleted and the library from GitHub takes its place. A second window asks for confirmation first. |
+| Replace | The local library is deleted and the library from GitHub takes its place. Prices and stock of parts that are also in the new library are kept. A second window asks for confirmation first. |
 
 In both cases the previous library goes to the Windows Recycle Bin. Own stock and projects do not change. The download is
-checked first; if something is wrong with it, the local library stays as it is. Run *Check prices & stock* afterwards,
-because prices and stock are not stored on GitHub.
+checked first; if something is wrong with it, the local library stays as it is.
+
+Prices and stock are not stored on GitHub. Parts that already exist on this PC keep their values, also if they were renamed or
+moved. The program recognizes them by LCSC or Mouser number, otherwise by MPN and manufacturer. For new parts, run
+*Check prices & stock* afterwards.
 
 #### Repositories with a different structure
 

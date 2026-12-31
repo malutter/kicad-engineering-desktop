@@ -1,5 +1,5 @@
-// Bauteil mit KI anlegen, Teil 11: weitere KI-Anbieter neben Claude (NVIDIA, Mistral, Google Gemini
-// und Ollama auf dem eigenen PC).
+// Bauteil mit KI anlegen, Teil 11: weitere KI-Anbieter neben Claude (NVIDIA, Mistral, Google Gemini,
+// OpenRouter und Ollama auf dem eigenen PC).
 // Der Ablauf in ai.rs, aiident.rs, aicheck.rs und aichange.rs bleibt für alle gleich: Er baut die Anfrage im Format der
 // Claude-API, dieses Modul übersetzt sie für den Anbieter und die Antwort zurück. PDF-Seiten gehen an Gemini als PDF,
 // an die übrigen als Bild mit dem ausgelesenen Text. Eine Websuche gibt es bei Claude und bei Gemini
@@ -30,7 +30,7 @@ const FREE: &str = "AiGoogleFree"; // „1“: Google-Projekt ohne Abrechnung, d
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub enum Style {
     Claude,
-    OpenAi, // NVIDIA und Mistral
+    OpenAi, // NVIDIA, Mistral und OpenRouter
     Ollama,
     Google,
 }
@@ -43,11 +43,12 @@ pub struct Provider {
     pub style: Style,
 }
 
-pub static PROVIDERS: [Provider; 5] = [
+pub static PROVIDERS: [Provider; 6] = [
     Provider { id: "claude", name: "Claude", setting: "ClaudeApiKey", base: "", style: Style::Claude },
     Provider { id: "nvidia", name: "NVIDIA", setting: "NvidiaApiKey", base: "https://integrate.api.nvidia.com", style: Style::OpenAi },
     Provider { id: "mistral", name: "Mistral", setting: "MistralApiKey", base: "https://api.mistral.ai", style: Style::OpenAi },
     Provider { id: "google", name: "Google", setting: "GoogleApiKey", base: "https://generativelanguage.googleapis.com", style: Style::Google },
+    Provider { id: "openrouter", name: "OpenRouter", setting: "OpenRouterApiKey", base: "https://openrouter.ai/api", style: Style::OpenAi },
     Provider { id: "ollama", name: "Ollama", setting: "", base: "http://127.0.0.1:11434", style: Style::Ollama },
 ];
 
@@ -130,7 +131,8 @@ const NO_WEB: &str = "\n\nEine Websuche gibt es in diesem Auftrag nicht. Was wed
 // Token für ein Seitenbild bei Ollama, eher zu viel als zu wenig
 fn image_tokens(model: &str) -> u64 {
     match model.split(':').next() {
-        Some("ministral-3") => 2_300,
+        // für Muse Glimmer nennt niemand eine Zahl, deshalb der höchste Wert
+        Some("ministral-3" | "muse-glimmer-1.5") => 2_300,
         Some("qwen3-vl" | "qwen4") => 1_800,
         _ => 1_200,
     }
@@ -235,7 +237,7 @@ impl Other {
             let secs = match f.wait {
                 Some(s) if waits < WAITS && s <= WAIT_MAX => {
                     waits += 1;
-                    log(format!("Limit von {} erreicht, weiter in {} Sekunden", self.provider.name, s));
+                    log(if f.error.code == "shared" { format!("Das Modell bei {} ist gerade ausgelastet, neuer Versuch in {} Sekunden", self.provider.name, s) } else { format!("Limit von {} erreicht, weiter in {} Sekunden", self.provider.name, s) });
                     s
                 }
                 None if tries < again => {
@@ -391,6 +393,10 @@ impl Other {
         if model.starts_with("qwen/") {
             // Qwen kennt keine Stufen, das Nachdenken lässt sich nur abschalten
             b["chat_template_kwargs"] = json!({ "enable_thinking": effort(p) != "low" });
+        } else if self.provider.id == "openrouter" {
+            // nur Anbieter, die Werkzeuge und Denkstufe auch auswerten; sonst ließe OpenRouter beides stillschweigend weg
+            b["reasoning"] = json!({ "effort": effort(p) });
+            b["provider"] = json!({ "require_parameters": true });
         } else {
             // Kimi bleibt möglichst auf der niedrigen Stufe, sonst trennt NVIDIA die Verbindung häufiger
             b["reasoning_effort"] = match effort(p) {
@@ -799,6 +805,7 @@ fn openai_reply(events: &[Value], turn: usize) -> Result<Reply, Fail> {
     let (mut text, mut reasoning, mut finish) = (String::new(), String::new(), String::new());
     let mut think: Option<Map<String, Value>> = None; // Mistral: Denkspur als eigener Baustein
     let mut think_text = String::new();
+    let mut details: Vec<Value> = Vec::new(); // OpenRouter: Denkspur in Bausteinen, geht unverändert zurück
     let mut calls: Vec<Call> = Vec::new();
     let mut used = Value::Null;
     for e in events {
@@ -811,6 +818,7 @@ fn openai_reply(events: &[Value], turn: usize) -> Result<Reply, Fail> {
         }
         let d = if c["delta"].is_object() { &c["delta"] } else { &c["message"] };
         reasoning.push_str(d["reasoning_content"].as_str().or(d["reasoning"].as_str()).unwrap_or(""));
+        details.extend(list(&d["reasoning_details"]).iter().cloned());
         match &d["content"] {
             Value::String(t) => text.push_str(t),
             Value::Array(a) => {
@@ -882,7 +890,9 @@ fn openai_reply(events: &[Value], turn: usize) -> Result<Reply, Fail> {
         None if text.is_empty() && raw_calls.is_empty() => json!("(leer)"), // ganz leere Nachrichten lehnen die Dienste ab
         None => json!(text),
     };
-    if !reasoning.is_empty() {
+    if !details.is_empty() {
+        raw["reasoning_details"] = json!(details);
+    } else if !reasoning.is_empty() {
         raw["reasoning_content"] = json!(reasoning);
     }
     if !raw_calls.is_empty() {
@@ -1110,8 +1120,12 @@ fn failure(status: u16, after: Option<u64>, body: &str) -> Fail {
     let v = if v.is_array() { v[0].clone() } else { v };
     let e = &v["error"];
     let msg = [&e["message"], e, &v["message"], &v["detail"], &v["title"]].into_iter().find_map(|x| x.as_str()).map(short).unwrap_or_else(|| short(body));
-    let msg = if msg.is_empty() { format!("HTTP {}", status) } else { msg };
     let low = body.to_lowercase();
+    // OpenRouter: Der Anbieter dahinter ist ausgelastet, das Limit des eigenen Kontos ist nicht erreicht
+    let meta = &e["metadata"];
+    let shared = status == 429 && (meta["provider_name"].is_string() || low.contains("rate-limited upstream"));
+    let msg = if shared { meta["raw"].as_str().map(short).filter(|t| !t.is_empty()).unwrap_or(msg) } else { msg };
+    let msg = if msg.is_empty() { format!("HTTP {}", status) } else { msg };
     let details = list(&e["details"]);
     let daily = details.iter().flat_map(|d| list(&d["violations"])).any(|x| x["quotaId"].as_str().is_some_and(|q| q.contains("PerDay")));
     let code = match status {
@@ -1120,17 +1134,19 @@ fn failure(status: u16, after: Option<u64>, body: &str) -> Fail {
         400 if low.contains("api_key_invalid") || low.contains("api key not valid") => "key",
         402 => "credit",
         403 => "denied",
+        404 if low.contains("data policy") || low.contains("guardrail") => "policy",
         404 | 410 => "model",
         413 => "too_large",
         400 | 422 if low.contains("context length") || low.contains("maximum context") || low.contains("exceeds the maximum number of tokens") || low.contains("too large") => "too_large",
         429 if daily || low.contains("per-day") => "quota",
+        429 if shared => "shared",
         429 => "rate",
         408 | 504 => "timeout",
         500..=599 => "overloaded",
         _ => "api",
     };
     let delay = details.iter().find_map(|d| d["retryDelay"].as_str()).and_then(|s| s.trim_end_matches('s').parse::<f64>().ok()).map(|s| s.ceil() as u64 + 1);
-    let wait = (code == "rate").then(|| delay.or(after).unwrap_or(20).max(1));
+    let wait = matches!(code, "rate" | "shared").then(|| delay.or(after).unwrap_or(20).max(1));
     Fail { error: err(code, msg), wait }
 }
 
@@ -1292,6 +1308,43 @@ mod tests {
         assert!(b.get("reasoning_effort").is_none() && b.get("stream_options").is_none());
         assert_eq!(images(&b["messages"][1]["content"]), 2);
         assert_eq!(body("qwen/qwen4-35b-a3b", EffortLevel::Low)["chat_template_kwargs"]["enable_thinking"], false);
+    }
+
+    #[test]
+    fn openrouter_keeps_the_reasoning_blocks() {
+        let first = ": OPENROUTER PROCESSING\n\n".to_string() + &sse(&[
+            choice(json!({ "reasoning": "Ich", "reasoning_details": [{ "type": "reasoning.text", "text": "Ich", "index": 0 }] }), None),
+            choice(json!({ "reasoning_details": [{ "type": "reasoning.encrypted", "data": "SIG", "index": 1 }], "tool_calls": [{ "index": 0, "id": "c1", "function": { "name": "read_symbol", "arguments": "{\"symbol\":\"A\"}" } }] }), Some("tool_calls")),
+        ]);
+        let last = sse(&[choice(json!({ "content": "ok" }), Some("stop")), json!({ "choices": [], "usage": { "prompt_tokens": 1000, "completion_tokens": 50, "prompt_tokens_details": { "cached_tokens": 400 } } })]);
+        let (url, rx) = server(vec![(200, SSE, first), (200, SSE, last)]);
+        let o = api("openrouter", &url);
+        let p = params("meta/muse-glimmer-1.5");
+        let m = send(&o, &p).0.unwrap();
+        let end = send(&o, &p.add_message(m.clone()).add_message(results(&m))).0.unwrap();
+        assert_eq!((end.text(), end.usage.input_tokens, end.usage.cache_read_input_tokens, end.usage.output_tokens), ("ok".into(), 600, Some(400), 50));
+        let (head, b) = rx.recv().unwrap();
+        assert!(head.starts_with("POST /v1/chat/completions ") && head.to_lowercase().contains("authorization: bearer geheim-123"));
+        assert_eq!((b["model"].as_str(), b["provider"]["require_parameters"].as_bool()), (Some("meta/muse-glimmer-1.5"), Some(true)));
+        assert!(b["reasoning"]["effort"].is_string() && b.get("reasoning_effort").is_none());
+        assert_eq!(b["tools"][0]["function"]["name"], "read_symbol");
+        let b = rx.recv().unwrap().1;
+        assert_eq!(b["messages"][2]["reasoning_details"][1]["data"], "SIG");
+        assert!(b["messages"][2].get("reasoning_content").is_none());
+        assert_eq!((b["messages"][3]["role"].as_str(), images(&b["messages"][4]["content"])), (Some("tool"), 2));
+    }
+
+    // OpenRouter: Das Modell ist ausgelastet, nicht das Limit des Kontos erreicht
+    #[test]
+    fn a_busy_provider_is_not_the_own_limit() {
+        let busy = r#"{"error":{"message":"Provider returned error","code":429,"metadata":{"raw":"meta/muse-glimmer-1.5 is temporarily rate-limited upstream. Please retry shortly.","provider_name":"DeepInfra","is_byok":false}}}"#;
+        let f = failure(429, None, busy);
+        assert_eq!((f.error.code.as_str(), f.wait), ("shared", Some(20)));
+        assert!(f.error.detail.contains("rate-limited upstream"));
+        let own = r#"{"error":{"message":"Rate limit exceeded","code":429,"metadata":{"headers":{"X-RateLimit-Limit":"20"},"provider_name":null}}}"#;
+        assert_eq!(failure(429, None, own).error.code, "rate");
+        assert_eq!(failure(404, None, r#"{"error":{"message":"No endpoints found matching your data policy","code":404}}"#).error.code, "policy");
+        assert_eq!(failure(402, None, r#"{"error":{"message":"Insufficient credits","code":402}}"#).error.code, "credit");
     }
 
     // Verbindungsprüfung: Zeitgrenze, Abbrechen und Dauer der Antwort
@@ -1528,7 +1581,7 @@ mod tests {
     fn ollama_models_get_what_they_support() {
         let o = Other::new(provider("ollama"), String::new(), None).unwrap();
         let body = |m: &str| o.ollama_body(&serde_json::to_value(params(m)).unwrap());
-        for (m, think) in [("gemma4:12b", true), ("qwen3-vl:8b", true), ("qwen4:35b-a3b", true), ("ministral-3:14b", false)] {
+        for (m, think) in [("gemma4:12b", true), ("qwen3-vl:8b", true), ("qwen4:35b-a3b", true), ("muse-glimmer-1.5:30b", true), ("ministral-3:14b", false)] {
             assert!(crate::ai::MODELS.iter().any(|x| x.id == m && x.provider == "ollama"), "{}", m);
             assert_eq!(body(m)["think"], think, "{}", m);
         }

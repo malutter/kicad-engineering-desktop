@@ -35,6 +35,15 @@ const AI_PROVIDERS = {
     ],
     note: 'Kostenlos sind nur wenige Anfragen pro Minute und Tag möglich, ein Bauteil braucht mehrere. Beim Limit pro Minute wartet das Programm. Im kostenlosen Zugang darf Google die gesendeten Daten zur Verbesserung seiner Produkte verwenden.',
   },
+  openrouter: {
+    name: 'OpenRouter', key: 'https://openrouter.ai/settings/keys', bill: ['Guthaben öffnen', 'https://openrouter.ai/settings/credits'], hint: 'sk-or-…', pay: 'Bezahlt wird über das Guthaben des Kontos bei OpenRouter.',
+    guide: [
+      ['Bei OpenRouter anmelden und Guthaben kaufen.', 'Guthaben bei OpenRouter öffnen', 'https://openrouter.ai/settings/credits'],
+      ['Einen neuen Schlüssel anlegen und gleich kopieren.', 'API-Schlüssel bei OpenRouter öffnen', 'https://openrouter.ai/settings/keys'],
+      ...AI_ENTER,
+    ],
+    note: 'OpenRouter leitet die Anfragen an einen von mehreren Anbietern weiter, zum Beispiel DeepInfra oder io.net. Deren Preise unterscheiden sich etwas, das Programm rechnet mit dem höchsten. Welche Anbieter deine Daten bekommen dürfen, legst du in den Datenschutz-Einstellungen von OpenRouter fest.',
+  },
   ollama: {
     name: 'Ollama', local: true, hint: '', pay: '',
     guide: [
@@ -68,6 +77,7 @@ const AI_MODELS = {
   // Ollama liest 13 GB davon (N-Gramm-Tabelle) bei Bedarf von der Festplatte
   'qwen4:35b-a3b': { size: 37, vram: 24, mem: 21, cmd: 'ollama pull qwen4:35b-a3b', note: 'Der Download hat etwa 37 GB, davon liegen beim Rechnen etwa 21 GB im Speicher. Empfohlen ist eine Grafikkarte mit mindestens 24 GB Speicher. Das Modell braucht Ollama ab Version 0.40.21. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
   'gemma4:31b': { size: 20, vram: 24, cmd: 'ollama pull gemma4:31b', note: 'Der Download hat etwa 20 GB. Empfohlen ist eine Grafikkarte mit mindestens 24 GB Speicher. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
+  'muse-glimmer-1.5:30b': { size: 19, vram: 24, cmd: 'ollama pull muse-glimmer-1.5:30b', note: 'Der Download hat etwa 19 GB. Empfohlen ist eine Grafikkarte mit mindestens 24 GB Speicher. Das Modell braucht Ollama ab Version 0.40.25. Mit dieser Version melden einzelne Nutzer Fehler bei Bildern und Abstürze auf Karten mit 16 GB. Ohne passende Grafikkarte kann ein Bauteil sehr lange dauern.' },
 };
 // Übersicht „Kostenlos nutzen“: [Modell, Weg, Grenze, Eignung]
 const AI_FREE = [
@@ -75,6 +85,7 @@ const AI_FREE = [
   ['ministral-3:14b', 'Ministral 3 14B mit Ollama, lokal auf dem eigenen PC', 'keine Limits, Download etwa 9 GB, Grafikkarte mit 16 GB empfohlen', 'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.'],
   ['qwen3-vl:8b', 'Qwen3-VL 8B mit Ollama, lokal auf dem eigenen PC', 'keine Limits, Download etwa 6 GB, Grafikkarte mit 12 GB empfohlen', 'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.'],
   ['qwen4:35b-a3b', 'Qwen4 35B mit Ollama, lokal auf dem eigenen PC', 'keine Limits, Download etwa 37 GB, Grafikkarte mit 24 GB empfohlen', 'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.'],
+  ['muse-glimmer-1.5:30b', 'Muse Glimmer 1.5 mit Ollama, lokal auf dem eigenen PC', 'keine Limits, Download etwa 19 GB, Grafikkarte mit 24 GB empfohlen', 'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.'],
   ['gemini-helium', 'Gemini über Google AI Studio', 'wenige Anfragen pro Minute und Tag', 'Laut Google dürfen Programme für Nutzer im EWR, in der Schweiz und in Großbritannien nur den bezahlten Zugang verwenden. Ob das auch mit eigenem Schlüssel gilt, ist unklar.'],
   ['nvidia/nemotron-3.5-super-vl-120b-a12b', 'Nemotron und Kimi bei NVIDIA', 'nur zum Testen gedacht, oft ausgelastet', 'Derzeit unzuverlässig: NVIDIA lehnt viele Anfragen mit Bildern ab, dann fehlen die Zeichnungen aus dem Datenblatt.'],
 ];
@@ -89,6 +100,8 @@ const AI_ERRORS = {
   credit: ['Das Nutzungsguthaben ist aufgebraucht', 'Das Konto bei {P} hat kein Guthaben mehr. Nach dem Aufladen geht es sofort weiter.', ['billing']],
   limit: ['Das Ausgabenlimit ist erreicht', 'Im Konto bei {P} ist ein Ausgabenlimit gesetzt und erreicht. Es lässt sich dort anheben oder läuft mit dem nächsten Zeitraum ab.', ['billing']],
   rate: ['Zu viele Anfragen', '{P} nimmt von diesem Konto gerade keine weiteren Anfragen an. Bitte in einigen Minuten erneut versuchen.', []],
+  shared: ['Das Modell ist ausgelastet', 'Der Anbieter, an den {P} die Anfrage weitergibt, nimmt gerade keine weiteren an. Dein eigenes Limit ist nicht erreicht, und den Schlüssel hat {P} angenommen. Bitte später erneut versuchen oder ein anderes Modell wählen.', ['settings']],
+  policy: ['Der Datenschutz im Konto sperrt das Modell', 'Die Datenschutz-Einstellungen im Konto bei {P} lassen keinen Anbieter für dieses Modell zu. Sie lassen sich unter openrouter.ai/settings/privacy ändern.', ['settings']],
   quota: ['Das Tageslimit ist erreicht', 'Für heute nimmt {P} keine weiteren Anfragen für dieses Modell an. Bitte morgen erneut versuchen oder in den Einstellungen ein anderes Modell wählen.', ['settings', 'billing']],
   denied: ['Kein Zugriff', 'Der Schlüssel darf dieses Modell oder diese Funktion nicht verwenden. Bitte die Rechte des Schlüssels im Konto bei {P} prüfen oder ein anderes Modell wählen.', ['settings']],
   model: ['Das Modell ist nicht verfügbar', 'Das gewählte Modell steht diesem Konto nicht zur Verfügung. Bitte in den Einstellungen ein anderes wählen.', ['settings']],

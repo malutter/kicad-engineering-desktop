@@ -532,7 +532,7 @@ const SettingsPage = {
     $$('button', th).forEach(b => b.onclick = () => App.setTheme(b.dataset.k));
     sec('Darstellung', 'Farben, Größe, Animation', [
       group(wide(srow('Farben:', th)), wide(srow('Skalierung:', Zoom.control()))),
-      group(wide(srow('Animation:', SideAnim.control())), wide(srow('Weichzeichnung:', SideAnim.blurControl()))),
+      group(wide(srow('Animation:', SideAnim.control())), SideAnim.hint(), wide(srow('Weichzeichnung:', SideAnim.blurControl()))),
       h('<div class="hint-text">„Automatisch“ übernimmt die Windows-Einstellung (Einstellungen → Personalisierung → Farben → Hell/Dunkel) und wechselt mit ihr.</div>'),
     ]);
 

@@ -7,7 +7,8 @@
 // Gezeichnet wird immer für die volle Höhe des Bildschirms (Fläche siehe area()), die Seitenleiste zeigt den oberen Teil davon.
 // So ändert sich beim Ziehen am Fensterrand nichts an Bild und Muster, sonst würde die Animation dabei flackern.
 // Die Canvas-Animationen zeichnen mit ca. 30 Bildern/s, pausieren bei verdecktem Fenster und zeigen bei
-// „Bewegung reduzieren“ (Windows) nur ein ruhendes Bild. Farbe = Farbe des Programmbereichs (--accent),
+// „Bewegung reduzieren“ (Windows) nur ein ruhendes Bild. Bleibt die Meldung „Fenster wieder sichtbar“ aus, zum Beispiel nach
+// Bildschirmsperre oder Standby, startet check() die stehende Animation neu. Farbe = Farbe des Programmbereichs (--accent),
 // beim Wechsel des Bereichs gleitet sie weich über. Beim Wechsel der Animation blendet die alte aus und die neue ein.
 // Alle Bewegungen laufen mit dem Faktor SLOW etwas langsamer als in Echtzeit.
 const SideAnim = {
@@ -23,6 +24,10 @@ const SideAnim = {
   raf: 0, last: 0, t: 0, st: null,
   col: null,          // aktuelle Farbe [r, g, b] (gleitet zur Zielfarbe)
   reduce: false,
+  CHECK: 3000,        // so oft prüft check() in ms, ob die Animation noch läuft
+  drawnAt: 0,         // Zeitpunkt des letzten Bilds
+  awake: false,       // Der Nutzer bedient das Fenster, obwohl es noch als verdeckt gilt
+  pcbTime: null,      // Stand der Platinen-Animation bei der letzten Prüfung
   // Weichzeichnung der Animation in der Seitenleiste: 0 … 100 %, 100 % = BLUR_MAX px (etwas stärker als früher fest 4 px)
   BLUR_MAX: 5,
   BLUR_DEF: 80,         // Standard = bisherige Stärke (4 px)
@@ -39,9 +44,15 @@ const SideAnim = {
     this.g = this.cv.getContext('2d');
     const mq = matchMedia('(prefers-reduced-motion: reduce)');
     this.reduce = mq.matches;
-    mq.addEventListener('change', e => { this.reduce = e.matches; this.restart(); });
+    this.mq = mq;
+    mq.addEventListener('change', () => this.check());
     new ResizeObserver(() => this.resize()).observe(side);
-    document.addEventListener('visibilitychange', () => this.restart());
+    document.addEventListener('visibilitychange', () => { this.awake = false; this.pcbTime = null; this.restart(); });
+    setInterval(() => this.check(), this.CHECK);
+    const used = () => { if (document.hidden) this.awake = true; this.check(); };
+    window.addEventListener('focus', used);
+    window.addEventListener('pointerdown', used, true);
+    window.addEventListener('blur', () => { this.awake = false; });
     const b = parseInt(await Settings.get('SideBlur').catch(() => null), 10);
     this.setBlur(isNaN(b) ? this.BLUR_DEF : b, false);
     const v = await Settings.get('SideAnimation').catch(() => null);
@@ -60,6 +71,34 @@ const SideAnim = {
     const old = this.elOf(prev);
     if (old) old.style.opacity = '0';
     this.fadeTimer = setTimeout(() => this.apply(mode, true), old ? this.FADE : 0);
+  },
+  // Müsste die Animation laufen, steht aber? Dann neu starten
+  check() {
+    if (this.reduce !== this.mq.matches) {
+      this.reduce = this.mq.matches;
+      this.pcbTime = null;
+      this.restart();
+    }
+    $$('.anim-hint').forEach(n => { n.hidden = !this.reduce; });
+    if (this.reduce || document.hidden && !this.awake) { this.pcbTime = null; return; }
+    if (this.drawn === 'pcb') this.checkPcb();
+    else if (this.drawn !== 'off' && performance.now() - this.drawnAt > 1000) this.restart();
+  },
+  // Platine: Die Lichtpunkte bewegt der Browser selbst, hier zählt nur, ob ihre Zeit weiterläuft
+  checkPcb() {
+    const g = $('.pcb-pulses', PcbBackdrop.el), a = g && g.firstElementChild && g.firstElementChild.getAnimations()[0];
+    const now = performance.now(), time = a ? a.currentTime : null, old = this.pcbTime;
+    if (old && now - old.now < 1000) return;
+    this.pcbTime = { now, time };
+    if (!g || !old || time !== old.time) return;
+    g.replaceWith(g.cloneNode(true));   // neu eingesetzt beginnen die Animationen von vorn
+    this.pcbTime = null;
+  },
+  // Hinweis für die Einstellungen, nur sichtbar, wenn Windows die Animationseffekte abgeschaltet hat
+  hint() {
+    const n = h('<div class="hint-text warn anim-hint">In Windows sind die Animationseffekte ausgeschaltet, deshalb steht die Animation still. Einschalten: Windows-Einstellungen → Barrierefreiheit → Visuelle Effekte → Animationseffekte. Auch eine Remotedesktop-Verbindung kann sie ausschalten.</div>');
+    n.hidden = !this.reduce;
+    return n;
   },
   // Fläche der Animation: ändert sich mit der Breite der Seitenleiste, aber nicht mit der Höhe des Fensters
   area(old) {
@@ -150,18 +189,24 @@ const SideAnim = {
 
   restart() {
     cancelAnimationFrame(this.raf);
+    clearTimeout(this.raf);
     this.raf = 0;
     if (!this.cv || this.cv.style.display === 'none' || !this.w || !this.h) return;
     this.last = 0;
-    if (this.reduce || document.hidden) { this.frame(0, true); return; }
+    if (this.reduce || document.hidden && !this.awake) { this.frame(0, true); return; }
+    // Solange der Browser das Fenster für verdeckt hält, ruft er requestAnimationFrame nicht auf
+    const next = f => document.hidden ? setTimeout(() => f(performance.now()), 33) : requestAnimationFrame(f);
+    this.drawnAt = performance.now();
     const loop = now => {
-      this.raf = requestAnimationFrame(loop);
+      if (document.hidden && !this.awake) { this.raf = 0; return; }
+      this.raf = next(loop);
       if (now - this.last < 32) return;            // ca. 30 Bilder/s reichen für ruhige Bewegung
       const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0;
       this.last = now;
+      this.drawnAt = performance.now();
       this.frame(dt, false);
     };
-    this.raf = requestAnimationFrame(loop);
+    this.raf = next(loop);
   },
 
   // Farbe des Programmbereichs als [r, g, b]

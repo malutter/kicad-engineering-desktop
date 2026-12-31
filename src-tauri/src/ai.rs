@@ -54,7 +54,7 @@ pub struct Model {
 }
 
 // Reihenfolge wie in den Einstellungen
-pub const MODELS: [Model; 14] = [
+pub const MODELS: [Model; 16] = [
     Model { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125, long: Some((100_000.0, 5.0)), provider: "claude" },
     Model { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", input: 2.0, output: 10.0, cache_read: 0.1, cache_write: 2.5, long: None, provider: "claude" },
     Model { id: "claude-opus-5-6", name: "Claude Opus 5.6", input: 4.0, output: 20.0, cache_read: 0.2, cache_write: 5.0, long: None, provider: "claude" },
@@ -65,14 +65,16 @@ pub const MODELS: [Model; 14] = [
     Model { id: "mistral-5-flash", name: "Mistral 5 Flash", input: 0.21, output: 0.6, cache_read: 0.025, cache_write: 0.21, long: None, provider: "mistral" },
     Model { id: "gemini-helium", name: "Gemini Helium", input: 1.5, output: 7.5, cache_read: 0.075, cache_write: 1.5, long: None, provider: "google" },
     Model { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", input: 1.5, output: 7.5, cache_read: 0.075, cache_write: 1.5, long: None, provider: "google" },
+    // OpenRouter wählt unter mehreren Anbietern; gezählt wird der höchste ihrer Preise (Stand Dezember 2026)
+    Model { id: "meta/muse-glimmer-1.5", name: "Muse Glimmer 1.5 (OpenRouter)", input: 0.3, output: 1.2, cache_read: 0.04, cache_write: 0.3, long: None, provider: "openrouter" },
     // kostenlos auf dem eigenen PC
     Model { id: "gemma4:12b", name: "Gemma 4 12B (Ollama, lokal)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
     Model { id: "ministral-3:14b", name: "Ministral 3 14B (Ollama, lokal)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
     Model { id: "qwen3-vl:8b", name: "Qwen3-VL 8B (Ollama, lokal)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
     Model { id: "qwen4:35b-a3b", name: "Qwen4 35B (Ollama, lokal)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
     Model { id: "gemma4:31b", name: "Gemma 4 31B (Ollama, lokal)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
+    Model { id: "muse-glimmer-1.5:30b", name: "Muse Glimmer 1.5 (Ollama, lokal)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
 ];
-const OLD_KEY: &str = "OpenRouterApiKey";
 const OLD_UPLOAD: &str = "GitHubAutoUpload";
 const QWEN: &str = "qwen/qwen4-35b-a3b";
 const SEARCH_PRICE: f64 = 0.01; // US-Dollar je Websuche mit Claude; bei Gemini sind 5.000 im Monat frei, sie zählen nicht mit
@@ -126,14 +128,11 @@ pub fn apply_defaults() {
     env::set_setting(SET_DEFAULTS, "1");
 }
 
-// Seit 0.3.22 gibt es einen Anbieter und die Wahl des Modells durch das Programm nicht mehr. Der Schlüssel dazu soll nicht
-// liegen bleiben, und statt eines entfernten Modells steht die Vorgabe in den Einstellungen. Seit 0.3.24 lädt das Programm die
+// Statt eines entfernten Modells steht die Vorgabe in den Einstellungen. Seit 0.3.24 lädt das Programm die
 // Library nur noch von Hand hoch; die alte Erlaubnis wird gelöscht, damit auch eine ältere Version sie nicht mehr findet.
 fn clean_settings() {
-    for old in [OLD_KEY, OLD_UPLOAD] {
-        if env::get_setting(old).is_some_and(|v| !v.is_empty()) {
-            env::set_setting(old, "");
-        }
+    if env::get_setting(OLD_UPLOAD).is_some_and(|v| !v.is_empty()) {
+        env::set_setting(OLD_UPLOAD, "");
     }
     if env::get_setting(SET_MODEL).is_some_and(|id| !id.is_empty() && !MODELS.iter().any(|m| m.id == id)) {
         env::set_setting(SET_MODEL, DEFAULT.id);

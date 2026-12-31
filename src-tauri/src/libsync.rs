@@ -865,6 +865,7 @@ pub struct Imported {
     pub replaced: usize,         // Dateien und Bauteile, bei denen der Stand von GitHub den lokalen ersetzt hat
     pub doubles: Vec<String>,    // übernommene Bauteile, deren LCSC-Nummer es in der geladenen Library schon gibt
     pub linked: usize,           // zugeordnete Footprints, Datenblätter und 3D-Modelle
+    pub prices: usize,           // Bauteile, die ihre bisherigen Preise und Lagerbestände behalten haben
     pub database: usize,         // Bauteile aus einer Datenbank-Bibliothek
     pub converted: usize,        // Bibliotheken aus älteren oder fremden Formaten
     pub skipped: Vec<String>,    // nicht übernommen, mit Grund
@@ -944,6 +945,7 @@ fn build_and_swap(lib: &Path, work: &Path, repo: &Repo, zip: &[u8], merge: bool,
     if merge {
         merge_into(&new, lib, &mut out, r)?;
     }
+    out.prices = keep_supplier(&new, lib)?;
     for d in ["symbols", "footprints"] {
         fs::create_dir_all(new.join(d)).map_err(|e| e.to_string())?;
     }
@@ -1178,33 +1180,146 @@ fn version(t: &str) -> Option<(u64, usize, usize)> {
     Some((t[a..z].trim().parse().ok()?, a, z))
 }
 
-// Symbole derselben Bibliothek: der Stand von GitHub gilt, nur lokal vorhandene kommen dazu. Leere Preis- und
-// Lagerfelder bekommen die bisherigen Werte, wenn es dasselbe Bauteil ist (GitHub enthält sie nicht).
+// ------------------------------------------------------------------ Preise und Lagerbestände behalten
+// GitHub enthält sie nicht. Jede Quelle eines geladenen Bauteils bekommt deshalb die bisherigen Werte dieses PCs, beim
+// Integrieren und beim Ersetzen. Es zählt die Bestellnummer, nicht der Name: So bleiben die Werte auch, wenn ein Bauteil auf
+// GitHub umbenannt oder verschoben wurde oder dort eine andere Quelle an erster Stelle steht.
+
+// Preis- oder Lagerfeld -> (Mouser, Nummer der Quelle, Preisstaffel); ohne Staffel ist es das Lager
+fn supplier_field(k: &str) -> Option<(bool, usize, Option<String>)> {
+    let source = |t: &str| match t.split_once(' ') {
+        Some(("2", r)) => (2, r.to_string()),
+        Some(("3", r)) => (3, r.to_string()),
+        _ => (1, t.to_string()),
+    };
+    if let Some(r) = k.strip_prefix("Stock ") {
+        let (n, r) = source(r);
+        return match r.as_str() {
+            "(LCSC)" => Some((false, n, None)),
+            "(Mouser)" => Some((true, n, None)),
+            _ => None,
+        };
+    }
+    let r = k.strip_prefix("Price ")?;
+    // bis 0.3.8 hießen die Felder von LCSC „Price (EUR, …“
+    let (mouser, r) = r.strip_prefix("Mouser ").map(|r| (true, r)).unwrap_or((false, r.strip_prefix("LCSC ").unwrap_or(r)));
+    let (n, tier) = source(r);
+    tier.starts_with("(EUR, ").then_some((mouser, n, Some(tier)))
+}
+
+fn supplier_name(mouser: bool, n: usize, tier: Option<&str>) -> String {
+    let s = if mouser { "Mouser" } else { "LCSC" };
+    let n = if n > 1 { format!(" {}", n) } else { String::new() };
+    match tier {
+        Some(t) => format!("Price {}{} {}", s, n, t),
+        None => format!("Stock{} ({})", n, s),
+    }
+}
+
+// Bestellnummer, MPN und Hersteller einer Quelle, für den Vergleich in Großbuchstaben
+fn source_ids(p: &library::Part, mouser: bool, n: usize) -> [String; 3] {
+    [if mouser { "Mouser" } else { "LCSC" }, "MPN", "Manufacturer"].map(|k| {
+        let k = if n > 1 { format!("{} {}", k, n) } else { k.to_string() };
+        p.props.get(&k).map(|v| v.trim().to_uppercase()).unwrap_or_default()
+    })
+}
+
+// bisherige Werte einer Quelle bei einem Lieferanten
+struct Known {
+    ids: [String; 3],
+    values: Vec<(Option<String>, String)>, // (Preisstaffel, Wert)
+}
+
+// Ergebnis: Zahl der Bauteile, die Werte behalten haben
+fn keep_supplier(new: &Path, lib: &Path) -> Result<usize, String> {
+    let mut known: Vec<Known> = Vec::new();
+    let (mut by_number, mut by_mpn) = (BTreeMap::new(), BTreeMap::new());
+    for (path, f) in sym_files(lib)? {
+        // eine unlesbare Datei hält das Ersetzen nicht auf
+        let Ok(t) = read_lf(&f) else { continue };
+        for p in library::parse_symbols(&t, stem(&path)) {
+            for (mouser, n) in SOURCES {
+                let mut values: Vec<_> = p.props.iter().filter(|(_, v)| !v.trim().is_empty()).filter_map(|(k, v)| supplier_field(k).filter(|x| (x.0, x.1) == (mouser, n)).map(|x| (x.2, v.clone()))).collect();
+                if values.is_empty() {
+                    continue;
+                }
+                values.sort();
+                let ids = source_ids(&p, mouser, n);
+                let i = known.len();
+                if !ids[0].is_empty() {
+                    by_number.entry((mouser, ids[0].clone())).or_insert(i);
+                }
+                if !ids[1].is_empty() {
+                    by_mpn.entry((mouser, ids[1].clone())).or_insert_with(Vec::new).push(i);
+                }
+                known.push(Known { ids, values });
+            }
+        }
+    }
+    if known.is_empty() {
+        return Ok(0);
+    }
+    let mut count = 0;
+    for (path, f) in sym_files(new)? {
+        let old = read_lf(&f)?;
+        let parts: BTreeMap<String, library::Part> = library::parse_symbols(&old, stem(&path)).into_iter().map(|p| (p.symbol.clone(), p)).collect();
+        let mut text = old.clone();
+        let mut spots = extra::top_symbols(&old);
+        spots.reverse();
+        for (name, a, z) in spots {
+            let Some(p) = parts.get(&name) else { continue };
+            let mut b = text[a..=z].to_string();
+            let mut kept = false;
+            for (mouser, n) in SOURCES {
+                let ids = source_ids(p, mouser, n);
+                // Ohne gemeinsame Bestellnummer genügt die MPN, solange sich Nummer und Hersteller nicht widersprechen
+                let fits = |o: &[String; 3]| [0, 2].iter().all(|i| o[*i].is_empty() || ids[*i].is_empty() || o[*i] == ids[*i]);
+                let hit = by_number.get(&(mouser, ids[0].clone())).copied().or_else(|| by_mpn.get(&(mouser, ids[1].clone())).and_then(|v| v.iter().copied().find(|i| fits(&known[*i].ids))));
+                let Some(k) = hit.map(|i| &known[i]) else { continue };
+                // Felder dieser Quelle, die es bisher nicht gab, gehören zu einer anderen Preisstaffel
+                let price = k.values.iter().any(|v| v.0.is_some());
+                for field in p.props.keys() {
+                    if let Some((m, i, Some(t))) = supplier_field(field) {
+                        if price && (m, i) == (mouser, n) && (!k.values.iter().any(|v| v.0.as_ref() == Some(&t)) || *field != supplier_name(m, i, Some(&t))) {
+                            extra::remove_prop(&mut b, field);
+                        }
+                    }
+                }
+                for (tier, v) in &k.values {
+                    extra::set_prop(&mut b, &supplier_name(mouser, n, tier.as_deref()), v);
+                }
+                kept = true;
+            }
+            if kept {
+                count += 1;
+                text.replace_range(a..=z, &b);
+            }
+        }
+        if text != old {
+            if !sound(&text) {
+                return Err(format!("Die Preise und Lagerbestände ließen sich nicht in {} übernehmen. Es wurde nichts geändert.", path));
+            }
+            write_file(&f, &path, text.as_bytes())?;
+        }
+    }
+    Ok(count)
+}
+
+const SOURCES: [(bool, usize); 6] = [(false, 1), (false, 2), (false, 3), (true, 1), (true, 2), (true, 3)];
+
+// Symbole derselben Bibliothek: der Stand von GitHub gilt, nur lokal vorhandene kommen dazu
 fn merge_symbols(new: &str, old: &str, name: &str, numbers: &BTreeSet<String>, out: &mut Imported) -> Result<String, String> {
     let blocks = |t: &str| -> Vec<(String, String)> { extra::top_symbols(t).into_iter().map(|(n, a, z)| (n, t[a..=z].to_string())).collect() };
     let props = |t: &str| -> BTreeMap<String, library::Part> { library::parse_symbols(t, name).into_iter().map(|p| (p.symbol.clone(), p)).collect() };
     let (mine, my, their) = (blocks(old), props(old), props(new));
     let supplier = |k: &str| k.starts_with("Price") || k.starts_with("Stock");
     let mut text = new.to_string();
-    let mut spots = extra::top_symbols(new);
-    spots.reverse();
-    for (n, a, z) in spots {
+    for (n, _, _) in extra::top_symbols(new) {
         let (Some(o), Some(t)) = (my.get(&n), their.get(&n)) else { continue };
         let same = |p: &library::Part| p.props.iter().filter(|(k, v)| !supplier(k) && !v.trim().is_empty()).map(|(k, v)| (k.clone(), v.trim().to_string())).collect::<BTreeMap<_, _>>();
         if same(o) != same(t) {
             out.replaced += 1;
         }
-        if lcsc(o).first().is_none() || lcsc(o).first() != lcsc(t).first() {
-            continue;
-        }
-        let mut b = text[a..=z].to_string();
-        for (k, v) in t.props.iter().filter(|(k, v)| supplier(k) && v.trim().is_empty()) {
-            if let Some(x) = o.props.get(k).filter(|x| !x.trim().is_empty()) {
-                let _ = v;
-                extra::set_prop(&mut b, k, x);
-            }
-        }
-        text.replace_range(a..=z, &b);
     }
     let mut own = Vec::new();
     for (n, b) in mine.iter().filter(|x| !their.contains_key(&x.0)) {
@@ -1653,6 +1768,44 @@ mod tests {
         assert_eq!(r.doubles, ["Mein:M"]);
         assert!(f.lib.join("footprints/T2.pretty/G.kicad_mod").is_file());
         assert_eq!(f.read("footprints/T.pretty/F.kicad_mod"), "(footprint)\r\n");
+    }
+
+    #[test]
+    fn import_keeps_prices_and_stock() {
+        let part = |name: &str, props: &[(&str, &str)]| format!("\t(symbol \"{name}\"\n{}\t)\n", props.iter().map(|(k, v)| format!("\t\t(property \"{k}\" \"{v}\"\n\t\t)\n")).collect::<String>());
+        let (l100, l500, m2) = ("Price LCSC (EUR, 100 pcs)", "Price LCSC (EUR, 500 pcs)", "Price Mouser 2 (EUR, 500 pcs)");
+        for merge in [false, true] {
+            let f = fake(if merge { "preise_integrieren" } else { "preise_ersetzen" });
+            let git = lib_text(20241209, &[
+                part("Neuer Name", &[("LCSC", "C1"), (l100, ""), ("Stock (LCSC)", ""), ("MPN 2", "M-2"), ("Manufacturer 2", "Foo"), ("Mouser 2", "")]),
+                part("Ohne", &[("MPN", "nope-1"), ("Manufacturer", "Foo")]),
+                part("Anders", &[("LCSC", "C8"), ("MPN", "M-3"), (l100, "")]),
+                part("Fremd", &[("MPN", "M-4"), ("Manufacturer", "Bar")]),
+            ]);
+            f.store.lock().unwrap().put(&[("symbols/T.kicad_sym", &git), ("footprints/T.pretty/F.kicad_mod", "(footprint)\n")]);
+            f.write("symbols/Alt.kicad_sym", &lib_text(1, &[
+                part("Alter Name", &[("LCSC", "C1"), (l500, "0,10 €"), ("Stock (LCSC)", "1234"), ("MPN 2", "M-2"), ("Manufacturer 2", "Foo"), ("Mouser 2", "99-M2"), (m2, "0,20 €"), ("Stock 2 (Mouser)", "77")]),
+                part("Ohne", &[("MPN", "NOPE-1"), ("Manufacturer", "Foo"), ("Price Mouser (EUR, 500 pcs)", "3 €"), ("Stock (Mouser)", "5")]),
+                part("Anders", &[("LCSC", "C7"), ("MPN", "M-3"), (l500, "9 €")]),
+                part("Fremd", &[("MPN", "M-4"), ("Manufacturer", "Foo"), ("Stock (Mouser)", "8")]),
+            ]));
+            let r = f.import(merge).unwrap();
+            let t = f.read("symbols/T.kicad_sym");
+            let p: BTreeMap<_, _> = library::parse_symbols(&t, "T").into_iter().map(|p| (p.symbol.clone(), p.props)).collect();
+            let a = &p["Neuer Name"];
+            assert_eq!((a[l500].as_str(), a["Stock (LCSC)"].as_str(), a[m2].as_str(), a["Stock 2 (Mouser)"].as_str()), ("0,10 €", "1234", "0,20 €", "77"));
+            assert!(!a.contains_key(l100)); // die Preisstaffel dieses PCs gilt
+            assert_eq!((p["Ohne"]["Price Mouser (EUR, 500 pcs)"].as_str(), p["Ohne"]["Stock (Mouser)"].as_str()), ("3 €", "5"));
+            // andere Bestellnummer oder anderer Hersteller: anderes Bauteil
+            assert_eq!((p["Anders"][l100].as_str(), p["Anders"].contains_key(l500), p["Fremd"].contains_key("Stock (Mouser)")), ("", false, false));
+            assert!(!t.replace("\r\n", "").contains('\n'));
+            // beim Integrieren kommen die vier Bauteile dieses PCs dazu
+            assert_eq!(r.prices, if merge { 6 } else { 2 });
+            assert_eq!(f.lib.join("symbols/Alt.kicad_sym").exists(), merge);
+        }
+        assert_eq!(supplier_field("Price 2 (EUR, 100 pcs)"), Some((false, 2, Some("(EUR, 100 pcs)".into()))));
+        assert_eq!(supplier_field("Stock 3 (LCSC)"), Some((false, 3, None)));
+        assert_eq!(supplier_field("Stock Code"), None);
     }
 
     #[test]

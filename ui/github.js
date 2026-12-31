@@ -143,7 +143,7 @@ const GitHubLib = {
       kind: 'question', title: 'Library von GitHub laden', wide: true,
       html: `<div class="d-p" data-no-i18n><b>${esc(url)}</b></div>${paras('Integrieren: Die Library von GitHub wird geladen. Bauteile und Dateien, die es nur auf diesem PC gibt, kommen dazu. Gibt es ein Bauteil oder eine Datei auf beiden Seiten, gilt der Stand von GitHub.',
         'Ersetzen: Auf diesem PC liegt danach genau die Library von GitHub. Alle bisherigen Bauteile und Dateien der Library werden gelöscht.',
-        'In beiden Fällen kommt der bisherige Stand in den Windows-Papierkorb. Eigenes Lager und Projekte bleiben unverändert.')}`,
+        'In beiden Fällen behalten Bauteile, die es schon auf diesem PC gibt, ihre Preise und Lagerbestände. Der bisherige Stand kommt in den Windows-Papierkorb. Eigenes Lager und Projekte bleiben unverändert.')}`,
       buttons: [{ label: 'Integrieren', value: 'merge', primary: true }, { label: 'Ersetzen', value: 'replace', danger: true }, { label: 'Abbrechen', value: null }],
     });
     if (!how) return;
@@ -165,6 +165,7 @@ const GitHubLib = {
     const open = await invoke('running_kicad').catch(() => []);
     const lines = [`${nf0.format(r.parts)} Bauteile und ${nf0.format(r.files)} Dateien sind jetzt in der lokalen Library.`];
     if (how === 'merge') lines.push(`Eigene Bauteile übernommen: ${r.kept_parts}`, `Eigene Dateien übernommen: ${r.kept_files}`, `Durch den Stand von GitHub ersetzt: ${r.replaced}`);
+    if (r.prices) lines.push(`Bauteile mit behaltenen Preisen und Lagerbeständen: ${nf0.format(r.prices)}`);
     if (r.database) lines.push(`Bauteile aus der Datenbank des Repositories: ${nf0.format(r.database)}`);
     if (r.converted) lines.push(`Bibliotheken aus anderen Formaten umgewandelt: ${nf0.format(r.converted)}`);
     if (r.linked) lines.push(`Footprints, Datenblätter und 3D-Modelle neu zugeordnet: ${nf0.format(r.linked)}`);
@@ -173,7 +174,7 @@ const GitHubLib = {
     if (r.doubles.length) more.push(`Diese eigenen Bauteile haben eine LCSC-Nummer, die es in der geladenen Library schon gibt: ${r.doubles.slice(0, 10).join(', ')}${r.doubles.length > 10 ? ' …' : ''}`);
     more.push(r.left ? `Der bisherige Stand passt nicht in den Papierkorb und liegt in: ${r.left}` : 'Der bisherige Stand liegt im Papierkorb von Windows.');
     if (r.parts > 5000) more.push('Die Library ist sehr groß. Das Einlesen und der erste Start von KiCad dauern dadurch länger.');
-    more.push('GitHub enthält keine Preise und Lagerbestände. „Preise & Lager prüfen“ trägt sie ein.');
+    if (r.prices < r.parts) more.push('GitHub enthält keine Preise und Lagerbestände. Für neue Bauteile trägt „Preise & Lager prüfen“ sie ein.');
     if (open.length) more.push('KiCad ist geöffnet. Die Bauteile erscheinen dort nach einem Neustart von KiCad.');
     status('Library von GitHub geladen');
     dialog({ kind: 'success', title: 'Library von GitHub geladen', wide: true, html: `${lines.map(t => `<div>${esc(t)}</div>`).join('')}${more.map(t => `<div class="d-p gh-more">${esc(t)}</div>`).join('')}` });

@@ -2516,7 +2516,7 @@ dependencies = [
 
 [[package]]
 name = "kicad-engineering-desktop"
-version = "0.3.27"
+version = "0.3.28"
 dependencies = [
  "anthropic",
  "base64 0.23.1",
