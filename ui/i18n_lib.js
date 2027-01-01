@@ -628,7 +628,7 @@ I18N.build({
   'Nicht alles konnte gelöscht werden:\n{0}': 'Not everything could be deleted:\n{0}', 'Bibliothek {0} gelöscht': 'Library {0} deleted', '{0}: Die Symbolbibliothek ist beschädigt.': '{0}: The symbol library is damaged.',
 });
 
-// Ergänzungen 0.3.11: Kimi, Mistral und Gemini
+// Ergänzungen 0.3.11: NVIDIA, Mistral und Gemini
 I18N.build({
   'KI-Modell für Bauteile mit KI': 'AI model for parts with AI',
   'Abrechnung:': 'Billing:',
@@ -649,7 +649,6 @@ I18N.build({
   'Hier auf „API-Schlüssel …“ klicken, beim Anbieter „Eintragen“ wählen, den Schlüssel einfügen und speichern.': 'Click “API key …” here, choose “Enter” for the provider, paste the key and save it.',
   'Mit „Verbindung prüfen“ testen.': 'Test it with “Check connection”.',
   'Bei NVIDIA anmelden oder ein kostenloses Entwicklerkonto anlegen. NVIDIA verlangt dafür eine bestätigte Telefonnummer.': 'Sign in to NVIDIA or create a free developer account. NVIDIA requires a verified phone number for this.',
-  'Kimi K3.1 Pro bei NVIDIA öffnen': 'Open Kimi K3.1 Pro at NVIDIA',
   'Dort auf „Generate API Key“ klicken und den Schlüssel kopieren.': 'Click “Generate API Key” there and copy the key.',
   'Der kostenlose Zugang ist oft ausgelastet. Eine Antwort kann einige Minuten dauern oder abbrechen, das Programm versucht es dann einmal neu. Seit Dezember 2026 lehnt NVIDIA viele Anfragen mit Bildern ab. Das Programm versucht es dann nur mit dem Text des Datenblatts.': 'The free access is often busy. A reply can take several minutes or break off; the program then tries once more. Since December 2026, NVIDIA has rejected many requests with images. The program then tries again with only the text of the datasheet.',
   'Bei Mistral anmelden, eine Zahlungsart hinterlegen und mit „Add credits“ Guthaben kaufen. Ohne Guthaben lehnt Mistral die Anfragen ab.': 'Sign in to Mistral, add a payment method and buy credits with “Add credits”. Without credits, Mistral rejects the requests.',
@@ -678,7 +677,7 @@ I18N.build({
   'Ein Schlüssel von NVIDIA gilt für alle Modelle von NVIDIA. Ist schon einer hinterlegt, reicht „Verbindung prüfen“.': 'One NVIDIA key works for all NVIDIA models. If a key is already stored, “Check connection” is enough.',
   'Bei NVIDIA anmelden. Auf der Seite des Modells steht, ob es für das Konto verfügbar ist.': 'Sign in to NVIDIA. The page of the model shows whether it is available for the account.',
   'nicht kostenlos bei NVIDIA, Kosten werden nicht gezählt': 'not free at NVIDIA, costs are not counted',
-  'Nemotron antwortet meist schneller als Kimi, liest Datenblätter aber weniger genau. Es eignet sich eher für einfache Bauteile als für ICs. Seit Dezember 2026 lehnt NVIDIA viele Anfragen mit Bildern ab. Das Programm versucht es dann nur mit dem Text des Datenblatts.': 'Nemotron usually replies faster than Kimi but reads datasheets less accurately. It suits simple parts better than ICs. Since December 2026, NVIDIA has rejected many requests with images. The program then tries again with only the text of the datasheet.',
+  'Nemotron liest Datenblätter nicht immer genau. Es eignet sich eher für einfache Bauteile als für ICs. Seit Dezember 2026 lehnt NVIDIA viele Anfragen mit Bildern ab. Das Programm versucht es dann nur mit dem Text des Datenblatts.': 'Nemotron does not always read datasheets accurately. It suits simple parts better than ICs. Since December 2026, NVIDIA has rejected many requests with images. The program then tries again with only the text of the datasheet.',
   'NVIDIA bietet für Qwen4 keinen kostenlosen Zugang an, nur einen über Partner. Meldet die Prüfung „Kein Zugriff“ oder „Das Modell ist nicht verfügbar“, ist das Modell für dieses Konto nicht freigeschaltet. Seit Dezember 2026 lehnt NVIDIA viele Anfragen mit Bildern ab. Das Programm versucht es dann nur mit dem Text des Datenblatts.': 'NVIDIA offers no free access to Qwen4, only access through partners. If the check reports “No access” or “The model is not available”, the model is not enabled for this account. Since December 2026, NVIDIA has rejected many requests with images. The program then tries again with only the text of the datasheet.',
   '{0} ist gerade ausgelastet': '{0} is busy at the moment',
   'Innerhalb von 2 Minuten kam keine Antwort. Ob der Schlüssel funktioniert, ist damit noch offen. Bitte später erneut versuchen oder ein anderes Modell wählen.': 'There was no reply within 2 minutes. This does not show whether the key works. Please try again later or choose another model.',
@@ -709,7 +708,7 @@ I18N.build({
   'Gemini über Google AI Studio': 'Gemini through Google AI Studio',
   'wenige Anfragen pro Minute und Tag': 'a few requests per minute and day',
   'Laut Google dürfen Programme für Nutzer im EWR, in der Schweiz und in Großbritannien nur den bezahlten Zugang verwenden. Ob das auch mit eigenem Schlüssel gilt, ist unklar.': 'According to Google, programs for users in the EEA, Switzerland and the UK may only use paid access. Whether this also applies with your own key is unclear.',
-  'Nemotron und Kimi bei NVIDIA': 'Nemotron and Kimi at NVIDIA',
+  'Nemotron bei NVIDIA': 'Nemotron at NVIDIA',
   'nur zum Testen gedacht, oft ausgelastet': 'for testing only, often busy',
   'Derzeit unzuverlässig: NVIDIA lehnt viele Anfragen mit Bildern ab, dann fehlen die Zeichnungen aus dem Datenblatt.': 'Unreliable at the moment: NVIDIA rejects many requests with images, and the drawings from the datasheet are then missing.',
   'Die Inhaltsprüfung von {0} blockiert die Anfrage': 'The content screening of {0} blocks the request',

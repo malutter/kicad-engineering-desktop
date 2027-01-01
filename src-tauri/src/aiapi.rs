@@ -398,10 +398,8 @@ impl Other {
             b["reasoning"] = json!({ "effort": effort(p) });
             b["provider"] = json!({ "require_parameters": true });
         } else {
-            // Kimi bleibt möglichst auf der niedrigen Stufe, sonst trennt NVIDIA die Verbindung häufiger
             b["reasoning_effort"] = match effort(p) {
-                "high" => json!("high"),
-                "medium" if !model.contains("kimi") => json!("high"),
+                "high" | "medium" => json!("high"),
                 _ => json!("low"),
             };
             if nvidia {
@@ -1251,7 +1249,7 @@ mod tests {
     }
 
     #[test]
-    fn kimi_talks_with_tools_and_pictures() {
+    fn nvidia_talks_with_tools_and_pictures() {
         let first = sse(&[
             choice(json!({ "role": "assistant", "content": "" }), None),
             choice(json!({ "reasoning_content": "Ich " }), None),
@@ -1264,7 +1262,7 @@ mod tests {
         let last = sse(&[choice(json!({ "content": "Fertig" }), Some("stop"))]);
         let (url, rx) = server(vec![(200, SSE, first), (200, SSE, last)]);
         let o = api("nvidia", &url);
-        let p = params("moonshotai/kimi-k3.1-pro");
+        let p = params("nvidia/nemotron-3.5-super-vl-120b-a12b");
         let m = send(&o, &p).0.unwrap();
         assert_eq!(m.stop_reason.as_ref().unwrap().as_str(), "tool_use");
         assert_eq!((m.usage.input_tokens, m.usage.cache_read_input_tokens, m.usage.output_tokens), (800, Some(200), 50));
@@ -1277,7 +1275,7 @@ mod tests {
         let (head, b) = rx.recv().unwrap();
         assert!(head.starts_with("POST /v1/chat/completions "));
         assert!(head.to_lowercase().contains("authorization: bearer geheim-123"));
-        assert_eq!((b["model"].as_str(), b["reasoning_effort"].as_str(), b["stream"].as_bool()), (Some("moonshotai/kimi-k3.1-pro"), Some("low"), Some(true)));
+        assert_eq!((b["model"].as_str(), b["reasoning_effort"].as_str(), b["stream"].as_bool()), (Some("nvidia/nemotron-3.5-super-vl-120b-a12b"), Some("high"), Some(true)));
         assert_eq!(b["tools"].as_array().unwrap().len(), 1); // ohne Websuche
         assert!(b["messages"][0]["content"].as_str().unwrap().contains("Eine Websuche gibt es"));
         let user = &b["messages"][1]["content"];
@@ -1292,7 +1290,7 @@ mod tests {
         assert_eq!(images(&b["messages"][5]["content"]), 2);
     }
 
-    // Nemotron und Qwen steuern das Nachdenken anders als Kimi
+    // Nemotron bekommt nur die Stufen „low“ und „high“, bei Qwen lässt sich das Nachdenken nur abschalten
     #[test]
     fn nvidia_models_get_their_own_settings() {
         let body = |model: &str, e: EffortLevel| {
@@ -1469,7 +1467,7 @@ mod tests {
         // NVIDIA beendet die Verbindung ohne Abschluss: einmal wiederholen, dann melden
         let cut = sse(&[choice(json!({ "role": "assistant" }), None)]);
         let (url, _rx) = server(vec![(200, SSE, cut.clone()), (200, SSE, cut)]);
-        let (r, log) = send(&api("nvidia", &url), &params("moonshotai/kimi-k3.1-pro"));
+        let (r, log) = send(&api("nvidia", &url), &params("nvidia/nemotron-3.5-super-vl-120b-a12b"));
         let e = r.err().unwrap();
         assert_eq!((e.code.as_str(), e.provider.as_str(), log.len()), ("incomplete", "NVIDIA", 1));
     }
@@ -1478,7 +1476,7 @@ mod tests {
     fn fetches_a_queued_reply() {
         let done = json!({ "choices": [{ "message": { "role": "assistant", "content": "ok" }, "finish_reason": "stop" }], "usage": { "prompt_tokens": 5, "completion_tokens": 1 } });
         let (url, rx) = server(vec![(202, "nvcf-reqid: ab-1\r\n", String::new()), (200, "content-type: application/json\r\n", done.to_string())]);
-        assert_eq!(send(&api("nvidia", &url), &params("moonshotai/kimi-k3.1-pro")).0.unwrap().text(), "ok");
+        assert_eq!(send(&api("nvidia", &url), &params("nvidia/nemotron-3.5-super-vl-120b-a12b")).0.unwrap().text(), "ok");
         rx.recv().unwrap();
         assert!(rx.recv().unwrap().0.starts_with("GET /v1/status/ab-1 "));
     }

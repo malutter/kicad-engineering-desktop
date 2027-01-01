@@ -11,6 +11,7 @@
    2. Alle Symbolbibliotheken   (symbols\*.kicad_sym)  eintragen
    3. Alle Footprintbibliotheken (footprints\*.pretty) eintragen
       Name in KiCad = Dateiname ohne Endung, Pfad immer ${KICAD_LIBRARY}/...
+   4. Seiteneinstellungen im Schaltplan: Haken bei "Firma" zum Uebertragen auf andere Blaetter setzen
   Vorhandene Eintraege mit gleichem Namen werden ersetzt, alle anderen bleiben.
   Gibt es noch keine Bibliothekstabelle (KiCad nie gestartet), kommen die Standardbibliotheken von KiCad mit hinein.
   Von jeder geaenderten Datei wird vorher eine Sicherung (.bak) angelegt.
@@ -189,6 +190,40 @@ Update-LibTable "sym-lib-table" "sym_lib_table" "sym" $sym
 Write-Host ("[OK] {0} Symbolbibliotheken eingetragen: {1}" -f $sym.Count, (($sym | ForEach-Object { $_.Name }) -join ", ")) -ForegroundColor Green
 Update-LibTable "fp-lib-table" "fp_lib_table" "fp" $fp
 Write-Host ("[OK] {0} Footprintbibliotheken eingetragen: {1}" -f $fp.Count, (($fp | ForEach-Object { $_.Name }) -join ", ")) -ForegroundColor Green
+
+# ---- 4. Seiteneinstellungen im Schaltplan ------------------------------------
+# Nur dieser eine Wert wird im Text geaendert, damit alle anderen Einstellungen Zeichen fuer Zeichen gleich bleiben.
+function Set-CompanyExport([string]$Path) {
+    if (-not (Test-Path $Path)) {
+        # KiCad noch nie gestartet: fehlende Werte ergaenzt KiCad selbst, die Formatnummer 3 gilt fuer KiCad 9 und 10
+        Write-Utf8 $Path "{`n  `"meta`": {`n    `"filename`": `"eeschema.json`",`n    `"version`": 3`n  },`n  `"page_settings`": {`n    `"export_company`": true`n  }`n}`n"
+        return
+    }
+    $text = [IO.File]::ReadAllText($Path)
+    $s = $text | ConvertFrom-Json
+    if ($s -isnot [Management.Automation.PSCustomObject]) { throw "unbekannter Aufbau" }
+    if ($s.page_settings.export_company -eq $true) { return }
+    $key = [regex]'("export_company"\s*:\s*)(false|null)'
+    $block = [regex]'("page_settings"\s*:\s*\{)(\s*\})?'
+    if ($key.Matches($text).Count -eq 1) {
+        $new = $key.Replace($text, '${1}true')
+    } elseif ($block.Matches($text).Count -eq 1) {
+        $new = $block.Replace($text, { param($m) $m.Groups[1].Value + "`n    `"export_company`": true" + $(if ($m.Groups[2].Success) { "`n  }" } else { "," }) })
+    } else {
+        $rest = $text.Substring($text.IndexOf('{') + 1)
+        $new = "{`n  `"page_settings`": {`n    `"export_company`": true`n  }" + $(if ($rest.Trim() -eq '}') { "`n" } else { "," }) + $rest
+    }
+    if (($new | ConvertFrom-Json).page_settings.export_company -ne $true) { throw "Eintrag nicht gefunden" }
+    Copy-Item $Path "$Path.bak" -Force
+    Write-Utf8 $Path $new
+}
+try {
+    Set-CompanyExport (Join-Path $Cfg "eeschema.json")
+    Write-Host '[OK] Seiteneinstellungen: "Firma" wird auf andere Blaetter uebertragen' -ForegroundColor Green
+} catch {
+    # kein Grund zum Abbruch, die Bibliothek ist eingerichtet
+    Write-Host ('     Hinweis: Der Haken bei "Firma" in den Seiteneinstellungen wurde nicht gesetzt: ' + $_.Exception.Message) -ForegroundColor Yellow
+}
 
 # Git: Zeilenende-Warnungen ("LF will be replaced by CRLF") abschalten, die Git GUI als Fehler anzeigt
 $git = Get-Command git.exe -ErrorAction SilentlyContinue

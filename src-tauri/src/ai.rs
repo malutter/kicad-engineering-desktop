@@ -54,12 +54,11 @@ pub struct Model {
 }
 
 // Reihenfolge wie in den Einstellungen
-pub const MODELS: [Model; 16] = [
+pub const MODELS: [Model; 15] = [
     Model { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125, long: Some((100_000.0, 5.0)), provider: "claude" },
     Model { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", input: 2.0, output: 10.0, cache_read: 0.1, cache_write: 2.5, long: None, provider: "claude" },
     Model { id: "claude-opus-5-6", name: "Claude Opus 5.6", input: 4.0, output: 20.0, cache_read: 0.2, cache_write: 5.0, long: None, provider: "claude" },
-    // Kimi und Nemotron laufen bei NVIDIA über den kostenlosen Zugang zum Testen. Qwen4 bietet NVIDIA nur über Partner an, Preise dafür nennt es nicht.
-    Model { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "nvidia" },
+    // Nemotron läuft bei NVIDIA über den kostenlosen Zugang zum Testen. Qwen4 bietet NVIDIA nur über Partner an, Preise dafür nennt es nicht.
     Model { id: "nvidia/nemotron-3.5-super-vl-120b-a12b", name: "Nemotron 3.5 Super VL", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "nvidia" },
     Model { id: QWEN, name: "Qwen4 35B", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "nvidia" },
     Model { id: "mistral-5-flash", name: "Mistral 5 Flash", input: 0.21, output: 0.6, cache_read: 0.025, cache_write: 0.21, long: None, provider: "mistral" },
@@ -75,6 +74,7 @@ pub const MODELS: [Model; 16] = [
     Model { id: "gemma4:31b", name: "Gemma 4 31B (Ollama, lokal)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
     Model { id: "muse-glimmer-1.5:30b", name: "Muse Glimmer 1.5 (Ollama, lokal)", input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0, long: None, provider: "ollama" },
 ];
+const REMOVED: (&str, &str) = ("moonshotai/", "Kimi "); // mit 0.3.30 entferntes Modell: Anfang von Kennung und Name
 const OLD_UPLOAD: &str = "GitHubAutoUpload";
 const QWEN: &str = "qwen/qwen4-35b-a3b";
 const SEARCH_PRICE: f64 = 0.01; // US-Dollar je Websuche mit Claude; bei Gemini sind 5.000 im Monat frei, sie zählen nicht mit
@@ -137,6 +137,7 @@ fn clean_settings() {
     if env::get_setting(SET_MODEL).is_some_and(|id| !id.is_empty() && !MODELS.iter().any(|m| m.id == id)) {
         env::set_setting(SET_MODEL, DEFAULT.id);
     }
+    clean_usage(&usage_file());
 }
 
 fn amount(key: &str) -> Option<f64> {
@@ -289,10 +290,39 @@ fn change_usage(now: &str, f: impl FnOnce(&mut Usage)) {
     }
     f(&mut u);
     let _ = fs::create_dir_all(env::app_data_dir());
-    let tmp = usage_file().with_extension("json.neu");
-    if fs::write(&tmp, serde_json::to_string_pretty(&u).unwrap_or_default()).is_ok() {
-        let _ = fs::rename(&tmp, usage_file());
+    save_usage(&usage_file(), &u);
+}
+
+fn save_usage(file: &Path, u: &Usage) {
+    let tmp = file.with_extension("json.neu");
+    if fs::write(&tmp, serde_json::to_string_pretty(u).unwrap_or_default()).is_ok() {
+        let _ = fs::rename(&tmp, file);
     }
+}
+
+// Abfragen mit dem entfernten Modell aus der Kostenhistorie löschen. Waren andere Modelle beteiligt, bleibt die
+// Abfrage samt Kosten stehen und nur der Name verschwindet. Die Summen ändern sich nicht.
+fn clean_usage(file: &Path) {
+    let _g = USAGE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut u) = fs::read_to_string(file).ok().and_then(|t| serde_json::from_str::<Usage>(&t).ok()) else { return };
+    let old = |m: &String| m.starts_with(REMOVED.1);
+    let last = u.last_model.starts_with(REMOVED.0);
+    if !last && !u.history.iter().any(|e| e.models.iter().any(old)) {
+        return;
+    }
+    u.history.retain(|e| e.models.is_empty() || !e.models.iter().all(old));
+    for e in &mut u.history {
+        e.models.retain(|m| !old(m));
+    }
+    if last {
+        u.last_ok = String::new();
+        u.last_error = AiError::default();
+        u.last_error_at = String::new();
+        u.last_provider = String::new();
+        u.last_model = String::new();
+        u.last_secs = 0;
+    }
+    save_usage(file, &u);
 }
 
 fn cost_of(m: &Model, u: &anthropic::types::messages::Usage) -> Sum {
@@ -2300,5 +2330,32 @@ pub(crate) fn part_of_pdf(p: &Path, a: usize, b: usize) -> Result<(Vec<u8>, usiz
             return Err("Die Seite ist zu groß.".into());
         }
         b = a + (b - a) / 2;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_removed_model_leaves_the_history() {
+        let file = std::env::temp_dir().join(format!("ked_usage_{}.json", std::process::id()));
+        let entry = |part: &str, models: &[&str], usd: f64| Entry { part: part.into(), models: models.iter().map(|m| m.to_string()).collect(), sum: Sum { usd, ..Default::default() }, ..Default::default() };
+        let mut u = Usage { month: "12.2026".into(), total: Sum { usd: 0.5, requests: 9, ..Default::default() }, last_model: "moonshotai/kimi-k3.1-pro".into(), last_provider: "nvidia".into(), last_ok: "01.01.2027".into(), ..Default::default() };
+        u.history = vec![entry("A", &["Kimi K3.1 Pro"], 0.0), entry("B", &["Claude Haiku 5.5", "Kimi K3.1 Pro"], 0.2), entry("C", &["Nemotron 3.5 Super VL"], 0.0), entry("D", &[], 0.0)];
+        save_usage(&file, &u);
+        clean_usage(&file);
+        let text = fs::read_to_string(&file).unwrap();
+        let n: Usage = serde_json::from_str(&text).unwrap();
+        assert!(!text.to_lowercase().contains("kimi"));
+        let left: Vec<_> = n.history.iter().map(|e| (e.part.as_str(), e.models.join(","), e.sum.usd)).collect();
+        assert_eq!(left, [("B", "Claude Haiku 5.5".to_string(), 0.2), ("C", "Nemotron 3.5 Super VL".to_string(), 0.0), ("D", String::new(), 0.0)]);
+        assert_eq!((n.total.usd, n.total.requests, n.month.as_str(), n.last_ok.as_str(), n.last_model.as_str()), (0.5, 9, "12.2026", "", ""));
+        // ohne Treffer bleibt die Datei unberührt
+        let other = text.replace('\n', "\n ");
+        fs::write(&file, &other).unwrap();
+        clean_usage(&file);
+        assert_eq!(fs::read_to_string(&file).unwrap(), other);
+        let _ = fs::remove_file(&file);
     }
 }

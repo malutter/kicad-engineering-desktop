@@ -10,9 +10,9 @@ const AI_ENTER = [
 const AI_PROVIDERS = {
   claude: { name: 'Claude', key: 'https://platform.claude.com/settings/keys', bill: ['Abrechnung öffnen', 'https://platform.claude.com/settings/billing'], hint: 'sk-ant-…', pay: 'Bezahlt wird über das Nutzungsguthaben des Kontos bei Claude.' },
   nvidia: {
-    name: 'NVIDIA', key: 'https://build.nvidia.com/moonshotai/kimi-k3_1-pro', hint: 'nvapi-…', pay: 'Der Zugang bei NVIDIA ist kostenlos und zum Testen gedacht.',
+    name: 'NVIDIA', key: 'https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b', hint: 'nvapi-…', pay: 'Der Zugang bei NVIDIA ist kostenlos und zum Testen gedacht.',
     guide: [
-      ['Bei NVIDIA anmelden oder ein kostenloses Entwicklerkonto anlegen. NVIDIA verlangt dafür eine bestätigte Telefonnummer.', 'Kimi K3.1 Pro bei NVIDIA öffnen', 'https://build.nvidia.com/moonshotai/kimi-k3_1-pro'],
+      ['Bei NVIDIA anmelden oder ein kostenloses Entwicklerkonto anlegen. NVIDIA verlangt dafür eine bestätigte Telefonnummer.', 'Nemotron 3.5 Super VL bei NVIDIA öffnen', 'https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b'],
       ['Dort auf „Generate API Key“ klicken und den Schlüssel kopieren.'],
       ...AI_ENTER,
     ],
@@ -64,7 +64,7 @@ const AI_MODELS = {
   'nvidia/nemotron-3.5-super-vl-120b-a12b': {
     key: 'https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b',
     guide: nvidiaGuide('Nemotron 3.5 Super VL', 'https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b'),
-    note: 'Nemotron antwortet meist schneller als Kimi, liest Datenblätter aber weniger genau. Es eignet sich eher für einfache Bauteile als für ICs. Seit Dezember 2026 lehnt NVIDIA viele Anfragen mit Bildern ab. Das Programm versucht es dann nur mit dem Text des Datenblatts.',
+    note: 'Nemotron liest Datenblätter nicht immer genau. Es eignet sich eher für einfache Bauteile als für ICs. Seit Dezember 2026 lehnt NVIDIA viele Anfragen mit Bildern ab. Das Programm versucht es dann nur mit dem Text des Datenblatts.',
   },
   'qwen/qwen4-35b-a3b': {
     key: 'https://build.nvidia.com/qwen/qwen4-35b-a3b', price: 'nicht kostenlos bei NVIDIA, Kosten werden nicht gezählt',
@@ -87,7 +87,7 @@ const AI_FREE = [
   ['qwen4:35b-a3b', 'Qwen4 35B mit Ollama, lokal auf dem eigenen PC', 'keine Limits, Download etwa 37 GB, Grafikkarte mit 24 GB empfohlen', 'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.'],
   ['muse-glimmer-1.5:30b', 'Muse Glimmer 1.5 mit Ollama, lokal auf dem eigenen PC', 'keine Limits, Download etwa 19 GB, Grafikkarte mit 24 GB empfohlen', 'Ohne Konto und Schlüssel. Datenblätter und Eingaben bleiben auf dem PC.'],
   ['gemini-helium', 'Gemini über Google AI Studio', 'wenige Anfragen pro Minute und Tag', 'Laut Google dürfen Programme für Nutzer im EWR, in der Schweiz und in Großbritannien nur den bezahlten Zugang verwenden. Ob das auch mit eigenem Schlüssel gilt, ist unklar.'],
-  ['nvidia/nemotron-3.5-super-vl-120b-a12b', 'Nemotron und Kimi bei NVIDIA', 'nur zum Testen gedacht, oft ausgelastet', 'Derzeit unzuverlässig: NVIDIA lehnt viele Anfragen mit Bildern ab, dann fehlen die Zeichnungen aus dem Datenblatt.'],
+  ['nvidia/nemotron-3.5-super-vl-120b-a12b', 'Nemotron bei NVIDIA', 'nur zum Testen gedacht, oft ausgelastet', 'Derzeit unzuverlässig: NVIDIA lehnt viele Anfragen mit Bildern ab, dann fehlen die Zeichnungen aus dem Datenblatt.'],
 ];
 const AI_TEST_MAX = 120, AI_TEST_LOCAL = 300; // Sekunden, wie TEST_MAX und TEST_LOCAL in src-tauri/src/ai.rs
 const AI_FILES = ['pdf', 'png', 'jpg', 'jpeg', 'txt', 'md', 'csv'], AI_FILES_MAX = 8; // eigene Dateien, wie in src-tauri/src/aiown.rs

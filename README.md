@@ -12,14 +12,13 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.29
+## What's new in 0.3.30
 
-- **Price check in the background:** a new switch under *Settings → Check prices automatically* starts due and missed
-  checks without asking. A short message appears when the check has finished.
-- **Short links:** long web addresses, such as datasheet links, are shown as `ti.com/…/lm358.pdf`. A click opens the full
-  address.
-- **Drawing sheet:** the program includes the sheet *Standard_Frame*. If the library does not have it, it is added when you
-  create a project.
+- **Company on other sheets:** *Set up KiCad* now ticks the box that copies the *Company* entry of the title block to the
+  other sheets. On a PC that is already set up, run *Tools → Set up KiCad* once.
+- **Kimi removed:** Kimi K3.1 Pro is no longer available as an AI model. If it was selected, the program switches to
+  Claude Haiku 5.5, which needs its own API key and usage credit. Old requests made only with Kimi are deleted from the
+  cost history.
 
 ## Getting started
 
@@ -165,7 +164,7 @@ New projects and revisions get this layout:
 | Generate pick & place | `production\bestueckung\`, general or JLCPCB format |
 | Check project | Traffic light for ERC, DRC, LCSC numbers, prices, stock and cost (HTML report in `.misc`). Parts without an LCSC number, price or supplier stock show yellow. |
 | Check prices & stock | Updates price, stock and status from LCSC (and Mouser) for all parts, part groups or single parts. With Mouser switched on, this includes parts without an LCSC number that have an MPN. |
-| Set up KiCad | Registers the library, templates and `KICAD_LIBRARY` in KiCad. Runs by itself at the start if the library is not registered yet, and after a new library was created in the program. If KiCad is open, it waits until KiCad has been closed. |
+| Set up KiCad | Registers the library, templates and `KICAD_LIBRARY` in KiCad. In the page settings of the schematic editor, it ticks the box that copies *Company* to other sheets; KiCad copies the entry to the existing sheets when you click OK there. Other KiCad settings stay as they are. Runs by itself at the start if the library is not registered yet, and after a new library was created in the program. If KiCad is open, it waits until KiCad has been closed. |
 
 Tips:
 
@@ -258,9 +257,8 @@ This needs an API key for the selected model, except for models that run on your
 | Model | API key | Cost |
 |---|---|---|
 | Claude Haiku, Sonnet, Opus | [Claude Console](https://platform.claude.com/settings/keys) | Needs usage credit |
-| Kimi K3.1 Pro | [NVIDIA](https://build.nvidia.com/moonshotai/kimi-k3_1-pro), developer account with a verified phone number | Free, often busy |
-| Nemotron 3.5 Super VL | [NVIDIA](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b), same key as for Kimi | Free, usually faster than Kimi but less accurate with datasheets |
-| Qwen4 35B | [NVIDIA](https://build.nvidia.com/qwen/qwen4-35b-a3b), same key as for Kimi | Not free at NVIDIA; the account needs access to this model. The program does not count the cost. |
+| Nemotron 3.5 Super VL | [NVIDIA](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b), developer account with a verified phone number | Free, often busy, not always accurate with datasheets |
+| Qwen4 35B | [NVIDIA](https://build.nvidia.com/qwen/qwen4-35b-a3b), same key as for Nemotron | Not free at NVIDIA; the account needs access to this model. The program does not count the cost. |
 | Muse Glimmer 1.5 | [OpenRouter](https://openrouter.ai/settings/keys) | Needs [credits](https://openrouter.ai/settings/credits). OpenRouter forwards requests to one of several providers; the program uses the highest of their prices for its estimate, $0.30 / $1.20 per million input / output tokens (December 2026). |
 | Gemma 4 12B or 31B, Ministral 3 14B, Qwen3-VL 8B, Qwen4 35B, Muse Glimmer 1.5 (Ollama, local) | None, runs on your own PC | Free, no limits |
 | Mistral 5 Flash | [Mistral Console](https://console.mistral.ai/api-keys) | Needs [credits](https://admin.mistral.ai/organization/billing) |
@@ -283,7 +281,7 @@ search, the program continues without it.
 | [Qwen4 35B](https://ollama.com/library/qwen4:35b-a3b) on your own PC with Ollama | None | As above, with `ollama pull qwen4:35b-a3b` (about 37 GB, graphics card with 24 GB of memory recommended). Needs Ollama 0.40.21 or newer. About 21 GB are in memory while the model runs. |
 | [Muse Glimmer 1.5](https://ollama.com/library/muse-glimmer-1.5:30b) on your own PC with Ollama | None | As above, with `ollama pull muse-glimmer-1.5:30b` (about 19 GB, graphics card with 24 GB of memory recommended). Needs Ollama 0.40.25 or newer. With this version, some users report errors with images and crashes on cards with 16 GB. |
 | Gemini through [Google AI Studio](https://aistudio.google.com/apikey) | A few requests per minute and day | According to the [terms of Google](https://ai.google.dev/gemini-api/terms), programs for users in the EEA, Switzerland and the UK may only use paid access. Whether this also applies with your own key is unclear. |
-| Nemotron and Kimi at [NVIDIA](https://build.nvidia.com/) | For testing only, often busy | Since December 2026, NVIDIA has rejected many requests with images. The AI then only gets the text of the datasheet, without drawings. |
+| Nemotron at [NVIDIA](https://build.nvidia.com/) | For testing only, often busy | Since December 2026, NVIDIA has rejected many requests with images. The AI then only gets the text of the datasheet, without drawings. |
 
 If Ollama does not respond, the program starts its server in the background, without a window and without a tray
 icon. The program does not close Ollama, so other programs can keep using it. The model only uses graphics memory and
