@@ -1051,3 +1051,17 @@ I18N.build({
   'Bauteile mit behaltenen Preisen und Lagerbeständen: {0}': 'Parts that kept their prices and stock: {0}',
   'GitHub enthält keine Preise und Lagerbestände. Für neue Bauteile trägt „Preise & Lager prüfen“ sie ein.': 'GitHub has no prices and stock. “Check prices & stock” fills them in for new parts.',
 });
+
+// Ergänzungen 0.3.29: Preisprüfung im Hintergrund, Zeichnungsrahmen
+I18N.build({
+  'Hintergrund:': 'Background:',
+  'Im Hintergrund automatisch starten': 'Start automatically in the background',
+  'Eine fällige oder verpasste Prüfung startet ohne Nachfrage und ohne Fenster. Am Ende erscheint nur eine kurze Meldung. Ist KiCad geöffnet, werden die Preise trotzdem eingetragen, danach in KiCad die Bibliotheken neu laden. Solange die Prüfung läuft, lassen sich keine Bauteile speichern. Wird das Fenster vorher geschlossen, wird sie verworfen.': 'A due or missed check starts without asking and without a window. Only a short message appears at the end. If KiCad is open, the prices are entered anyway; reload the libraries in KiCad afterwards. Parts cannot be saved while the check is running. If the window is closed before it has finished, the check is discarded.',
+  'Automatische Preisprüfung startet im Hintergrund': 'Automatic price check is starting in the background',
+  'Automatische Preisprüfung': 'Automatic price check',
+  'Automatische Preisprüfung: Preise und Lagerbestand aktualisiert': 'Automatic price check: prices and stock updated',
+  'Automatische Preisprüfung: neuer Bericht erstellt': 'Automatic price check: new report created',
+  'Automatische Preisprüfung fehlgeschlagen, Details unter Werkzeuge': 'Automatic price check failed, details under Tools',
+  'KiCad ist geöffnet: dort die Bibliotheken neu laden': 'KiCad is open: reload the libraries there',
+  'Der Zeichnungsrahmen fehlt in der Bibliothek und konnte nicht ergänzt werden:': 'The drawing sheet is missing in the library and could not be added:',
+});

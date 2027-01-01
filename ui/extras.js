@@ -629,10 +629,16 @@ const SettingsPage = {
         toast(on ? 'Automatische Preisprüfung eingeschaltet' : 'Automatische Preisprüfung ausgeschaltet');
         await autoPrices(card);             // nur diese Karte neu zeichnen
       };
+      const hint = h('<div class="hint-text">Eine fällige oder verpasste Prüfung startet ohne Nachfrage und ohne Fenster. Am Ende erscheint nur eine kurze Meldung. Ist KiCad geöffnet, werden die Preise trotzdem eingetragen, danach in KiCad die Bibliotheken neu laden. Solange die Prüfung läuft, lassen sich keine Bauteile speichern. Wird das Fenster vorher geschlossen, wird sie verworfen.</div>');
+      const hintAsk = h('<div class="hint-text">Ist das Programm zur geplanten Zeit geöffnet, startet die Prüfung von selbst im Reiter Werkzeuge. War es geschlossen, fragt es beim nächsten Start, ob die Preise jetzt aktualisiert werden sollen. Wird das Fenster während der Prüfung geschlossen, wird sie verworfen – in der Bibliothek ändert sich dann nichts.</div>');
+      const bgHint = () => { hint.hidden = !cfg.bg; hintAsk.hidden = cfg.bg; };
+      bgHint();
       const card = sec('Preise automatisch prüfen', 'im Programm, wie „Werkzeuge → Preise & Lager prüfen“', [
         group(srow('Status:', next ? [state, say('nächste Prüfung: ' + AutoPrices.fmt(next))] : state, onOff)),
-        group(wide(srow('Häufigkeit:', freq)), srow('Wann:', [day, time], timeBtn)),
-        h('<div class="hint-text">Ist das Programm zur geplanten Zeit geöffnet, startet die Prüfung von selbst im Reiter Werkzeuge. War es geschlossen, fragt es beim nächsten Start, ob die Preise jetzt aktualisiert werden sollen. Wird das Fenster während der Prüfung geschlossen, wird sie verworfen – in der Bibliothek ändert sich dann nichts.</div>'),
+        group(wide(srow('Häufigkeit:', freq)), srow('Wann:', [day, time], timeBtn),
+          srow('Hintergrund:', chk('Im Hintergrund automatisch starten', cfg.bg, v => { cfg.bg = v; Settings.set('TauriAutoBackground', v ? '1' : '0'); bgHint(); }))),
+        hint,
+        hintAsk,
       ], old);
     };
     await autoPrices();
@@ -842,6 +848,7 @@ const AutoPrices = {
       daily: (await g('TauriAutoFreq', 'weekly')) === 'daily',
       day: await g('TauriAutoDay', 'MON'),
       time: await g('TauriAutoTime', '07:30'),
+      bg: (await g('TauriAutoBackground', '0')) === '1',     // ohne Nachfrage und ohne Fenster
       handled: +(await g('TauriAutoHandled', '0')) || 0,     // letzter geplanter Zeitpunkt, der erledigt/abgelehnt ist
     };
   },
@@ -901,6 +908,13 @@ const AutoPrices = {
     if (Tools.running) return;                // später noch einmal
     // leere Bibliothek: nichts zu prüfen, also weder nachfragen noch einen Bericht anlegen
     if (!Parts.all.some(priceable)) { await Settings.set('TauriAutoHandled', String(due)); return; }
+    if (c.bg) {
+      // im Hintergrund: geplante und verpasste Prüfungen gleich starten
+      await Settings.set('TauriAutoHandled', String(due));
+      toast('Automatische Preisprüfung startet im Hintergrund');
+      Tools.autoPrices(true);
+      return;
+    }
     if (!atStart) {
       // Programm ist offen: Prüfung zur geplanten Zeit selbst starten
       await Settings.set('TauriAutoHandled', String(due));

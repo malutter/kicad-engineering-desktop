@@ -12,14 +12,14 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.28
+## What's new in 0.3.29
 
-- **Muse Glimmer 1.5:** new AI model, online through OpenRouter with your own API key or locally with Ollama.
-- **Prices and stock:** parts keep them when you load the library from GitHub, with *Merge* and with *Replace*.
-- **Graphics card:** the warning for local AI models no longer counts a card twice when a virtual display is active, for
-  example with Remote Desktop.
-- **Sidebar animation:** it starts again by itself if it stopped. If Windows has turned animation effects off, the settings
-  say so.
+- **Price check in the background:** a new switch under *Settings → Check prices automatically* starts due and missed
+  checks without asking. A short message appears when the check has finished.
+- **Short links:** long web addresses, such as datasheet links, are shown as `ti.com/…/lm358.pdf`. A click opens the full
+  address.
+- **Drawing sheet:** the program includes the sheet *Standard_Frame*. If the library does not have it, it is added when you
+  create a project.
 
 ## Getting started
 
@@ -148,6 +148,9 @@ New projects and revisions get this layout:
 └── .misc        check report and everything else
 ```
 
+- New projects use the template `templates\Standard` of the library and the drawing sheet
+  `drawing_sheets\Standard_Frame.kicad_wks` for schematic and board. If the sheet is missing in the library, the program
+  adds it; an existing one is not changed. If the template names a different sheet, that one is used.
 - Revisions are numbered `01`, `02`, …. *New revision* copies the latest state.
 - Older projects can be moved to this layout with *Convert …*.
 - *Clean up project* (right-click) moves generated files to the Recycle Bin.
@@ -448,7 +451,7 @@ Symbols, footprints, 3D models, datasheets, templates and drawing sheets are upl
 | Folders | Library and project folder |
 | Appearance | Colors, scaling, sidebar animation (see [Appearance](#appearance)) |
 | Prices and stock | Price break (quantity the prices apply to; a change updates all parts), critical stock level (red below it), both 100 after a new installation; Mouser on/off, Mouser API key |
-| Check prices automatically | Daily or weekly at a set time |
+| Check prices automatically | Daily or weekly at a set time. If the program was closed at that time, it asks at the next start. With *Start automatically in the background*, it starts without asking, stays on the current page and shows only short messages. If KiCad is open, the prices are entered anyway; reload the libraries in KiCad afterwards. Parts cannot be saved while a check is running. |
 | AI access | Model, overview of the API keys of all providers including Mouser (stored encrypted on this PC, only the last four characters are shown), setup guide for the models from other providers, comparison of the free models, cost limit per part, amount from which the program asks first, connection check with waiting time (up to 2 minutes, with Ollama up to 5 minutes, can be cancelled), usage and estimated cost of this program, cost history of up to 500 requests, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
 | Library on GitHub | Load a library from a link, sign in to GitHub, compare with GitHub, upload the local library, create a repository for it (see [Library on GitHub](#library-on-github)) |
 | Version | Installed and latest version, check at start, *Check for updates* |

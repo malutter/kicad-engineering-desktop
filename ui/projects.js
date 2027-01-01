@@ -911,12 +911,16 @@ const Projects = {
     });
     if (!v) return;
     try {
+      // Zeichnungsrahmen fehlt in der Bibliothek: ergänzen, sonst zeigt KiCad seinen eigenen
+      let frameError = '';
+      if (App.lib) await invoke('ensure_frame', { lib: App.lib }).catch(e => { frameError = String(e); });
       const pro = await invoke('new_project', { parent, name: v.name.trim(), lib: App.lib, today: today() });
       await this.refreshNode(parent);
       await this.navigateTo(P.dir(pro));
       const i = this.entries.findIndex(e => P.same(e.path, pro));
       if (i >= 0) this.selectOnly(i);
       toast('Projekt „' + v.name.trim() + '“ angelegt');
+      if (frameError) await msg.warn('Der Zeichnungsrahmen fehlt in der Bibliothek und konnte nicht ergänzt werden:\n' + frameError);
       if (v.open) this.runKiCad('kicad', [pro]);
     } catch (e) { msg.warn('Das Projekt konnte nicht angelegt werden:\n' + e); }
   },

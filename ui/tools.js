@@ -619,7 +619,8 @@ const Tools = {
       if (partial) { partial = false; o = {}; }
       if (running.length) extra.push(['-Ja']);
     }
-    let nicht = !this.v.eintragen && !newTier && !o.quiet;
+    let nicht = !this.v.eintragen && !newTier && (!o.quiet || !!o.bg);
+    if (o.bg && !nicht) extra.push(['-Ja']);      // im Hintergrund nie nachfragen, auch wenn KiCad erst während der Prüfung geöffnet wird
     if (newTier && running.length && !extra.length) {
       const ok = await dialog({
         kind: 'question', title: 'KiCad ist geöffnet',
@@ -628,7 +629,7 @@ const Tools = {
       });
       if (!ok) return;
       extra.push(['-Ja']);
-    } else if (!newTier && !nicht && running.length) {
+    } else if (!newTier && !nicht && running.length && !o.bg) {
       const r = await dialog({
         kind: 'question', title: 'KiCad ist geöffnet',
         text: 'Sollen die neuen Preise und Lagerbestände trotzdem in die Bibliothek eingetragen werden?\n\nDanach in KiCad die Bibliotheken neu laden.',
@@ -646,8 +647,8 @@ const Tools = {
     // Auswahl als Umgebungsvariable (eine Zeile je Bibliothek bzw. Bauteil), Symbolnamen können Sonderzeichen enthalten
     if (partial && scope === 'libs') envs.KED_PRICE_LIBS = [...this.v.priceLibs].join('\n');
     else if (partial) envs.KED_PRICE_PARTS = keys.join('\n');
-    if (this.v.mouser) {
-      let key = await invoke('get_secret', { key: 'MouserApiKey' });
+    let key = this.v.mouser ? await invoke('get_secret', { key: 'MouserApiKey' }) : '';
+    if (this.v.mouser && (key || !o.bg)) {       // im Hintergrund ohne Key: nur LCSC, nicht nach dem Key fragen
       if (!key) {
         await msg.info('Für die Mouser-Abfrage fehlt noch der API-Key. Bitte im nächsten Fenster eintragen (oder das Häkchen bei Mouser entfernen).');
         if (!await this.editMouserKey()) return;
@@ -677,7 +678,7 @@ const Tools = {
           ['Bericht', r ? r.path : App.logDir]],
         file: r ? r.path : null, fileLabel: 'Bericht öffnen', openFile: shown ? showReport : null,
       };
-    }, o.quiet);
+    }, o.quiet, o.bg ? { write: !nicht } : null);
     if (!started && newTier) await this.settlePriceQty(menge);
     return started;
   },
@@ -734,11 +735,13 @@ const Tools = {
   // info(): liefert nach dem Lauf die Angaben für das Ergebnisfenster ({lines:[[Bezeichnung, Wert]], folder, file, url})
   // Liefert true, wenn das Werkzeug gestartet ist.
   // quiet: Name für die Meldung am Ende; der Reiter wird nicht gewechselt und es erscheint kein Ergebnisfenster (nur bei Fehlern)
-  async run(title, script, args, after, envs, info, quiet) {
+  // bg: läuft ganz im Hintergrund, auch Fehler erscheinen nur als kurze Meldung ({ write } = Preise werden in die Bibliothek eingetragen)
+  async run(title, script, args, after, envs, info, quiet, bg) {
     if (this.running) { msg.info('Es läuft bereits: ' + this.runTitle); return; }
     this.resultInfo = info || null;
     if (!App.scriptsDir) { msg.error('Die Skripte sind nicht verfügbar.' + (App.scriptsError ? '\n\n' + App.scriptsError : '')); return; }
     this.quiet = quiet || '';
+    this.bg = bg || null;
     if (!quiet) App.go('tools');
     $('#log').innerHTML = '';
     this.plain = '';
@@ -748,7 +751,7 @@ const Tools = {
     this.stopRequested = false;
     this.exitNote = '';
     this.runStart = Date.now();
-    sessionStorage.setItem('KedRun', JSON.stringify({ title, quiet: this.quiet, start: this.runStart, menge: this.pendingQty || 0 }));
+    sessionStorage.setItem('KedRun', JSON.stringify({ title, quiet: this.quiet, bg: this.bg, start: this.runStart, menge: this.pendingQty || 0 }));
     const d = new Date();
     this.append('Cyan', `== ${title}   ${today()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())} ==\n\n`);
     this.setRunning(true);
@@ -757,7 +760,8 @@ const Tools = {
       return true;
     } catch (e) {
       this.append('Red', 'FEHLER beim Start: ' + e + '\n');
-      if (quiet) msg.error('FEHLER beim Start: ' + e);
+      if (bg) this.bgFailed();
+      else if (quiet) msg.error('FEHLER beim Start: ' + e);
       this.after = null;
       this.setRunning(false);
       return false;
@@ -772,6 +776,7 @@ const Tools = {
     try { r = JSON.parse(sessionStorage.getItem('KedRun')) || {}; } catch { /* ohne Angaben */ }
     this.runTitle = r.title || 'Werkzeug';
     this.quiet = r.quiet || '';
+    this.bg = r.bg || null;
     this.runStart = r.start || Date.now();
     this.pendingQty = r.menge || 0;
     this.after = async () => { Hist.data = null; await App.refreshAll(); if (r.menge) await this.settlePriceQty(r.menge); };
@@ -795,8 +800,10 @@ const Tools = {
   },
 
   // automatische Preisprüfung: wie „Preise & Lager prüfen“, ohne den Bericht im Browser zu öffnen
-  async autoPrices() {
+  // bg: im Hintergrund, ohne Wechsel zu „Werkzeuge“ und ohne Fenster (Rückfragen, Ergebnis, Fehler), nur kurze Meldungen
+  async autoPrices(bg) {
     if (this.running) return;
+    if (bg) return this.doPrices({ all: true, quiet: 'Automatische Preisprüfung', bg: true });
     App.go('tools');
     this.show('Preise & Lager prüfen');
     const kb = this.v.browser;
@@ -829,7 +836,7 @@ const Tools = {
     // Webadressen anklickbar machen
     const parts = text.split(/(https?:\/\/[^\s"'<>]+)/g);
     parts.forEach((p, i) => {
-      if (i % 2) { const a = document.createElement('a'); a.textContent = p; a.href = '#'; a.onclick = e => { e.preventDefault(); openPath(p); }; span.appendChild(a); }
+      if (i % 2) { const a = document.createElement('a'); a.textContent = shortUrl(p, 60); a.title = p; a.href = '#'; a.onclick = e => { e.preventDefault(); openPath(p); }; span.appendChild(a); }
       else if (p) span.appendChild(document.createTextNode(p));
     });
     log.appendChild(span);
@@ -883,13 +890,19 @@ const Tools = {
       dialog({ kind: 'warning', title: 'Abgebrochen', html: `„${esc(this.runTitle)}“ wurde abgebrochen. Bereits erzeugte Dateien können unvollständig sein.${note}` });
       return;
     }
+    if (err && this.bg) { this.bgFailed(); return; }
     if (err) {
       const proj = inf && inf.lines ? inf.lines.filter(l => l[0] === 'Projekt') : [];
       dialog({ kind: 'error', title: 'Mit Fehlern beendet', html: `„${esc(this.runTitle)}“ ist mit Fehlern beendet.${table(proj)}<div class="muted" style="margin-top:8px">Die Details stehen im Protokoll unter Werkzeuge.</div>${note}` });
       return;
     }
-    if (this.quiet) { const t2 = `${this.quiet}: Preise und Lagerbestand aktualisiert`; status(t2); toast(t2); return; }
+    if (this.quiet) { const t2 = this.bg && !this.bg.write ? `${this.quiet}: neuer Bericht erstellt` : `${this.quiet}: Preise und Lagerbestand aktualisiert`; status(t2); toast(t2); if (this.bg && this.bg.write && (await invoke('running_kicad').catch(() => [])).length) toast('KiCad ist geöffnet: dort die Bibliotheken neu laden'); return; }
     this.showResult(inf);
+  },
+  bgFailed() {
+    const t = 'Automatische Preisprüfung fehlgeschlagen, Details unter Werkzeuge';
+    status(t);
+    toast(t, true);
   },
 
   async showResult(inf) {

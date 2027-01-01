@@ -342,7 +342,48 @@ try {
 
 // ------------------------------------------------------------------ neues KiCad-Projekt
 const FALLBACK_PRO: &str = "{\n  \"meta\": {\n    \"filename\": \"${NAME}.kicad_pro\",\n    \"version\": 3\n  },\n  \"pcbnew\": {\n    \"page_layout_descr_file\": \"${KICAD_LIBRARY}/drawing_sheets/Standard_Frame.kicad_wks\"\n  },\n  \"schematic\": {\n    \"page_layout_descr_file\": \"${KICAD_LIBRARY}/drawing_sheets/Standard_Frame.kicad_wks\"\n  },\n  \"sheets\": [],\n  \"text_variables\": {}\n}\n";
-const FALLBACK_SCH: &str = "(kicad_sch\n\t(version 20250114)\n\t(generator \"eeschema\")\n\t(generator_version \"9.0\")\n\t(uuid \"00000000-0000-0000-0000-000000000000\")\n\t(paper \"A4\")\n\t(title_block\n\t\t(title \"Titel\")\n\t\t(date \"TT.MM.JJJJ\")\n\t)\n\t(lib_symbols)\n\t(sheet_instances\n\t\t(path \"/\"\n\t\t\t(page \"1\")\n\t\t)\n\t)\n\t(embedded_fonts no)\n)\n";
+const FALLBACK_SCH: &str = "(kicad_sch\n\t(version 20250114)\n\t(generator \"eeschema\")\n\t(generator_version \"9.0\")\n\t(uuid \"00000000-0000-0000-0000-000000000000\")\n\t(paper \"A4\")\n\t(title_block\n\t\t(title \"Titel\")\n\t\t(date \"TT.MM.JJJJ\")\n\t\t(company \"Firma\")\n\t\t(comment 1 \"Gezeichnet (Name)\")\n\t\t(comment 2 \"Geprüft (Name)\")\n\t\t(comment 3 \"Freigegeben (Name)\")\n\t\t(comment 4 \"Kurzbeschreibung dieses Blatts\")\n\t\t(comment 5 \"Standard\")\n\t)\n\t(lib_symbols)\n\t(sheet_instances\n\t\t(path \"/\"\n\t\t\t(page \"1\")\n\t\t)\n\t)\n\t(embedded_fonts no)\n)\n";
+
+// Zeichnungsrahmen, auf den neue Projekte verweisen; im Programm enthalten, falls er in der Bibliothek fehlt
+const FRAME: &str = include_str!("../assets/Standard_Frame.kicad_wks");
+const FRAME_REF: &str = "${KICAD_LIBRARY}/drawing_sheets/Standard_Frame.kicad_wks";
+
+// fehlt der Rahmen in der Bibliothek, wird er angelegt (true); ein vorhandener bleibt unverändert
+pub fn ensure_frame(lib: &Path) -> Result<bool, String> {
+    if !lib.is_dir() {
+        return Err(format!("Ordner nicht gefunden: {}", lib.to_string_lossy()));
+    }
+    let f = lib.join("drawing_sheets").join("Standard_Frame.kicad_wks");
+    if f.exists() {
+        return Ok(false);
+    }
+    fs::create_dir_all(lib.join("drawing_sheets")).map_err(|e| e.to_string())?;
+    fs::write(&f, FRAME).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+// Vorlage ohne Rahmen für Schaltplan oder Leiterplatte: den Standardrahmen eintragen, einen anderen Rahmen behalten
+fn with_frame(pro: &str) -> String {
+    let mut j: serde_json::Value = match serde_json::from_str(pro) {
+        Ok(j) => j,
+        Err(_) => return pro.to_string(),
+    };
+    let mut changed = false;
+    if let Some(root) = j.as_object_mut() {
+        for k in ["schematic", "pcbnew"] {
+            if let Some(o) = root.entry(k).or_insert_with(|| serde_json::json!({})).as_object_mut() {
+                if o.get("page_layout_descr_file").and_then(|v| v.as_str()).unwrap_or("").trim().is_empty() {
+                    o.insert("page_layout_descr_file".into(), FRAME_REF.into());
+                    changed = true;
+                }
+            }
+        }
+    }
+    if !changed {
+        return pro.to_string();
+    }
+    serde_json::to_string_pretty(&j).map(|t| t + "\n").unwrap_or_else(|_| pro.to_string())
+}
 
 // einfache Zufalls-UUID (v4) ohne zusätzliche Bibliothek
 pub(crate) fn new_uuid() -> String {
@@ -439,6 +480,9 @@ pub fn new_project(parent: &str, name: &str, template_dir: Option<&str>, today: 
                 .replace(&format!("{}.kicad_prl", tpl_name), &format!("{}.kicad_prl", name));
         }
         t = t.replace("${NAME}", name);
+        if ext == ".kicad_pro" {
+            t = with_frame(&t);
+        }
         if ext == ".kicad_sch" {
             t = replace_uuids(&t);
             t = t.replace("(title \"Titel\")", &format!("(title \"{}\")", name.replace('"', "'")));
@@ -528,4 +572,48 @@ pub fn run_kicad(tool: &str, files: &[String]) -> Result<(), String> {
 
 pub fn start_program(exe: &str) -> Result<(), String> {
     Command::new(exe).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("ked_frame_{}_{}", name, new_uuid()));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn frame_is_added_only_if_missing() {
+        let d = temp("lib");
+        let f = d.join("drawing_sheets").join("Standard_Frame.kicad_wks");
+        assert_eq!(ensure_frame(&d), Ok(true));
+        assert!(fs::read_to_string(&f).unwrap().contains("KiCad Engineering"));
+        fs::write(&f, "eigener").unwrap();
+        assert_eq!(ensure_frame(&d), Ok(false));
+        assert_eq!(fs::read_to_string(&f).unwrap(), "eigener");
+        assert!(ensure_frame(&d.join("fehlt")).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn new_projects_use_the_frame() {
+        let d = temp("pro");
+        let frames = |p: &str| {
+            let j: serde_json::Value = serde_json::from_str(&fs::read_to_string(p).unwrap()).unwrap();
+            ["schematic", "pcbnew"].map(|k| j[k]["page_layout_descr_file"].as_str().unwrap_or("").to_string())
+        };
+        // ohne Vorlage
+        let p = new_project(&d.to_string_lossy(), "A", None, "01.01.2027").unwrap();
+        assert_eq!(frames(&p), [FRAME_REF, FRAME_REF]);
+        // Vorlage: fehlender Eintrag wird ergänzt, ein eigener Rahmen bleibt
+        let t = d.join("Standard");
+        fs::create_dir_all(&t).unwrap();
+        fs::write(t.join("Standard.kicad_sch"), FALLBACK_SCH).unwrap();
+        fs::write(t.join("Standard.kicad_pro"), r#"{"schematic": {"page_layout_descr_file": "mein.kicad_wks"}, "sheets": []}"#).unwrap();
+        let p = new_project(&d.to_string_lossy(), "B", Some(&t.to_string_lossy()), "01.01.2027").unwrap();
+        assert_eq!(frames(&p), ["mein.kicad_wks", FRAME_REF]);
+        let _ = fs::remove_dir_all(&d);
+    }
 }

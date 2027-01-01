@@ -14,6 +14,25 @@ function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+// Lange Webadresse kurz anzeigen: „ti.com/…/lm358.pdf“. Gespeichert und geöffnet wird immer die volle Adresse.
+function shortUrl(url, max = 44) {
+  const cut = (s, n) => s.length > n ? s.slice(0, Math.ceil((n - 1) / 2)) + '…' + s.slice(-Math.floor((n - 1) / 2)) : s;
+  let u;
+  try { u = new URL(url); } catch { return cut(String(url), max); }
+  const host = u.hostname.replace(/^www\./, '');
+  const full = host + (u.pathname === '/' ? '' : u.pathname) + u.search + u.hash;
+  if (full.length <= max) return full;
+  const parts = u.pathname.split('/').filter(Boolean);
+  let last = parts.pop() || '';
+  try { last = decodeURIComponent(last); } catch { /* ungültige Kodierung: so zeigen */ }
+  return host + (parts.length ? '/…/' : '/') + cut(last, Math.max(16, max - host.length - 3)) + (last ? '' : '…');
+}
+// Feldwert als HTML: eine Webadresse wird zum kurzen Link, alles andere bleibt Text
+function valueHtml(v) {
+  const s = String(v == null ? '' : v).trim();
+  return /^https?:\/\/\S+$/i.test(s) ? `<a href="#" data-href="${esc(s)}" title="${esc(s)}" data-no-i18n>${esc(shortUrl(s))}</a>` : esc(v);
+}
+
 function h(html) {
   const t = document.createElement('template');
   t.innerHTML = html.trim();

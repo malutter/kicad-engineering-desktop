@@ -968,6 +968,11 @@ async fn old_style_projects(root: String) -> Vec<String> {
 }
 
 #[tauri::command]
+async fn ensure_frame(lib: String) -> Result<bool, String> {
+    files::ensure_frame(Path::new(&lib))
+}
+
+#[tauri::command]
 async fn new_project(parent: String, name: String, lib: Option<String>, today: String) -> Result<String, String> {
     let tpl = lib.map(|l| s(&Path::new(&l).join("templates").join("Standard")));
     files::new_project(&parent, &name, tpl.as_deref(), &today)
@@ -1461,6 +1466,7 @@ fn main() {
             delete_paths,
             duplicate_paths,
             zip_paths,
+            ensure_frame,
             new_project,
             revision_info,
             create_layout,
