@@ -337,7 +337,7 @@ mod tests {
         assert!(attach(&[], 10, false, "", "").text.is_empty() && tools(&[]).is_empty() && list(&[]).is_empty());
 
         assert!(search(&own, "nr17x").contains("Seite 17:"));
-        let m = Meter::new(1, &|_, _| {}, "01.01.2027 08:00", 0.0);
+        let m = Meter::new(1, &|_, _| {}, "01.01.2027 08:00", 0.0, crate::ai::Task::Part);
         let r = |v| serde_json::to_value(read(&m, &call(v), &own)).unwrap();
         let x = r(json!({ "file": "lang.pdf", "from": 5, "to": 20 }));
         assert!(x["content"][0]["text"].as_str().unwrap().contains("5 bis 12 von 20"), "{}", x["content"][0]);

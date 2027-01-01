@@ -688,7 +688,7 @@ pub fn run(meter: &mut Meter, ctx: &mut Context, old: &Draft, wish: &str, base_u
         return Err(err("declined", "Bitte den Wunsch in höchstens 2000 Zeichen beschreiben."));
     }
     meter.step("start", "run", "");
-    let m = ctx.chosen.unwrap_or_else(ai::current);
+    let m = ctx.chosen.unwrap_or_else(|| ai::Task::Change.model());
     m.provider().check_key()?;
     ctx.order.stage = ai::work_dir().join(meter.id.to_string()).join("stage");
     let fp = staged_footprint(old).map_err(|e| err("file", e))?;

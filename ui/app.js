@@ -1,11 +1,11 @@
 // Hauptprogramm: Navigation, Darstellung, Laden, Berichte, Dokumentation
 const PAGE_TITLES = {
-  overview: 'Übersicht', tools: 'Werkzeuge', parts: 'Bauteile', reports: 'Berichte', docs: 'Dokumentation', settings: 'Einstellungen',
+  overview: 'Übersicht', design: 'PCB-Design', tools: 'Werkzeuge', parts: 'Bauteile', reports: 'Berichte', docs: 'Dokumentation', settings: 'Einstellungen',
   libhome: 'Bibliothek', libparts: 'Bauteile verwalten', libstock: 'Lager', libstatus: 'Bauteilstatus', libcheck: 'Bibliothek prüfen',
 };
 // zwei Programmbereiche: Engineering Desktop (Projekte, blau) und Library Desktop (Bibliothekspflege, rot)
 const MODE_PAGES = {
-  eng: ['overview', 'tools', 'parts', 'reports', 'docs', 'settings'],
+  eng: ['overview', 'design', 'tools', 'parts', 'reports', 'docs', 'settings'],
   lib: ['libhome', 'libparts', 'libstock', 'libstatus', 'libcheck', 'docs', 'settings'],
 };
 const MODE_NAMES = { eng: 'Engineering Desktop', lib: 'Library Desktop' };
@@ -34,7 +34,7 @@ const App = {
       Settings.set('Language', lang).catch(() => {});
     }
     I18N.set(lang);
-    $$('#langSwitch button').forEach(b => b.onclick = () => { I18N.set(b.dataset.lang); Settings.set('Language', I18N.lang); });
+    $$('#langSwitch button').forEach(b => b.onclick = () => { I18N.set(b.dataset.lang); Settings.set('Language', I18N.lang); Design.render(); });
     applyIcons();
     $$('#nav .nav-item').forEach(b => b.onclick = () => this.go(b.dataset.page));
     $('#modeSwitch').onclick = () => this.setMode(this.mode === 'lib' ? 'eng' : 'lib');
@@ -164,7 +164,7 @@ const App = {
     $$('#nav .nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === page));
     $$('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + page));
     $('#pageTitle').textContent = PAGE_TITLES[page];
-    $('#btnRefresh').disabled = !['overview', 'reports', 'docs', 'parts', 'settings', ...LIB_PAGES].includes(page);
+    $('#btnRefresh').disabled = !['overview', 'design', 'reports', 'docs', 'parts', 'settings', ...LIB_PAGES].includes(page);
     closeMenus();
     Updates.onPage(page);
     if (page === 'tools') { Tools.syncProject(); Tools.scrollLog(); }
@@ -184,6 +184,7 @@ const App = {
     this._refreshing = page;
     try {
       if (page === 'overview') { await this.refreshOverview(); await Projects.reload(); }
+      else if (page === 'design') await Design.show();
       else if (page === 'reports') await this.fillReports();
       else if (page === 'docs') await this.loadReadme();
       else if (page === 'parts') {

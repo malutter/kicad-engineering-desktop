@@ -12,13 +12,13 @@ The program has two areas, each with its own color:
 
 Switch with the button at the bottom left or **Ctrl+Shift+L**. The installed version is shown below it.
 
-## What's new in 0.3.30
+## What's new in 0.4.0
 
-- **Company on other sheets:** *Set up KiCad* now ticks the box that copies the *Company* entry of the title block to the
-  other sheets. On a PC that is already set up, run *Tools → Set up KiCad* once.
-- **Kimi removed:** Kimi K3.1 Pro is no longer available as an AI model. If it was selected, the program switches to
-  Claude Haiku 5.5, which needs its own API key and usage credit. Old requests made only with Kimi are deleted from the
-  cost history.
+- **PCB Design:** the new page below *Overview* draws schematics and board layouts from a description.
+  Nothing in the project changes until you click *Apply to project* (see [PCB Design](#pcb-design)).
+- **Model and limit for each task:** *Settings → AI access* has a table with the model and the amount at which the
+  program pauses, for parts, schematics, layouts and changes. Claude Haiku 5.5 is the default for all four. The former
+  cost limit per part is gone; the program asks whether to continue instead of stopping the job.
 
 ## Getting started
 
@@ -44,7 +44,7 @@ by itself once KiCad is installed. An update is not installed either; the previo
 
 1. **Library:** add parts in the Library Desktop (with AI or by hand) and book your own stock.
 2. **Prices:** *Check prices & stock* updates price, stock and status from LCSC and Mouser.
-3. **Design:** create a project or a new revision on the overview and open it in KiCad.
+3. **Design:** create a project or a new revision on the overview, then draw in KiCad or let the AI start with *PCB Design*.
 4. **Check:** *Check project* shows a traffic light for ERC, DRC, part numbers, stock and cost.
 5. **Manufacture:** *Manufacturing package* writes everything the manufacturer needs into one folder and a ZIP.
 
@@ -102,6 +102,7 @@ screen was locked, the program starts it again within a few seconds.
 | Page | Use it to |
 |---|---|
 | Overview | See key figures, start KiCad and browse projects (tree and file list). Right-click a project for all tools. |
+| PCB Design | Draw schematic and layout with AI (see [PCB Design](#pcb-design)). |
 | Tools | Run a tool (list below). The log is shown on the right and opens at the last line. |
 | Parts | Search all parts with price, stock and status. Space opens the details, right-click → *Query prices and stock* updates the selected part, *Collapse all parts* closes all opened 2nd / 3rd sources. |
 | Reports | Open or delete price reports. The column *Price break* shows the quantity a report was created with. *Open* works once a report is selected; *Show in Explorer* opens the reports folder or highlights the selected report. |
@@ -153,6 +154,45 @@ New projects and revisions get this layout:
 - Revisions are numbered `01`, `02`, …. *New revision* copies the latest state.
 - Older projects can be moved to this layout with *Convert …*.
 - *Clean up project* (right-click) moves generated files to the Recycle Bin.
+
+### PCB Design
+
+Describe a circuit and the program draws it as a KiCad project: first the schematic, then the board. The AI chooses
+parts, connections and the position of important parts. The program draws the files itself and checks them with KiCad.
+Open the page in the sidebar, or select a project on the overview and click the AI icon to the right of *Open project in KiCad*.
+
+**Schematic**
+
+1. Describe what you need, for example "power supply from 12 V to 3.3 V at 2 A, green LED at the output". *Parts* sets
+   where the AI looks: library first, library only or KiCad only. You can add your own files. The AI asks if something
+   important is missing.
+2. Check the proposal: every part with value, footprint and purpose. Change it by text. If a part is missing, *Create
+   with AI …* adds it to the library; the program then uses it.
+3. *Draw schematic* shows the preview with the result of the electrical rules check (ERC).
+4. *Apply to project* writes the files. The previous state is backed up first. KiCad has to be closed.
+
+| Topic | Details |
+|---|---|
+| Pages | Choose, add, rename and delete pages above the preview. New pages are subsheets; the first page cannot be deleted. |
+| Changes by text | Apply to the page shown. Other pages change only if your text names them or something on them. Click parts in the drawing to restrict the change to them. |
+| History | The last 40 steps are kept, as are *Before the AI* and the state in the project. *Back to this* returns to any of them. Changed parts are marked in the preview. |
+| Checks | Decoupling capacitors and the calculations of the AI, such as output voltage or LED current. The program recalculates them; the assumptions come from the AI. |
+| Pages drawn by hand | The AI changes only values and footprints there. New parts go on a separate page. |
+| Changes made in KiCad | Read in when the project is opened again and kept as a step in the history |
+
+**Layout**
+
+1. Set size, layers (2, 4, 6, 8 or 10) and design rules: JLCPCB, PCBWay, AISLER, from the project or your own values.
+   The manufacturer values include some margin over the minimum values and link to their source.
+2. *Propose placement* arranges the parts. Drag a part to fix it, rotate it, or rearrange the others around it.
+3. *Route tracks* starts the built-in autorouter. Track widths follow the currents. *Route supply only* and *Place only*
+   leave the rest to you. Ground and supply areas are filled. The program shows open connections and the result of the
+   design rules check (DRC).
+4. *Apply to project* writes the board.
+
+Check every result before you order boards: values against the datasheets, and placement and routing in KiCad. The
+autorouter suits simple to medium boards. It does not handle differential pairs, controlled impedance or length matching.
+There is no simulation.
 
 ### Tools
 
@@ -252,7 +292,7 @@ the symbol properties, in the Symbol Editor and in the Schematic Editor.
 
 ### Create part with AI
 
-This needs an API key for the selected model, except for models that run on your own PC. Select the model under *Settings → AI access* and enter the key there with *API key …*:
+This needs an API key for the selected model, except for models that run on your own PC. Select the model for each task under *Settings → AI access* and enter the key there with *API key …*:
 
 | Model | API key | Cost |
 |---|---|---|
@@ -308,7 +348,7 @@ before saving.
    manufacturer, package, stock and price. Parts already in the library are marked and cannot be selected. A part with
    the same MPN from another manufacturer can be selected; the window shows the existing one.
 4. The window shows each step, the time and the cost so far. If no library fits, the program asks which one to use or
-   what to call a new one. It also asks before a part gets expensive and before the AI draws anything. In that window you
+   what to call a new one. It also asks before the AI draws anything and when the job reaches the amount set under *Pause at*. In that window you
    can choose the model for this part.
 5. Check the preview, above all the uncertain values. The product pages and the datasheet open from the top right.
 6. To change the symbol or footprint, describe the change in the text field and click *Confirm change*. All versions stay
@@ -337,9 +377,9 @@ before saving.
 | Undo | *Back* removes the symbol or the added fields again. New footprint, 3D model and datasheet files stay. |
 | Drafts | Kept in the program data with all versions, outside the library. *Drafts* on the *Library* page and under *Manage parts* opens or deletes them; opening costs nothing. *Save* puts the part into the library and removes the draft. |
 | New library | Registered in KiCad automatically, as soon as KiCad is closed |
-| Model | Claude Haiku is the default. A selected model is used for everything; with Haiku and the models from other providers, check the pinout and footprint of ICs carefully in the preview. A model chosen before drawing applies to that part only. |
+| Model | Claude Haiku 5.5 is the default. *Settings → AI access* has one model for creating parts and one for changes by text. With Haiku and the models from other providers, check the pinout and footprint of ICs carefully in the preview. A model chosen before drawing applies to that part only. |
 | Changing the draft | The program checks the changed symbol and footprint, the AI also looks at the image. If the change is not possible, the previous draft stays. Files in the library are not overwritten; a changed copy of an existing footprint gets a new name. |
-| Cost | Paid to the provider of the selected model. Free access counts as $0. If the estimate is above $0.10 (adjustable), the program asks before the AI starts. ICs often exceed this amount because more datasheet pages are needed. The job stops once a part has reached the cost limit from *Settings → AI access* ($1 by default). |
+| Cost | Paid to the provider of the selected model. Free access counts as $0. When a job reaches the amount under *Pause at* in *Settings → AI access* ($0.50 by default), the program stops and asks whether to continue. It also asks before the start if the estimate is above this amount. |
 | Data sent to the provider of the model | Your input, the relevant MD files, pages of the datasheet, your own files, data from LCSC and Mouser, and similar parts of the library |
 
 After an error or *Cancel* nothing is saved. The provider still charges for the tokens used up to that point.
@@ -369,7 +409,7 @@ needs an MPN, LCSC number or Mouser number.
 | Result | Differences first, with the stored value, the value found and its source. Below them are the fields that could not be verified and the ones that match. |
 | Applying values | Nothing changes by itself. Select differences and click *Take over selected values*. Pinout, footprint, datasheet, order numbers and status are only reported. |
 | Not checked | Price and stock; use *Check prices & stock* for these |
-| Cost | Each check is a request to the AI and counts toward the limits from *Settings → AI access*. |
+| Cost | Each check is a request to the AI and counts toward the amount under *Pause at* in *Settings → AI access*. |
 
 ### Library on GitHub
 
@@ -450,7 +490,7 @@ Symbols, footprints, 3D models, datasheets, templates and drawing sheets are upl
 | Appearance | Colors, scaling, sidebar animation (see [Appearance](#appearance)) |
 | Prices and stock | Price break (quantity the prices apply to; a change updates all parts), critical stock level (red below it), both 100 after a new installation; Mouser on/off, Mouser API key |
 | Check prices automatically | Daily or weekly at a set time. If the program was closed at that time, it asks at the next start. With *Start automatically in the background*, it starts without asking, stays on the current page and shows only short messages. If KiCad is open, the prices are entered anyway; reload the libraries in KiCad afterwards. Parts cannot be saved while a check is running. |
-| AI access | Model, overview of the API keys of all providers including Mouser (stored encrypted on this PC, only the last four characters are shown), setup guide for the models from other providers, comparison of the free models, cost limit per part, amount from which the program asks first, connection check with waiting time (up to 2 minutes, with Ollama up to 5 minutes, can be cancelled), usage and estimated cost of this program, cost history of up to 500 requests, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
+| AI access | Table with model, usual cost and *Pause at* for parts, schematics, layouts and changes by text; overview of the API keys of all providers including Mouser (stored encrypted on this PC, only the last four characters are shown), setup guide for the models from other providers, comparison of the free models, connection check with waiting time (up to 2 minutes, with Ollama up to 5 minutes, can be cancelled), usage and estimated cost of this program, cost history of up to 500 requests, last error, link to billing. An API key cannot query the remaining credit; the billing page shows it. |
 | Library on GitHub | Load a library from a link, sign in to GitHub, compare with GitHub, upload the local library, create a repository for it (see [Library on GitHub](#library-on-github)) |
 | Version | Installed and latest version, check at start, *Check for updates* |
 
@@ -485,7 +525,7 @@ The update keeps library, settings, own stock, reports, and the position and siz
 | What | Where |
 |---|---|
 | Program | `%LOCALAPPDATA%\Programs\KiCadEngineeringDesktop` (only for me) or `%ProgramFiles%\KiCadEngineeringDesktop` (all users) |
-| Settings, own stock, reports, backups, AI drafts, source of the part status | `%APPDATA%\KiCadEngineeringDesktop` |
+| Settings, own stock, reports, backups, AI drafts, history of PCB Design, source of the part status | `%APPDATA%\KiCadEngineeringDesktop` |
 | Library | default `Documents\KiCad\LIBRARY` |
 | Projects | default `Documents\KiCad\Projekte` |
 

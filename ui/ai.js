@@ -94,7 +94,7 @@ const AI_FILES = ['pdf', 'png', 'jpg', 'jpeg', 'txt', 'md', 'csv'], AI_FILES_MAX
 
 // Fehlercode -> [Titel, Hinweis, Knöpfe], {P} steht für den Anbieter; Knöpfe: settings (KI-Zugriff öffnen), billing (Abrechnung öffnen), show (vorhandenes Bauteil zeigen)
 const AI_ERRORS = {
-  no_key: ['Kein API-Schlüssel hinterlegt', 'Für die Neuanlage mit KI braucht das Programm einen API-Schlüssel von {P}. Er wird in den Einstellungen unter „KI-Zugriff“ eingetragen.', ['settings']],
+  no_key: ['Kein API-Schlüssel hinterlegt', 'Für die KI braucht das Programm einen API-Schlüssel von {P}. Er wird in den Einstellungen unter „KI-Zugriff“ eingetragen.', ['settings']],
   key_read: ['Der API-Schlüssel ist nicht lesbar', 'Der gespeicherte Schlüssel lässt sich mit diesem Windows-Benutzerkonto nicht entschlüsseln. Bitte neu eintragen.', ['settings']],
   key: ['Der API-Schlüssel ist ungültig', '{P} hat den Schlüssel abgelehnt. Wurde er gelöscht oder nicht vollständig kopiert? Bitte neu eintragen.', ['settings']],
   credit: ['Das Nutzungsguthaben ist aufgebraucht', 'Das Konto bei {P} hat kein Guthaben mehr. Nach dem Aufladen geht es sofort weiter.', ['billing']],
@@ -130,7 +130,6 @@ const AI_ERRORS = {
   lcsc_unknown: ['LCSC kennt die Nummer nicht', 'Bitte die Nummer auf der Produktseite von LCSC prüfen.', []],
   lcsc: ['Keine Daten von LCSC', 'Die Abfrage bei LCSC ist fehlgeschlagen. Bitte erneut versuchen.', []],
   rejected: ['Die KI hat das Bauteil abgelehnt', 'Begründung:', []],
-  cost_cap: ['Die Kostengrenze ist erreicht', 'Der Auftrag wurde beendet, weil er die Kostengrenze pro Bauteil erreicht hat.', []],
   check_failed: ['Die Angaben der KI bestehen die Prüfung nicht', 'Das Programm hat den Auftrag beendet, weil die KI die Fehler auch nach mehreren Versuchen nicht behoben hat. Bitte erneut versuchen oder ein anderes Modell wählen. Der letzte Grund steht unten.', ['settings']],
   no_result: ['Kein vollständiges Ergebnis', 'Die KI hat den Auftrag nicht zu Ende geführt. Bitte erneut versuchen oder ein anderes Modell wählen.', ['settings']],
   refusal: ['{P} hat die Anfrage nicht bearbeitet', 'Die Anfrage wurde aus Sicherheitsgründen abgelehnt. Bitte erneut versuchen oder ein anderes Modell wählen.', ['settings']],
@@ -138,11 +137,14 @@ const AI_ERRORS = {
   no_alternative: ['Keine gleichwertige Alternative gefunden', 'Im Feld „Bauteil“ lässt sich auch selbst eine MPN, LCSC-Nummer oder Beschreibung eingeben.', []],
   no_number: ['Das Bauteil lässt sich nicht prüfen', 'Für den Vergleich braucht es eine MPN, LCSC- oder Mouser-Nummer.', []],
   open: ['Das Bauteil lässt sich nicht öffnen', '', []],
+  design_io: ['Das hat nicht geklappt', '', []],
+  design_place: ['Die Bauteile passen nicht auf die Platine', '', []],
+  design_failed: ['Kein fehlerfreies Ergebnis', 'Das Programm prüft jeden Vorschlag der KI. Auch nach mehreren Versuchen blieben Fehler übrig. Bitte den Auftrag genauer beschreiben, in kleinere Schritte teilen oder ein anderes Modell wählen.', ['settings']],
 };
 // Einzelheiten, die nur der Fehlersuche dienen und nicht angezeigt werden
-const AI_QUIET = ['no_key', 'key_read', 'cancelled', 'cost_cap', 'no_result', 'too_large', 'bad_number'];
+const AI_QUIET = ['no_key', 'key_read', 'cancelled', 'no_result', 'design_failed', 'too_large', 'bad_number'];
 // Einzelheiten sind Text für den Nutzer statt einer technischen Meldung
-const AI_OWN = ['duplicate', 'slot', 'rejected', 'not_found', 'no_alternative', 'declined', 'open', 'web_code'];
+const AI_OWN = ['duplicate', 'slot', 'rejected', 'not_found', 'no_alternative', 'declined', 'open', 'web_code', 'design_io', 'design_place'];
 const AI_TEXT_MAX = 500, AI_WISH_MAX = 2000;
 
 const AI_STEPS = [
@@ -155,7 +157,7 @@ const AI_STEPS = [
   ['check', 'Ergebnis geprüft'],
 ];
 
-const AI_KINDS = { new: 'Neuanlage', source2: '2. Quelle', source3: '3. Quelle', identify: 'Bauteil erkennen', alternatives: 'Alternativen suchen', change: 'Änderung', check: 'Bauteil prüfen', test: 'Verbindung prüfen' };
+const AI_KINDS = { new: 'Neuanlage', source2: '2. Quelle', source3: '3. Quelle', identify: 'Bauteil erkennen', alternatives: 'Alternativen suchen', change: 'Änderung', sch: 'Schaltplan', sch_change: 'Schaltplan ändern', pcb: 'Layout', pcb_change: 'Layout ändern', check: 'Bauteil prüfen', test: 'Verbindung prüfen' };
 // Schritte beim Prüfen eines vorhandenen Bauteils
 const AI_CHECK_STEPS = [
   ['lcsc', 'Daten von LCSC und Mouser'],
@@ -176,8 +178,10 @@ const AiPart = {
   testing: null,   // laufende Verbindungsprüfung: Beginn, Modell, letzte Meldung
   drafts: [],      // gespeicherte Entwürfe (nur in den Daten des Programms, nicht in KiCad)
 
+  about(v) { return this.usd(Math.ceil(Number(v || 0) * 100) / 100); },   // grobe Angabe vorab, auf ganze Cent
   usd(v) { const n = Number(v || 0); return '$' + (n > 0 && n < 0.01 ? Math.max(n, 0.0001).toFixed(4) : n.toFixed(2)); },   // Haiku kostet oft unter einem Cent
   error(e) { return e && e.code ? e : { code: 'api', detail: String((e && e.message) || e || '') }; },
+  task(id) { return ((this.status || {}).tasks || []).find(t => t.id === id) || { model: '', pause: 0.5, usual: 0 }; },
   modelName(s) { return (s.models.find(x => x.id === s.model) || {}).name || s.model; },
   // Anbieter zum Fehler oder Modell, sonst der eingestellte
   provider(name) { return Object.values(AI_PROVIDERS).find(p => p.name === name) || AI_PROVIDERS[(this.status || {}).provider] || AI_PROVIDERS.claude; },
@@ -213,10 +217,10 @@ const AiPart = {
 
   // ------------------------------------------------------------ Fenster
   // p: vorgewähltes vorhandenes Bauteil (weitere Quelle), into: Bibliothek für die Neuanlage
-  async open(p, into) {
+  async open(p, into, text) {
     if (!await this.ready()) return;
     await this.loadDrafts();
-    this.form = { text: '', slot: 1, part: p || null, into: into || '', files: [] };
+    this.form = { text: text || '', slot: 1, part: p || null, into: into || '', files: [] };
     this.frame('Bauteil mit KI anlegen');
     this.showForm();
   },
@@ -253,6 +257,7 @@ const AiPart = {
   // Voraussetzungen für alle Fenster; noKey: geht auch ohne API-Schlüssel
   async ready(noKey) {
     if (this.win) return false;
+    if (Design.busy) { msg.info('Im PCB-Design läuft gerade ein Auftrag. Bitte warten, bis er fertig ist.'); return false; }
     if (!App.lib) { msg.warn('Es ist noch kein Bibliotheksordner eingestellt.'); return false; }
     if (!await LibDesk.confirmLeave()) return false;
     if (LibDesk.cur) LibDesk.select(LibDesk.cur, true);
@@ -280,7 +285,7 @@ const AiPart = {
     clearInterval(this.timer);
     document.removeEventListener('keydown', this.onKey, true);
     if (this.win) this.win.remove();
-    this.win = null; this.view = ''; this.job = 0; this.result = null; this.edit = null; this.checking = null;
+    this.win = null; this.view = ''; this.job = 0; this.result = null; this.edit = null; this.checking = null; this.after = null;
   },
   // Inhalt wechseln; buttons: [{label, fn, primary, danger, left, disabled}]
   show(view, sub, body, buttons, wide) {
@@ -358,9 +363,9 @@ const AiPart = {
         : 'Das vorhandene Bauteil anklicken und die Suche mit „Alternativen suchen“ oder einem Doppelklick starten. Ist das Feld „Bauteil“ leer, sucht die KI gleichwertige Alternativen und du wählst eine aus. Mit LCSC-Nummer, MPN oder Beschreibung sucht sie genau dieses Teil.', n === 1
         ? 'Preis und Lager kommen ohne LCSC von Mouser, falls Mouser das Teil führt. Sonst bleiben sie leer.'
         : '', n === 1
-        ? 'Das Programm prüft auf Duplikate, holt die Daten von LCSC und Mouser und lädt das Datenblatt. Gibt es ein ähnliches Bauteil, übernimmt es dessen Symbol und füllt die Felder selbst. Die KI ergänzt nur, was fehlt. Muss sie zeichnen oder wird es teurer als eingestellt, fragt das Programm vorher.'
+        ? 'Das Programm prüft auf Duplikate, holt die Daten von LCSC und Mouser und lädt das Datenblatt. Gibt es ein ähnliches Bauteil, übernimmt es dessen Symbol und füllt die Felder selbst. Die KI ergänzt nur, was fehlt. Muss sie zeichnen oder erreicht der Auftrag den eingestellten Betrag, fragt das Programm vorher.'
         : 'Die KI vergleicht Gehäuse und Pinbelegung beider Datenblätter. Passen sie, kommen nur die Felder der weiteren Quelle zum vorhandenen Symbol dazu.',
-      'Gespeichert wird erst, wenn du die Vorschau bestätigst.', `Modell: ${this.modelName(this.status)} · Kostengrenze ${this.usd(this.status.max_cost)} pro Bauteil`);
+      'Gespeichert wird erst, wenn du die Vorschau bestätigst.', `Modell: ${this.modelName(this.status)} · Pause bei ${this.usd(this.task('part').pause)}`);
       err.textContent = '';
       if (n !== 1) { rows(); const on = $('.ai-it.on', list); if (on) on.scrollIntoView({ block: 'nearest' }); }
     };
@@ -738,16 +743,26 @@ const AiPart = {
       sel.onchange = upd;
       upd();
     } else {
-      page(a.usd ? 'Das Bauteil wird teurer als eingestellt' : 'Das Bauteil ist schon teurer als eingestellt', [`In den Einstellungen steht: ab ${this.usd(this.status.warn_cost)} nachfragen.`],
-        [{ label: 'Trotzdem weiter', primary: true, fn: () => answer('yes') }, stop]);
+      const q = this.costQuestion(a);
+      page(q.title, [q.text], [{ label: 'Weitermachen', primary: true, fn: () => answer('yes') }, { ...stop, label: 'Hier aufhören' }]);
     }
+  },
+
+  // Auftrag erreicht den Betrag „Pause bei“: a.usd ist die Schätzung vorab, sonst sind die Kosten schon entstanden
+  costQuestion(a) {
+    const what = { part: 'Das Bauteil', sch: 'Der Schaltplan', pcb: 'Das Layout', change: 'Die Änderung' }[a.task] || 'Der Auftrag';
+    return a.usd ? { title: `${what} kostet voraussichtlich mehr als ${this.usd(a.pause)}`, text: 'Soll das Programm trotzdem weitermachen? Ohne deine Zustimmung entstehen keine weiteren Kosten.' }
+      : { title: `${what} hat ${this.usd(a.pause)} erreicht`, text: `Das Programm hat angehalten. Machst du weiter, fragt es nach weiteren ${this.usd(a.pause)} wieder.` };
+  },
+  askCost(a) {
+    const q = this.costQuestion(a);
+    return dialog({ kind: 'question', title: q.title, html: paras(q.text, a.usd ? `Geschätzte Kosten: etwa ${this.usd(a.usd)}` : '', a.spent > 0 ? `Kosten bisher: etwa ${this.usd(a.spent)}` : ''), noEsc: true, buttons: [{ label: 'Weitermachen', value: true, primary: true }, { label: 'Hier aufhören', value: false }] });
   },
 
   // ------------------------------------------------------------ Fehler
   errorBody(e) {
     const [title, text] = (AI_ERRORS[e.code] || AI_ERRORS.api).slice(0, 2).map(t => t.replace(/\{P\}/g, this.provider(e.provider).name));
-    const cap = e.code === 'cost_cap' && this.status ? ` (${this.usd(this.status.max_cost)})` : '';
-    return { title: title + cap, html: (text ? paras(text) : '') + (e.detail && !AI_QUIET.includes(e.code) ? `<div class="${AI_OWN.includes(e.code) ? 'ai-why' : 'ai-raw mono small'} selectable"${e.code === 'slot' ? '' : ' data-no-i18n'}>${esc(e.detail)}</div>` : '') };
+    return { title, html: (text ? paras(text) : '') + (e.detail && !AI_QUIET.includes(e.code) ? `<div class="${AI_OWN.includes(e.code) ? 'ai-why' : 'ai-raw mono small'} selectable"${e.code === 'slot' || /^design/.test(e.code) ? '' : ' data-no-i18n'}>${esc(e.detail)}</div>` : '') };
   },
   acts(code, detail, provider) {
     const bill = this.provider(provider).bill;
@@ -757,8 +772,8 @@ const AiPart = {
         : { label: 'Bauteil zeigen', fn: () => { this.close(); this.showPart(k); } });
   },
   // Fehler vor dem Start, als kleiner Dialog
-  async shortError(code, detail) {
-    const b = this.errorBody({ code, detail });
+  async shortError(code, detail, provider) {
+    const b = this.errorBody({ code, detail, provider });
     const go = await dialog({ kind: 'warning', title: b.title, html: b.html, buttons: [{ label: 'KI-Zugriff öffnen', value: true, primary: true }, { label: 'Abbrechen', value: false }] });
     if (go) this.toSettings();
   },
@@ -1055,6 +1070,8 @@ const AiPart = {
   },
   showDone(s) {
     const r = this.result, d = r.draft;
+    const back = this.after;
+    if (back) { this.after = null; back(s); }
     const row = (l, v, raw) => v ? `<tr><td>${esc(l)}</td><td class="selectable"${raw ? ' data-no-i18n' : ''}>${v}</td></tr>` : '';
     const hints = [
       d.new_library ? 'Die Bibliothek ist neu. Sie wird von selbst in KiCad eingebunden. Ist KiCad geöffnet, geschieht das, sobald es geschlossen ist.' : '',
@@ -1067,8 +1084,8 @@ const AiPart = {
       ${hints.map(t => `<div class="info-box">${esc(t)}</div>`).join('')}</div></div>`);
     this.show('done', this.runSub(), el, [
       ...(d.existing ? [] : [{ label: 'Weiteres Bauteil', left: true, fn: () => { this.form = { text: '', slot: 1, part: null, into: this.form.into, files: [] }; this.showForm(); } }]),
-      { label: 'Bauteil zeigen', primary: true, fn: () => { this.close(); this.showPart(s.library + ':' + s.symbol); } },
-      { label: 'Schließen', fn: () => this.close() },
+      ...(back ? [{ label: 'Zurück zum Vorschlag', primary: true, fn: () => this.close() }] : [{ label: 'Bauteil zeigen', primary: true, fn: () => { this.close(); this.showPart(s.library + ':' + s.symbol); } },
+      { label: 'Schließen', fn: () => this.close() }]),
     ]);
   },
   showPart(key) {
@@ -1082,7 +1099,7 @@ const AiPart = {
 
   // ------------------------------------------------------------ Einstellungen: KI-Zugriff
   async settings({ sec, srow, wide, say, group, btn }) {
-    const card = sec('KI-Zugriff', 'KI-Modell für Bauteile mit KI', []);
+    const card = sec('KI-Zugriff', 'Modell und Grenze für jede Aufgabe', []);
     card.id = 'aiCard';
     const box = $('.set-body', card);
     const draw = async () => {
@@ -1100,32 +1117,32 @@ const AiPart = {
       const test = run ? btn('x', 'Abbrechen', () => { test.disabled = true; invoke('ai_test_cancel'); })
         : btn('refresh', 'Verbindung prüfen', () => this.test(this.modelName(s), p.name, p.local ? AI_TEST_LOCAL : AI_TEST_MAX));
       test.disabled = !run && !s.has_key;
-      const opt = (id, name) => `<option value="${esc(id)}"${id === s.model ? ' selected' : ''}>${esc(name)}</option>`;
-      const sel = h(`<select class="field s-in">${s.models.map(m => opt(m.id, m.name)).join('')}</select>`);
-      sel.onchange = async () => { await Settings.set('AiModel', sel.value); status(`Modell für die Neuanlage: ${sel.selectedOptions[0].textContent}`); draw(); };
       const m = s.models.find(x => x.id === s.model);
       const gratis = ['nvidia', 'ollama'].includes(s.provider) || s.provider === 'google' && s.google_free;
       const free = h(`<label class="check"><input type="checkbox"${s.google_free ? ' checked' : ''}><span>kostenloser Zugang, im Google-Projekt ist keine Abrechnung aktiv</span></label>`);
       $('input', free).onchange = async e => { await Settings.set('AiGoogleFree', e.target.checked ? '1' : '0'); draw(); };
-      const price = p.price ? p.price : p.local ? 'läuft auf diesem PC, kostenlos' : gratis ? 'kostenloser Zugang, Kosten werden nicht gezählt'
-        : `$${m.input} / $${m.output} je Million Token Eingabe / Ausgabe${m.long ? `, über ${nf0.format(m.long[0])} Token je Anfrage das ${m.long[1]}-Fache` : ''}`;
-      const cap = h(`<input class="field s-in" value="${esc(String(s.max_cost))}" inputmode="decimal" spellcheck="false" autocomplete="off">`);
-      cap.addEventListener('keydown', e => { if (e.key === 'Enter') cap.blur(); });
-      cap.addEventListener('change', async () => {
-        const v = Number(cap.value.trim().replace(',', '.').replace(/^\$\s*/, ''));
-        if (!cap.value.trim() || !(v >= 0.1 && v <= 100)) { cap.value = String(s.max_cost); msg.warn('Bitte einen Betrag zwischen 0.10 und 100 US-Dollar eintragen.'); return; }
-        await Settings.set('AiMaxCost', String(v));
-        status(`Kostengrenze pro Bauteil: ${this.usd(v)}`);
-        draw();
-      });
-      const warn = h(`<input class="field s-in" value="${esc(String(s.warn_cost))}" inputmode="decimal" spellcheck="false" autocomplete="off">`);
-      warn.addEventListener('keydown', e => { if (e.key === 'Enter') warn.blur(); });
-      warn.addEventListener('change', async () => {
-        const v = Number(warn.value.trim().replace(',', '.').replace(/^\$\s*/, ''));
-        if (!warn.value.trim() || !(v >= 0 && v <= 100)) { warn.value = String(s.warn_cost); msg.warn('Bitte einen Betrag zwischen 0 und 100 US-Dollar eintragen.'); return; }
-        await Settings.set('AiWarnCost', String(v));
-        status(`Nachfragen ab: ${this.usd(v)}`);
-        draw();
+      const table = h('<table class="ai-tasks"><thead><tr><th>Wofür</th><th>Modell</th><th>Kostet meist</th><th>Pause bei</th></tr></thead><tbody></tbody></table>');
+      [['part', 'chip', 'Bauteil anlegen', 'Symbol, Footprint und Felder', 'AiModel', 'AiPausePart'], ['sch', 'schematic', 'Schaltplan zeichnen', 'PCB-Design, Zeichnen und Prüfen', 'AiModelSch', 'AiPauseSch'],
+        ['pcb', 'board', 'Layout zeichnen', 'PCB-Design, Platzierung', 'AiModelPcb', 'AiPausePcb'], ['change', 'pencil', 'Änderung per Text', 'bei Bauteil, Schaltplan und Layout', 'AiModelChange', 'AiPauseChange']].forEach(([id, ic, name, sub, key, pkey]) => {
+        const t = s.tasks.find(x => x.id === id), tm = s.models.find(x => x.id === t.model), tp = { ...AI_PROVIDERS[tm.provider], ...AI_MODELS[tm.id] };
+        const zero = ['nvidia', 'ollama'].includes(tm.provider) || tm.provider === 'google' && s.google_free;
+        const row = document.createElement('tr');
+        row.innerHTML = `<td><div class="ai-tk">${icon(ic)}<div><b>${esc(name)}</b><div class="muted small">${esc(sub)}</div></div></div></td>
+          <td><select class="field" data-no-i18n aria-label="${esc(name)}">${s.models.map(x => `<option value="${esc(x.id)}"${x.id === tm.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>${t.has_key || tm.provider === s.models.find(x => x.id === s.tasks[0].model).provider && id !== 'part' ? '' : '<div class="warn-text small">Kein API-Schlüssel hinterlegt</div>'}</td>
+          <td title="${esc(zero || tp.price ? '' : `$${tm.input} / $${tm.output} je Million Token Eingabe / Ausgabe`)}">${esc(tp.local ? 'kostenlos' : tp.price || zero ? 'nicht gezählt' : `etwa ${this.about(t.usual)}`)}</td>
+          <td><span class="ai-pause"><input class="field" value="${esc(t.pause.toFixed(2))}" inputmode="decimal" spellcheck="false" autocomplete="off" aria-label="Pause bei"${zero || tp.price ? ' disabled' : ''}><span>$</span></span></td>`;
+        const sel = $('select', row), lim = $('input', row);
+        sel.disabled = !!run;
+        sel.onchange = async () => { await Settings.set(key, sel.value); status(`${I18N.tr(name)}: ${sel.selectedOptions[0].textContent}`); draw(); };
+        lim.addEventListener('keydown', e => { if (e.key === 'Enter') lim.blur(); });
+        lim.addEventListener('change', async () => {
+          const v = Number(lim.value.trim().replace(',', '.').replace(/^\$\s*/, ''));
+          if (!lim.value.trim() || !(v >= 0.05 && v <= 100)) { lim.value = t.pause.toFixed(2); msg.warn('Bitte einen Betrag zwischen 0.05 und 100 US-Dollar eintragen.'); return; }
+          await Settings.set(pkey, String(v));
+          status(`${I18N.tr(name)}: ${I18N.tr('Pause bei')} ${this.usd(v)}`);
+          draw();
+        });
+        $('tbody', table).appendChild(row);
       });
       const cnt = (n, one, many) => n === 1 ? `1 ${one}` : `${nf0.format(n)} ${many}`;
       const cost = u => [cnt(u.parts, 'Auftrag', 'Aufträge'), `${nf0.format(u.input + u.output)} Token`, u.searches ? cnt(u.searches, 'Websuche', 'Websuchen') : ''].filter(Boolean).join(' · ');
@@ -1137,14 +1154,12 @@ const AiPart = {
             : [h(`<span class="pill ${cls}">${esc(text)}</span>`), ...(when && s.has_key ? [say(`Stand: ${when}`)] : []), ...(when && s.has_key && !err && s.usage.last_secs ? [say(s.usage.last_secs === 1 ? 'Antwort nach 1 Sekunde' : `Antwort nach ${s.usage.last_secs} Sekunden`)] : [])], test),
           p.local ? srow('API-Schlüssel:', say('nicht nötig'), btn('key', 'API-Schlüssel …', () => this.showKeys(draw))) : srow('API-Schlüssel:', say(s.has_key ? 'hinterlegt, verschlüsselt auf diesem PC' : 'nicht hinterlegt'), btn('key', 'API-Schlüssel …', () => this.showKeys(draw))),
         ),
+        table,
         group(
-          wide(srow('Modell:', [sel, say(price)])),
           ...(this.fit(s.model) ? [wide(srow('Hardware:', h(this.fitHtml(s.model))))] : []),
           ...(s.provider === 'google' ? [wide(srow('Abrechnung:', free))] : []),
           wide(srow('Kostenlos:', h(`<a href="#" id="aiFree">${esc('Kostenlose Modelle vergleichen …')}</a>`))),
           ...(p.guide ? [wide(srow('So geht’s:', this.guide(p)))] : []),
-          wide(srow('Kostengrenze:', [cap, say('US-Dollar pro Bauteil')])),
-          wide(srow('Nachfragen ab:', [warn, say('US-Dollar geschätzt pro Bauteil, vor dem Start der KI')])),
         ),
         group(
           srow('Dieser Monat:', [amount(s.usage.this_month.usd), say(cost(s.usage.this_month))], p.bill && btn('external', p.bill[0], () => openPath(p.bill[1]))),
@@ -1152,13 +1167,13 @@ const AiPart = {
         ),
       );
       $('#aiFree', box).onclick = e => { e.preventDefault(); this.showFree(s.model); };
-      if (run) { sel.disabled = true; this.testInfo(); }
+      if (run) this.testInfo();
       if (err && !run) {
         const b = this.errorBody(err);
         box.appendChild(group(wide(srow('Letzter Fehler:', h(`<div class="ai-last">${b.html}</div>`)))));
       }
-      box.appendChild(h(`<div class="hint-text">${paras(gratis ? '' : `Die Beträge sind aus den Token dieses Programms geschätzt. Das Guthaben selbst zeigt nur die Abrechnung bei ${p.name}, ein API-Schlüssel kann es nicht abfragen.`,
-        `Sobald ein Bauteil ${this.usd(s.max_cost)} gekostet hat, bricht der Auftrag ab. Braucht das Programm die KI, gehen deine Eingabe, Seiten des Datenblatts, eigene Dateien, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek an ${p.name}, beim Ändern das Bauteil selbst.`,
+      box.appendChild(h(`<div class="hint-text"><div class="d-p"><b>Was bedeutet „Pause bei“?</b> <span>Erreicht ein Auftrag diesen Betrag, hält das Programm an und fragt, ob es weitermachen soll. Ohne deine Zustimmung entstehen keine weiteren Kosten. Bis dahin fragt es nicht nach.</span></div>${paras('Voreingestellt ist überall Claude Haiku 5.5. Größere Modelle sind bei umfangreichen Schaltplänen zuverlässiger, kosten aber mehr.', gratis ? '' : `Die Beträge sind aus den Token dieses Programms geschätzt. Das Guthaben selbst zeigt nur die Abrechnung bei ${p.name}, ein API-Schlüssel kann es nicht abfragen.`,
+        `Braucht das Programm die KI, gehen deine Eingabe, Seiten des Datenblatts, eigene Dateien, die Daten von LCSC und Mouser und ähnliche Bauteile der Bibliothek an ${p.name}, beim Ändern das Bauteil selbst. PCB-Design sendet deinen Auftrag, Bauteile und Netze des Schaltplans und gelesene Stellen aus Datenblättern an den Anbieter des dort gewählten Modells.`,
         p.local ? 'Ollama läuft auf diesem PC, diese Daten verlassen ihn nicht.' : '',
         p.local ? 'Antwortet Ollama nicht, startet das Programm es unsichtbar im Hintergrund. Danach läuft es weiter, damit auch andere Programme es nutzen können.' : '',
         p.local ? 'Das Modell belegt nur während eines Auftrags oder einer Prüfung Speicher. Danach, bei Abbruch und während einer Rückfrage an dich wird es entladen.' : '',
@@ -1280,6 +1295,6 @@ const AiPart = {
 function svgUrl(svg) { return svg ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg) : ''; }
 
 listen('ai-test', e => { const run = AiPart.testing; if (run) { run.model = e.payload.model; run.text = e.payload.text; AiPart.testInfo(); } });
-listen('ai-progress', e => AiPart.onProgress(e.payload));
+listen('ai-progress', e => (Design.busy ? Design : AiPart).onProgress(e.payload));
 listen('ai-ask', e => AiPart.onAsk(e.payload));
-listen('ai-confirm', e => AiPart.onConfirm(e.payload));
+listen('ai-confirm', e => (Design.busy ? Design : AiPart).onConfirm(e.payload));

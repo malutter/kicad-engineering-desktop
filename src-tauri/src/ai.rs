@@ -24,17 +24,15 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const SET_MODEL: &str = "AiModel";
-const SET_COST: &str = "AiMaxCost";
-const SET_WARN: &str = "AiWarnCost";
+const SET_COST: &str = "AiMaxCost"; // bis 0.3.30: Abbruchgrenze je Bauteil
 const SET_DEFAULTS: &str = "AiDefaults035"; // Vorgaben von 0.3.5 sind einmal gesetzt
 
 pub(crate) const MAX_TOKENS: i64 = 64_000;
 const MAX_TURNS: (usize, usize) = (20, 40); // Modell auf diesem PC, Modell im Netz
-const COST_DEFAULT: f64 = 1.0; // US-Dollar je Bauteil, danach wird abgebrochen (einstellbar)
+const PAUSE_DEFAULT: f64 = 0.5; // US-Dollar je Auftrag, danach fragt das Programm, ob es weitergehen soll (einstellbar)
 pub const FAILS: (u32, u32) = (3, 8); // nach so vielen nicht bestandenen Prüfungen endet der Auftrag: Modell auf diesem PC, Modell im Netz
 const REVIEWS: u32 = 2; // so oft bekommt die KI ein Bild des selbst gezeichneten Teils
-const COST_RANGE: (f64, f64) = (0.1, 100.0);
-const WARN_DEFAULT: f64 = 0.1; // ab dieser Schätzung fragt das Programm vorher (einstellbar, 0: immer)
+const PAUSE_RANGE: (f64, f64) = (0.01, 100.0);
 const PDF_FULL: usize = 6; // bis zu so vielen Seiten geht das Datenblatt ganz mit, sonst nur die wichtigen
 const PAGES: [usize; 4] = [3, 2, 4, 1]; // Seiten zu Pinbelegung, Kenndaten, Gehäuse, Bestellnummern
 const PDF_MORE: usize = 8; // so viele Seiten höchstens je Nachforderung
@@ -105,10 +103,60 @@ impl Model {
 // Vorgabe, auch wenn das eingestellte Modell nicht mehr angeboten wird
 pub(crate) const DEFAULT: &Model = &MODELS[0];
 
-// eingestelltes Modell
+// Aufgaben mit eigenem Modell und eigener Kostenpause
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Task {
+    Part,
+    Schematic,
+    Layout,
+    Change,
+}
+
+pub(crate) const TASKS: [Task; 4] = [Task::Part, Task::Schematic, Task::Layout, Task::Change];
+
+impl Task {
+    // Kennung in der Oberfläche, Einstellung des Modells und der Kostenpause
+    fn keys(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Task::Part => ("part", SET_MODEL, "AiPausePart"),
+            Task::Schematic => ("sch", "AiModelSch", "AiPauseSch"),
+            Task::Layout => ("pcb", "AiModelPcb", "AiPausePcb"),
+            Task::Change => ("change", "AiModelChange", "AiPauseChange"),
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        self.keys().0
+    }
+
+    // Ohne eigene Auswahl gilt Haiku. Wer für Bauteile einen anderen Anbieter nutzt, bekommt dessen Modell,
+    // weil sonst der API-Schlüssel fehlt.
+    pub fn model(self) -> &'static Model {
+        let get = |k: &str| env::get_setting(k).and_then(|id| MODELS.iter().find(|m| m.id == id));
+        get(self.keys().1).or_else(|| get(SET_MODEL).filter(|m| !m.claude())).unwrap_or(DEFAULT)
+    }
+
+    pub fn pause(self) -> f64 {
+        // eine selbst gewählte Abbruchgrenze aus älteren Versionen gilt für Bauteile weiter
+        let old = || amount(SET_COST).filter(|v| *v != 1.0 && self == Task::Part);
+        amount(self.keys().2).or_else(old).unwrap_or(PAUSE_DEFAULT).clamp(PAUSE_RANGE.0, PAUSE_RANGE.1)
+    }
+
+    // üblicher Umfang eines Auftrags: Eingabe in Token, Runden, Ausgabe
+    pub fn usual(self) -> f64 {
+        let (i, t, o) = match self {
+            Task::Part => (30_000.0, 6.0, 6_000.0),
+            Task::Schematic => (25_000.0, 14.0, 20_000.0),
+            Task::Layout => (20_000.0, 4.0, 6_000.0),
+            Task::Change => (20_000.0, 5.0, 4_000.0),
+        };
+        self.model().estimate(i, t, o)
+    }
+}
+
+// Modell für die Neuanlage von Bauteilen
 pub(crate) fn current() -> &'static Model {
-    let id = env::get_setting(SET_MODEL).unwrap_or_default();
-    MODELS.iter().find(|m| m.id == id).unwrap_or(DEFAULT)
+    Task::Part.model()
 }
 
 // Anbieter des eingestellten Modells
@@ -123,8 +171,6 @@ pub fn apply_defaults() {
         return;
     }
     env::set_setting(SET_MODEL, DEFAULT.id);
-    env::set_setting(SET_COST, "1");
-    env::set_setting(SET_WARN, "0.1");
     env::set_setting(SET_DEFAULTS, "1");
 }
 
@@ -142,14 +188,6 @@ fn clean_settings() {
 
 fn amount(key: &str) -> Option<f64> {
     env::get_setting(key).and_then(|v| v.trim().replace(',', ".").parse::<f64>().ok()).filter(|v| v.is_finite())
-}
-
-fn max_cost() -> f64 {
-    amount(SET_COST).map(|v| v.clamp(COST_RANGE.0, COST_RANGE.1)).unwrap_or(COST_DEFAULT)
-}
-
-fn warn_cost() -> f64 {
-    amount(SET_WARN).map(|v| v.clamp(0.0, COST_RANGE.1)).unwrap_or(WARN_DEFAULT)
 }
 
 // ================================================================== Fehler
@@ -359,9 +397,17 @@ pub struct Status {
     pub web: bool,     // das eingestellte Modell kann im Web suchen
     pub model: String, // Kennung des Modells
     pub models: &'static [Model],
-    pub max_cost: f64,
-    pub warn_cost: f64,
+    pub tasks: Vec<TaskInfo>,
     pub usage: Usage,
+}
+
+#[derive(Serialize)]
+pub struct TaskInfo {
+    pub id: &'static str,
+    pub model: &'static str,
+    pub has_key: bool,
+    pub pause: f64,
+    pub usual: f64, // US-Dollar, grobe Schätzung
 }
 
 #[derive(Serialize)]
@@ -388,8 +434,7 @@ pub fn status(now: &str) -> Status {
         web: p.can_search(),
         model: current().id.into(),
         models: &MODELS,
-        max_cost: max_cost(),
-        warn_cost: warn_cost(),
+        tasks: TASKS.iter().map(|t| { let m = t.model(); TaskInfo { id: t.id(), model: m.id, has_key: m.provider().has_key(), pause: t.pause(), usual: t.usual() } }).collect(),
         usage,
     }
 }
@@ -477,7 +522,7 @@ pub fn cancel_test() {
 pub fn test(now: &str, base_url: Option<&str>, emit: Emit) -> Result<u64, AiError> {
     let id = start_test();
     let start = Instant::now();
-    let mut meter = Meter::new(0, emit, now, 0.0);
+    let mut meter = Meter::new(0, emit, now, 0.0, Task::Part);
     let r = (|| {
         let m = current();
         emit("ai-test", json!({ "model": m.name, "text": "" }));
@@ -520,23 +565,27 @@ pub(crate) fn ask(m: &Model, api: &Api, id: u64, limit: Duration, log: &dyn Fn(S
 
 // Ergebnis der letzten Verbindung merken
 fn note(now: &str, e: Option<&AiError>) {
-    let local = |c: &str| matches!(c, "cancelled" | "no_key" | "bad_number" | "not_found" | "declined" | "draft_gone" | "duplicate" | "slot" | "lcsc_unknown" | "lcsc" | "rejected" | "cost_cap" | "check_failed" | "no_result" | "file" | "open" | "no_number");
+    note_for(current(), now, e)
+}
+
+pub(crate) fn note_for(m: &'static Model, now: &str, e: Option<&AiError>) {
+    let local = |c: &str| matches!(c, "cancelled" | "no_key" | "bad_number" | "not_found" | "declined" | "draft_gone" | "duplicate" | "slot" | "lcsc_unknown" | "lcsc" | "rejected" | "check_failed" | "no_result" | "file" | "open" | "no_number" | "design_io" | "design_place" | "design_failed");
     match e {
         None => change_usage(now, |u| {
-            u.last_provider = provider().id.into();
-            u.last_model = current().id.into();
+            u.last_provider = m.provider().id.into();
+            u.last_model = m.id.into();
             u.last_secs = 0;
             u.last_ok = now.into();
             u.last_error = AiError::default();
             u.last_error_at = String::new();
         }),
         Some(e) if !local(&e.code) => change_usage(now, |u| {
-            let p = aiapi::PROVIDERS.iter().find(|p| p.name == e.provider).unwrap_or(provider());
-            if aiapi::provider(&u.last_provider).id != p.id || u.last_model != current().id {
+            let p = aiapi::PROVIDERS.iter().find(|p| p.name == e.provider).unwrap_or(m.provider());
+            if aiapi::provider(&u.last_provider).id != p.id || u.last_model != m.id {
                 u.last_ok = String::new();
             }
             u.last_provider = p.id.into();
-            u.last_model = current().id.into();
+            u.last_model = m.id.into();
             u.last_secs = 0;
             u.last_error = e.clone();
             u.last_error_at = now.into();
@@ -619,6 +668,11 @@ pub fn answer(id: u64, text: &str) {
     *ANSWER.lock().unwrap_or_else(|e| e.into_inner()) = Some((id, text.to_string()));
 }
 
+// neuer Auftrag: Seine Nummer löst einen laufenden ab
+pub(crate) fn next_job() -> u64 {
+    JOB.fetch_add(1, Ordering::SeqCst) + 1
+}
+
 pub(crate) fn work_dir() -> PathBuf {
     std::env::temp_dir().join("KED_ai")
 }
@@ -666,11 +720,11 @@ pub fn change(draft: u64, wish: &str, now: &str, base_url: Option<&str>, emit: E
     let start = std::time::Instant::now();
     let mut o = open_draft().as_ref().filter(|x| x.id == draft).cloned().ok_or_else(|| err("draft_gone", ""))?;
     let id = JOB.fetch_add(1, Ordering::SeqCst) + 1;
-    let mut meter = Meter::new(id, emit, now, o.ctx.usd);
+    let mut meter = Meter::new(id, emit, now, o.ctx.usd, Task::Change);
     let part = o.draft().symbol.clone();
     let old = o.draft().clone();
     let r = aichange::run(&mut meter, &mut o.ctx, &old, wish, base_url);
-    note(now, r.as_ref().err());
+    note_for(o.ctx.chosen.unwrap_or(Task::Change.model()), now, r.as_ref().err());
     meter.finish("change", &part, r.as_ref().err());
     let mut g = open_draft();
     let cur = g.as_mut().filter(|x| x.id == draft).ok_or_else(|| err("draft_gone", ""))?;
@@ -774,7 +828,7 @@ pub fn run(req: Request, base_url: Option<&str>, emit: Emit) -> Result<Outcome, 
     let start = std::time::Instant::now();
     let id = JOB.fetch_add(1, Ordering::SeqCst) + 1;
     discard();
-    let mut meter = Meter::new(id, emit, &req.now, req.before);
+    let mut meter = Meter::new(id, emit, &req.now, req.before, Task::Part);
     let mut part = req.web.as_ref().map(|w| w.mpn.trim().to_string()).unwrap_or_else(|| req.lcsc.trim().to_uppercase());
     let r = run_inner(&mut meter, &req, base_url, &mut part);
     note(&req.now, r.as_ref().err());
@@ -814,7 +868,7 @@ fn warn_blind(d: &mut Draft) {
 // gemeintes Bauteil zu einer freien Eingabe finden; ein offener Entwurf bleibt davon unberührt
 pub fn identify(q: aiident::Query, base_url: Option<&str>, emit: Emit) -> Result<aiident::Found, AiError> {
     let id = JOB.fetch_add(1, Ordering::SeqCst) + 1;
-    let mut meter = Meter::new(id, emit, &q.now, 0.0);
+    let mut meter = Meter::new(id, emit, &q.now, 0.0, Task::Part);
     let r = aiident::run(&mut meter, &q, base_url);
     note(&q.now, r.as_ref().err());
     let (kind, part) = if q.alternatives() { ("alternatives", q.symbol.as_str()) } else { ("identify", q.text.trim()) };
@@ -825,7 +879,7 @@ pub fn identify(q: aiident::Query, base_url: Option<&str>, emit: Emit) -> Result
 // vorhandenes Bauteil mit den Daten im Netz vergleichen; ändert nichts
 pub fn check(q: aicheck::Query, base_url: Option<&str>, emit: Emit) -> Result<aicheck::Report, AiError> {
     let id = JOB.fetch_add(1, Ordering::SeqCst) + 1;
-    let mut meter = Meter::new(id, emit, &q.now, 0.0);
+    let mut meter = Meter::new(id, emit, &q.now, 0.0, Task::Part);
     let r = aicheck::run(&mut meter, &q, base_url);
     let _ = fs::remove_dir_all(work_dir().join(id.to_string()));
     note(&q.now, r.as_ref().err());
@@ -848,6 +902,7 @@ pub(crate) struct Meter<'e> {
     before: f64,             // schon vorher für dieses Bauteil ausgegeben
     spent: Sum,
     pub allowed: f64,        // bis zu diesen Kosten wird nicht mehr nachgefragt
+    task: Task,
     pub used: Vec<&'static str>, // eingesetzte Modelle
     pub blind: bool,         // ein Anbieter hat keine Bilder angenommen, die KI kannte nur den Text
     held: RefCell<Vec<aiapi::Hold>>, // Modelle auf diesem PC; ihr Speicher wird am Ende des Auftrags und bei Rückfragen frei
@@ -859,9 +914,9 @@ pub(crate) struct Reply {
 }
 
 impl<'e> Meter<'e> {
-    pub(crate) fn new(id: u64, emit: Emit<'e>, now: &str, before: f64) -> Self {
+    pub(crate) fn new(id: u64, emit: Emit<'e>, now: &str, before: f64, task: Task) -> Self {
         let before = if before.is_finite() { before.max(0.0) } else { 0.0 };
-        Meter { id, emit, now: now.into(), before, spent: Sum::default(), allowed: warn_cost().max(before), used: Vec::new(), blind: false, held: RefCell::default() }
+        Meter { id, emit, now: now.into(), before, spent: Sum::default(), allowed: if before < task.pause() { task.pause() } else { before + task.pause() }, task, used: Vec::new(), blind: false, held: RefCell::default() }
     }
 
     // Kosten des Bauteils bisher
@@ -903,7 +958,7 @@ impl<'e> Meter<'e> {
     }
 
     // Auftrag in die Kostenhistorie eintragen; abgebrochene nur, wenn sie etwas gekostet haben
-    fn finish(&self, kind: &str, part: &str, e: Option<&AiError>) {
+    pub(crate) fn finish(&self, kind: &str, part: &str, e: Option<&AiError>) {
         if self.spent.requests == 0 && (e.is_some() || kind != "new") {
             return;
         }
@@ -942,7 +997,7 @@ impl<'e> Meter<'e> {
         Ok(self.question(kind, data)? == "yes")
     }
 
-    fn question(&self, kind: &str, mut data: Value) -> Result<String, AiError> {
+    pub(crate) fn question(&self, kind: &str, mut data: Value) -> Result<String, AiError> {
         data["id"] = json!(self.id);
         data["kind"] = json!(kind);
         data["spent"] = json!(self.usd());
@@ -952,7 +1007,7 @@ impl<'e> Meter<'e> {
     // Schätzung über der Schwelle: vorher fragen. Nein beendet den Auftrag.
     pub fn check_estimate(&mut self, usd: f64) -> Result<(), AiError> {
         if usd > self.allowed {
-            if !self.confirm("cost", json!({ "usd": usd }))? {
+            if !self.confirm("cost", json!({ "usd": usd, "task": self.task.id(), "pause": self.task.pause() }))? {
                 return Err(err("cancelled", ""));
             }
             self.allowed = usd * 1.5;
@@ -965,15 +1020,12 @@ impl<'e> Meter<'e> {
         let mut schema_retries = 0;
         let mut reply = loop {
             check_cancel(self.id)?;
-            if self.usd() >= max_cost() {
-                return Err(err("cost_cap", format!("{:.2}", self.usd())));
-            }
-            if self.usd() > self.allowed {
-                // teurer als geschätzt: noch einmal fragen, nächste Frage erst beim Doppelten
-                if !self.confirm("cost", json!({ "usd": 0.0 }))? {
+            if self.usd() >= self.allowed {
+                // Nach der Zustimmung fragt das Programm erst wieder, wenn derselbe Betrag noch einmal ausgegeben ist
+                if !self.confirm("cost", json!({ "usd": 0.0, "task": self.task.id(), "pause": self.task.pause() }))? {
                     return Err(err("cancelled", ""));
                 }
-                self.allowed = self.usd() * 2.0;
+                self.allowed = self.usd() + self.task.pause();
             }
             self.hold(client, m);
             let reply = rt.block_on(self.send(client, &params))?;

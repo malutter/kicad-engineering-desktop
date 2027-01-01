@@ -370,7 +370,7 @@ pub(crate) fn kicad_symbols_like(mpn: &str) -> Vec<String> {
 }
 
 // Ordner share\kicad der neuesten KiCad-Installation
-fn kicad_share() -> Result<PathBuf, String> {
+pub(crate) fn kicad_share() -> Result<PathBuf, String> {
     env::find_kicad()
         .into_iter()
         .map(|k| PathBuf::from(k.dir).join("share").join("kicad"))

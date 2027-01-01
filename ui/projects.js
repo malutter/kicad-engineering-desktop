@@ -59,6 +59,7 @@ const Projects = {
           <button class="btn icon-btn" id="prRev" title="Neue Revision: nächsten Revisionsordner (02, 03, …) anlegen und alle Dateien hineinkopieren (Projektordner oder neuesten Revisionsordner wählen)"><span data-icon="tag"></span></button>
           <div class="sep"></div>
           <button class="btn icon-btn" id="prOpen" title="Projekt in KiCad öffnen"><span data-icon="kicad"></span></button>
+          <button class="btn icon-btn" id="prDesign" title="Schaltplan und Layout mit KI zeichnen (PCB-Design)"><span data-icon="ai"></span></button>
           <button class="btn icon-btn" id="prSch" title="Schaltplan öffnen"><span data-icon="schematic"></span></button>
           <button class="btn icon-btn" id="prPcb" title="Layout öffnen (fehlt es, wird es angelegt)"><span data-icon="board"></span></button>
           <button class="btn icon-btn" id="prExplorer" title="Im Explorer zeigen"><span data-icon="folderOpen"></span></button>
@@ -102,6 +103,7 @@ const Projects = {
     const on = (id, fn) => { $('#' + id, card).onclick = fn; };
     on('prNew', () => this.newProject());
     on('prOpen', () => this.openProject());
+    on('prDesign', () => this.design());
     on('prSch', () => this.openSchematic());
     on('prPcb', () => this.openLayout());
     on('prExplorer', () => this.showExplorer());
@@ -575,9 +577,10 @@ const Projects = {
     const fm = this.folderMode();
     const set = (id, on) => { const b = $('#' + id, this.card); if (b) b.disabled = !on; };
     const ki = KiCad.ok();     // ohne KiCad: alles ausgegraut, was KiCad braucht
-    ['prOpen', 'prSch', 'prPcb', 'prCheck', 'prPkg', 'prBoard'].forEach(id => KiCad.hint($('#' + id, this.card)));
+    ['prOpen', 'prDesign', 'prSch', 'prPcb', 'prCheck', 'prPkg', 'prBoard'].forEach(id => KiCad.hint($('#' + id, this.card)));
     set('prNew', !!this.curDir);
     set('prOpen', ki && s.pro);
+    set('prDesign', ki && s.pro);
     set('prSch', ki && s.sch);
     set('prPcb', ki && (s.pcb || s.sch));
     set('prExplorer', !!this.curDir);
@@ -626,6 +629,7 @@ const Projects = {
     sel.forEach(e => this.openFile(e.path));
   },
   async openProject() { const b = await this.projectBase('ask'); if (b && await this.exists(b + '.kicad_pro')) this.runKiCad('kicad', [b + '.kicad_pro']); },
+  async design() { const b = await this.projectBase('ask'); if (b && await this.exists(b + '.kicad_pro')) Design.openProject(b + '.kicad_pro'); },
   async openSchematic() {
     let f = this.selectedOfType('.kicad_sch');
     if (!f) { const b = await this.projectBase('ask'); if (b) f = b + '.kicad_sch'; }
@@ -1158,6 +1162,7 @@ const Projects = {
       { label: 'Öffnen', icon: 'external', bold: true, disabled: !s.any, action: () => this.activate(), key: 'Eingabe' },
       '-',
       { label: 'Projekt in KiCad öffnen', icon: 'kicad', disabled: !ki || !s.pro, action: () => this.openProject() },
+      { label: 'Mit KI zeichnen (PCB-Design)', icon: 'ai', disabled: !ki || !s.pro, action: () => this.design() },
       { label: 'Schaltplan öffnen', icon: 'schematic', disabled: !ki || !s.sch, action: () => this.openSchematic() },
       { label: s.pcb ? 'Layout öffnen' : 'Layout anlegen und öffnen …', icon: 'board', disabled: !ki || (!s.pcb && !s.sch), action: () => this.openLayout() },
       { label: 'Im Gerber-Viewer öffnen', icon: 'layers', disabled: !ki || !s.gbr, action: () => this.openGerber() },
@@ -1192,6 +1197,7 @@ const Projects = {
     const root = P.same(this.treeSel, this.root);
     contextMenu(x, y, [
       { label: 'Projekt in KiCad öffnen', icon: 'kicad', bold: true, disabled: !ki || !s.pro, action: () => this.openProject() },
+      { label: 'Mit KI zeichnen (PCB-Design)', icon: 'ai', disabled: !ki || !s.pro, action: () => this.design() },
       { label: 'Schaltplan öffnen', icon: 'schematic', disabled: !ki || !s.sch, action: () => this.openSchematic() },
       { label: s.pcb ? 'Layout öffnen' : 'Layout anlegen und öffnen …', icon: 'board', disabled: !ki || (!s.pcb && !s.sch), action: () => this.openLayout() },
       '-',

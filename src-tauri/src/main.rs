@@ -20,7 +20,9 @@ mod aisource;
 mod aitemplate;
 mod aiweb;
 mod arrange;
+mod board;
 mod dates;
+mod design;
 mod env;
 mod extra;
 mod files;
@@ -36,7 +38,11 @@ mod libsync;
 mod lifecycle;
 mod ollama;
 mod report;
+mod route;
 mod runner;
+mod schdraw;
+mod sexp;
+mod sheets;
 mod sidebuttons;
 
 use serde::Serialize;
@@ -794,6 +800,89 @@ async fn ai_open(lib: String, library: String, symbol: String, lang: String) -> 
     blocking(move || ai::open(&lib, &library, &symbol, lang == "en")).await.map_err(ai_failed)?
 }
 
+// ================================================================== PCB-Design (design.rs)
+#[tauri::command]
+async fn design_open(lib: String, pro: String, now: String) -> Result<design::View, String> {
+    blocking(move || design::open(&lib, &pro, &now)).await?
+}
+
+#[tauri::command]
+fn design_houses() -> Vec<design::House> {
+    design::houses()
+}
+
+#[tauri::command]
+async fn design_basis(lib: String, pro: String) -> Result<design::Basis, String> {
+    blocking(move || design::basis(&lib, &pro)).await?
+}
+
+#[tauri::command]
+async fn design_widths(pro: String) -> Result<Vec<board::Width>, String> {
+    blocking(move || design::widths(&pro)).await?
+}
+
+#[tauri::command]
+async fn design_picture(lib: String, pro: String, what: String) -> Result<design::Picture, String> {
+    blocking(move || design::picture(&lib, &pro, &what)).await?
+}
+
+// kind: propose | proposal (offenen Vorschlag ändern) | change | place | place_change
+#[tauri::command]
+async fn design_ai(app: AppHandle, kind: String, order: design::Order) -> Result<design::View, ai::AiError> {
+    let run = move || {
+        let emit = |event: &str, data| {
+            let _ = app.emit(event, data);
+        };
+        match kind.as_str() {
+            "change" => design::change(order, None, &emit),
+            "place" | "place_change" => design::place(order, kind == "place_change", None, &emit),
+            _ => design::propose(order, kind == "proposal", None, &emit),
+        }
+    };
+    blocking(run).await.map_err(ai_failed)?
+}
+
+#[tauri::command]
+async fn design_draw(app: AppHandle, lib: String, pro: String, now: String) -> Result<design::View, ai::AiError> {
+    let run = move || {
+        design::draw(&lib, &pro, &now, &|event, data| {
+            let _ = app.emit(event, data);
+        })
+    };
+    blocking(run).await.map_err(ai_failed)?
+}
+
+#[tauri::command]
+async fn design_layout(app: AppHandle, lib: String, pro: String, now: String, step: design::Move) -> Result<design::View, ai::AiError> {
+    let run = move || {
+        design::layout(&lib, &pro, &now, step, &|event, data| {
+            let _ = app.emit(event, data);
+        })
+    };
+    blocking(run).await.map_err(ai_failed)?
+}
+
+// op: add | rename | remove
+#[tauri::command]
+async fn design_page(lib: String, pro: String, now: String, op: String, id: String, name: String) -> Result<design::View, String> {
+    blocking(move || design::page(&lib, &pro, &now, &op, &id, &name)).await?
+}
+
+#[tauri::command]
+async fn design_goto(lib: String, pro: String, pcb: bool, n: usize) -> Result<design::View, String> {
+    blocking(move || design::goto(&lib, &pro, pcb, n)).await?
+}
+
+#[tauri::command]
+async fn design_discard(lib: String, pro: String, what: String) -> Result<design::View, String> {
+    blocking(move || design::discard(&lib, &pro, &what)).await?
+}
+
+#[tauri::command]
+async fn design_adopt(lib: String, pro: String, pcb: bool, now: String) -> Result<design::Adopted, String> {
+    blocking(move || design::adopt(&lib, &pro, pcb, &now)).await?
+}
+
 // gespeicherte Änderung zurücknehmen oder wiederholen
 #[tauri::command]
 async fn swap_part(lib: String, swap: aipart::Swap) -> Result<(), String> {
@@ -1429,6 +1518,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            design_open, design_houses, design_basis, design_widths, design_picture, design_ai, design_draw, design_layout, design_page, design_goto, design_discard, design_adopt,
             github_account,
             github_login,
             github_logout,
